@@ -104,4 +104,4 @@ Found a bug or have a feature suggestion? Open an issue on the **[Issues tab](ht
 
 ## Credits
 
-Inspired by [laugh-clipper](https://github.com/Bryson-he/laugh-clipper) by Bryson-he — thanks for the original idea that sparked this project! **Clip it!** has since been completely rewritten from the ground up in Rust with new features, offline voice commands, video capture, and a built-in editor.
+Inspired by [laugh-clipper](https://github.com/Bryson-he/laugh-clipper) by Bryson-he. Thanks for the original idea that sparked this project! **Clip it!** has since been completely rewritten from the ground up in Rust with new features, offline voice commands, video capture, and a built-in editor.
