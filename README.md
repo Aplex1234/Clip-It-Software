@@ -1,6 +1,6 @@
 # Clip it!
 
-**Automatic highlight & laugh clipper for Windows** — 100% offline AI sound detection, offline voice commands, hardware-accelerated video capture, and a built-in clip library & editor.
+**Automatic highlight & laugh clipper for Windows** with 100% offline AI sound detection, offline voice commands, hardware-accelerated video capture, and a built-in clip library & editor.
 
 > **Platform:** Windows 10 / 11 (64-bit) · **Privacy:** 100% Local & Offline · **Updates:** Automatic built-in updater
 
@@ -11,9 +11,9 @@
 **[Download the latest version of Clip it!](https://github.com/Aplex1234/Clip-It-Software/releases/latest)**
 
 1. Open the **[Latest Release](https://github.com/Aplex1234/Clip-It-Software/releases/latest)**.
-2. Download **`ClipIt-Setup-*.exe`** (~76 MB — single-file installer, everything included).
+2. Download **`ClipIt-Setup-*.exe`** (~76 MB, single-file installer with everything included).
 3. Double-click the downloaded `.exe` to install and launch **Clip it!** automatically.
-   - **No administrator password required** — installs cleanly to your user folder and adds a Start Menu shortcut (plus an optional Desktop shortcut).
+   - **No administrator password required:** installs cleanly to your user folder and adds a Start Menu shortcut (plus an optional Desktop shortcut).
    - **Windows SmartScreen note:** Because this is an independent build without a paid code-signing certificate, Windows may show *"Windows protected your PC."* Click **More info → Run anyway** to continue.
 
 **Prefer not to install?** Download **`ClipIt-*-Portable.zip`** from the same release, extract the folder anywhere, and double-click `clip-it.exe`.
@@ -41,7 +41,7 @@ Smart controls included:
 
 ### 2. Offline Voice Commands
 Powered by an embedded **Kroko-EN** streaming speech recognizer running completely offline on your CPU:
-- **Save instantly:** Say **`"clip that"`** or **`"clip it"`** — or add your own custom clip phrases (like `"let's go"` or `"no way"`).
+- **Save instantly:** Say **`"clip that"`** or **`"clip it"`**, or add your own custom clip phrases (like `"let's go"` or `"no way"`).
 - **Hands-free cancel:** Say **`"don't clip"`**, **`"do not clip"`**, or **`"cancel clip"`** while a confirmation popup is up to dismiss it.
 - Loads asynchronously in the background so startup is instant, and unloads automatically while idle to save RAM.
 
