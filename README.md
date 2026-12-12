@@ -99,3 +99,9 @@ Review, organize, and edit clips directly inside **Clip it!**:
 ## Feedback & Bug Reports
 
 Found a bug or have a feature suggestion? Open an issue on the **[Issues tab](https://github.com/Aplex1234/Clip-It-Software/issues)**.
+
+---
+
+## Credits
+
+Inspired by [laugh-clipper](https://github.com/Bryson-he/laugh-clipper) by Bryson-he — thanks for the original idea that sparked this project! **Clip it!** has since been completely rewritten from the ground up in Rust with new features, offline voice commands, video capture, and a built-in editor.
