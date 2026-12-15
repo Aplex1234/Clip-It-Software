@@ -11,21 +11,21 @@
 **[Download the latest version of Clip it!](https://github.com/Aplex1234/Clip-It-Software/releases/latest)**
 
 1. Open the **[Latest Release](https://github.com/Aplex1234/Clip-It-Software/releases/latest)**.
-2. Download **`ClipIt-Setup-*.exe`** (~76 MB, single-file installer with everything included).
+2. Download **`ClipIt-Setup-*.exe`**.
 3. Double-click the downloaded `.exe` to install and launch **Clip it!** automatically.
    - **No administrator password required:** installs cleanly to your user folder and adds a Start Menu shortcut (plus an optional Desktop shortcut).
    - **Windows SmartScreen note:** Because this is an independent build without a paid code-signing certificate, Windows may show *"Windows protected your PC."* Click **More info → Run anyway** to continue.
 
-**Prefer not to install?** Download **`ClipIt-*-Portable.zip`** from the same release, extract the folder anywhere, and double-click `clip-it.exe`.
-
 ### Automatic Updates
-**Clip it!** checks this repository automatically for new releases in the background. When an update is available, it downloads and verifies the file using SHA-256 checksums, then lets you click **Restart to Update** to upgrade cleanly while keeping all of your settings and saved clips. You can also check manually anytime in **Settings**.
+Starting with v2.23, Clip it! downloads and verifies updates in the background. By default, it installs them the next time the app starts, before recording begins. You can turn this off or check for updates manually in **Settings**.
 
 ---
 
 ## Features
 
 ### 1. Automatic Sound & Laugh Detection (100% Offline AI)
+By default, only your microphone triggers clips. PC audio stays in your recordings. To include friends or game audio in detection, go to **Settings > Detection** and select the gear next to a sound.
+
 Clip it! listens locally to your microphone and/or desktop/voice-chat audio using an embedded **CED-Small AudioSet** neural network and automatically clips hype moments across **5 sound categories**:
 - **Laughter** (laughs, giggles, chuckles, snickers)
 - **Cheering** (cheers, whoops, applause)
@@ -72,18 +72,19 @@ Review, organize, and edit clips directly inside **Clip it!**:
 
 ---
 
-## Performance Highlights
+## Performance in v2.23.0
 
-> **Reference Machine:** Windows 11 Pro · AMD Ryzen 5 5500 · 16 GB RAM · NVIDIA RTX 4060
+With Clip it! minimized to the tray, **1080p recording averaged under 1% of total CPU capacity in each test run**.
 
-| Metric | Clip it! |
-| :--- | ---: |
-| **Installer size** | **~76 MiB** *(~119 MiB installed)* |
-| **Cold start to tray** | **~33 ms** |
-| **Mix 30s stereo clip** | **15.4 ms** |
-| **Hidden-in-tray UI CPU** | **0.00%** *(player auto-unloads)* |
-| **Live 1080p30 video + AI in tray** | **1.52% total PC CPU** |
-| **Paused in tray RAM** | **~11 MiB** |
+| Mode | Average CPU per run | Median RAM per run (working set) |
+| :--- | ---: | ---: |
+| Paused | <0.01% to 0.02% | 21 to 26 MiB |
+| 1080p at 30 FPS | 0.53% to 0.66% | 70 to 107 MiB |
+| 1080p at 60 FPS | 0.44% to 0.75% | 93 to 99 MiB |
+
+Ranges cover three 30-second samples per mode after warm-up on Windows 11 Pro with a Ryzen 5 5500, RTX 4060 and 16 GB of RAM. We measured the app process using an optimized build with a separate test profile.
+
+Recording used NVIDIA H.264 at 8 Mbps on a 60 Hz display, a 30-second buffer, mic and PC audio, and mic-only laughter detection. Voice commands were off. Results vary with hardware, screen activity and audio.
 
 ---
 
