@@ -51,11 +51,11 @@ Powered by an embedded **Kroko-EN** streaming speech recognizer running complete
 - **Lookback + Forward capture:** Capture footage from *before* the moment plus extra seconds *after* it finishes.
 - **Game-only recording:** Optionally record only while a configured game is focused on the selected display, automatically pausing when you tab out.
 
-### 4. Built-In Clip Library & Non-Destructive Editor
+### 4. Built-In Clip Library & Editor
 Review, organize, and edit clips directly inside **Clip it!**:
 - **Library search & filters:** Press **Ctrl+F** to search by title, app, or date, filter by **Game / App**, **Favorites**, or **Edited**, and sort by newest, largest, or smallest.
 - **Inline Player:** Play clips directly from Home or Library with timeline scrubbing, volume control, and fullscreen playback.
-- **Non-Destructive Editor:**
+- **Editor:**
   - **Trim** start and end points
   - **Cut out** unwanted middle sections
   - **Resize / crop** video
