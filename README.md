@@ -51,12 +51,12 @@ These are measurements from one Windows 11 Pro PC with a Ryzen 5 5500, an RTX 40
 
 With video recording and **Light voice mode** active, Windows Task Manager showed **72.3 MB** with automatic sound detection off and **about 110 MB** with it on. Voice commands were enabled in both setups.
 
-| v2.26.0 development build | Memory | CPU | GPU |
+| [v2.26.0](https://github.com/Aplex1234/Clip-It-Software/releases/tag/v2.26.0) recording setup | Memory | CPU | GPU |
 | --- | ---: | ---: | ---: |
 | Voice commands only, recording video | 72.3 MB | 0% displayed | 6% |
 | Voice commands and sound detection, recording video | ~110 MB | <1% | ~6% |
 
-These were individual Task Manager readings. A displayed 0% can include small amounts of CPU work. Neither reading measures average usage over a session or the difference between Light and standard voice modes.
+These are individual Task Manager readings from pre-release testing of v2.26.0. A displayed 0% can include small amounts of CPU work. Neither reading measures average usage over a session or the difference between Light and standard voice modes.
 
 ### What does 1080p recording use in the background?
 
