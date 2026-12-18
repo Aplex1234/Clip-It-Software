@@ -8,6 +8,8 @@ Save the **last 30 seconds** (or any custom duration) of your game or desktop af
 
 Windows 10 and 11 (64-bit) · Native Rust · 100% Offline Voice & Sound Detection · Hardware GPU Encoding · Video, Audio & Screenshots
 
+![Clip it! Home screen — lightweight Windows instant replay buffer and game clipper showing Apex Legends, EA SPORTS FC 26, and Roblox clips](docs/screenshots/home.png)
+
 ## Why Clip it?
 
 - **Always-on instant replay buffer + full recording:** Continuously buffers recent gameplay using Windows Desktop Duplication and hardware H.264 GPU encoding (NVIDIA, AMD, or Intel) with multi-source audio (mic, game, and Discord/voice chat via WASAPI loopback). You can also start and stop manual full-length recordings anytime while still saving highlights.
@@ -36,6 +38,8 @@ Clip it! keeps a rolling replay buffer while capture is active. A trigger saves 
 | Save a screenshot hands-free | Enable screenshots in **Voice commands** and say **"screenshot this"**, or assign a shortcut. Find it under **Library > Screenshots**. |
 | Record a full session | Start and stop a manual recording from **Home**, the system tray, or a shortcut (or choose **Record desktop** even while paused or waiting for a game). |
 | Record only during games | Turn on **Game-Only** and choose your games. Capture pauses automatically when you switch away. |
+
+![Clip it! offline voice commands settings — say "clip that", "screenshot this", or "don't clip" locally on your PC](docs/screenshots/voice-commands.png)
 
 **What triggers a clip and what you hear in it are separate.** By default, only your microphone triggers sound detection while game and chat audio stay in your recording. To let a friend's laugh trigger a clip too, open **Settings > Detection**, select the gear beside laughter, and enable the output device you hear them on.
 
