@@ -54,15 +54,45 @@ Clip it! keeps a rolling replay buffer while capture is active. A trigger saves 
 
 | Goal | Setting |
 | --- | --- |
-| Use less RAM & CPU for short commands | **Labs > Light voice mode** uses a smaller offline model, cutting RAM use by up to ~50% and idle voice CPU by more than half. |
 | Try an alternate offline voice model | **Labs > Experimental voice** uses VoxNexus (separate from Light voice mode). |
-| Use voice commands without saving your voice | Turn on **Exclude mic from saved clips** in **Labs**. Your mic still listens for triggers. |
 | Reduce GPU work on still screens | Turn on **Labs > Skip unchanged frames**. Audio keeps recording while the picture stays still. |
+| Use less RAM & CPU for short commands | **Labs > Light voice mode** uses a smaller offline model, cutting RAM use by up to ~50% and idle voice CPU by more than half. **Note:** voice command accuracy drops compared to the standard model, and we are still working on improving this. |
 | See recording status at a glance | Turn on system tray colors in **Labs** and hover over the tray icon to see how long you have been recording. |
+| Use voice commands without saving your voice | Turn on **Exclude mic from saved clips** in **Labs**. Your mic still listens for triggers. |
 
 ## Performance tests (Low CPU & Low RAM)
 
 Clip it! is built in native Rust to keep CPU, RAM, and GPU overhead minimal during gaming. These measurements are from one Windows 11 Pro PC with a Ryzen 5 5500, an RTX 4060, and 16 GB of RAM. Hardware, display activity, and recording settings can change results.
+
+### Live comparison during gameplay: Clip it! vs Medal.tv
+
+In a live **Roblox** gameplay session on the same PC, both **Clip it! v2.28.0** and **Medal.tv** ran minimized to the system tray at the same time while **NVIDIA Overlay + ShadowPlay** sat idle in the background. Clip it! was running **full standard voice commands** (not Light voice mode), **Roblox sound detection**, and **1080p60 AV1** recording.
+
+| App (minimized to tray) | Processes | Active RAM (median) | Private RAM (median) | Avg CPU | Avg GPU Encode | Avg GPU 3D | Avg Writes | Threads |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Clip it! v2.28.0** *(1080p60 AV1, full voice + sound AI)* | **1** | **93.7 MB** *(86.9–97.8 MB)* | **377.6 MB** | **0.29%** | **11.3%** | **1.0%** | **0 KB/s** | **51** |
+| **NVIDIA Overlay + ShadowPlay** *(idle)* | 7 | 411.2 MB | 573.8 MB | 0.05% | 0.0% | 0.0% | <0.1 KB/s | 278 |
+| **MedalEncoder** *(encoder only, no UI)* | 1 | 451.7 MB | 683.4 MB | 1.89% | 13.2% | 10.2% | 1,252 KB/s *(~4.3 GiB/hr)* | 146 |
+| **Medal.tv** *(all processes)* | 7 | 1,289.9 MB | 1,231.4 MB | 1.92% | 13.2% | 10.2% | 1,254 KB/s *(~4.3 GiB/hr)* | 319 |
+
+Key takeaways from this run:
+
+- **Against Medal.tv overall:** Clip it! used **13.8× less Active RAM**, **3.3× less Private RAM**, **6.6× less CPU**, **10.2× less GPU 3D load**, and **6.3× fewer threads**.
+- **Against MedalEncoder alone (without Medal's UI):** Clip it! still used **4.8× less Active RAM**, **1.8× less Private RAM**, **6.5× less CPU**, and **10.2× less GPU 3D load**.
+- **Zero continuous disk writes:** Clip it! buffered in RAM (**0 KB/s** written), while Medal wrote **~1.25 MB/s (~4.3 GiB/hr)** continuously during the test.
+- **Smaller than idle overlays:** Idle **NVIDIA Overlay + ShadowPlay** alone used more Active RAM (**411.2 MB**) and Private RAM (**573.8 MB**) than Clip it! did while actively recording 1080p60 gameplay with two local AI models running.
+
+<details>
+<summary>How the live comparison was measured</summary>
+
+21 samples were collected about every 11 seconds (nearly 4 minutes) after a 20-second warm-up during live Roblox gameplay on Windows 11 Pro (Ryzen 5 5500, 12 threads, RTX 4060, 16 GB RAM). Both Clip it! and Medal.tv ran minimized to the system tray at the same time in the same session, so both shared the RTX 4060 GPU encoder — CPU and GPU numbers reflect simultaneous real-world use rather than isolated solo runs.
+
+- **Clip it! v2.28.0 settings:** Video mode at native 1080p, 60 FPS, AV1 (15 Mbps setting), 35-second rolling buffer, standard voice commands (not Light mode and not VoxNexus), hype phrases on, voice screenshots on, voice cancel on, and sound detection enabled for the Roblox profile.
+- **Active RAM** is Windows Working Set. **Private RAM** is private committed bytes (`PrivatePageCount`).
+- **Writes** are per-process Windows write I/O (`WriteTransferCount`) deltas divided by sample interval. **GPU Encode** and **GPU 3D** are summed per-process Windows GPU Engine utilization percentages.
+- **Handles (median):** Clip it! 771 · MedalEncoder 2,200 · NVIDIA Overlay 4,202 · Medal.tv (all) 6,311.
+
+</details>
 
 ### How much memory does voice clipping use?
 
