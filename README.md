@@ -8,7 +8,9 @@ Save the **last 30 seconds** (or any custom duration) of your game or desktop af
 
 Windows 10 and 11 (64-bit) · Native Rust · 100% Offline Voice & Sound Detection · Hardware GPU Encoding · Video, Audio & Screenshots
 
-![Clip it! Home screen — lightweight Windows instant replay buffer and game clipper showing Apex Legends, EA SPORTS FC 26, and Roblox clips](docs/screenshots/home.png)
+## Clip it! in 60 seconds
+
+https://github.com/user-attachments/assets/c85c1835-e0d9-40d1-aad2-95af659ad609
 
 ## Why Clip it?
 
@@ -27,6 +29,8 @@ Windows 10 and 11 (64-bit) · Native Rust · 100% Offline Voice & Sound Detectio
 4. Open **Library** to play it back and verify your game and mic audio before a longer session.
 
 Clip it! keeps a rolling replay buffer while capture is active. A trigger saves the recent footage plus any extra time you chose after the moment. If capture just started, the clip can only go back that far.
+
+![Clip it! Home screen — lightweight Windows instant replay buffer and game clipper showing Apex Legends, EA SPORTS FC 26, and Roblox clips](docs/screenshots/home.png)
 
 ## Choose what saves a moment
 
