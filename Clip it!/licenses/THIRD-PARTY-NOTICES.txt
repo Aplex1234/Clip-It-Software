@@ -1,0 +1,83 @@
+Clip it! third-party notices
+
+Clip it! includes the components below. Each keeps its own license. The full
+texts are in this folder, except where another file is named.
+
+CLIP IT!
+  Parts of Clip it! come from the open source laugh-clipper project.
+  Copyright (c) 2026 Bryson. MIT License. See laugh-clipper-MIT.txt.
+
+VOICE AND SOUND ENGINE (sherpa-onnx-c-api.dll, onnxruntime.dll)
+  sherpa-onnx 2.0.4            Copyright (c) Xiaomi Corporation and contributors. Apache-2.0
+                               https://github.com/k2-fsa/sherpa-onnx
+  ONNX Runtime 1.28.2          Copyright (c) Microsoft Corporation. MIT
+                               onnxruntime-MIT.txt, onnxruntime-ThirdPartyNotices.txt
+                               https://github.com/microsoft/onnxruntime
+  kaldi-native-fbank 1.23.3    Apache-2.0  https://github.com/csukuangfj/kaldi-native-fbank
+  kaldi-native-io 1.23.2       Apache-2.0  https://github.com/csukuangfj/kaldi_native_io
+  kaldi-hmm-gmm 1.4.0          Apache-2.0  https://github.com/csukuangfj/kaldi-hmm-gmm
+  kaldi-decoder 0.6.5          Apache-2.0  https://github.com/k2-fsa/kaldi-decoder
+  kaldifst 1.9.2               Apache-2.0  https://github.com/k2-fsa/kaldifst
+  simple-sentencepiece 0.7     Apache-2.0  https://github.com/pkufool/simple-sentencepiece
+  OpenFst 1.8.5                Copyright 2005-2026 Google LLC. Apache-2.0. openfst-NOTICE.txt
+  KISS FFT                     Copyright (c) 2003-2010 Mark Borgerding. BSD-3-Clause. kissfft-BSD3.txt
+  fastcluster (hclust-cpp)     Copyright 2011 Daniel Muellner, 2018 Christoph Dalitz.
+                               BSD-2-Clause. fastcluster-BSD2.txt
+  JSON for Modern C++ 3.12.0   Copyright (c) 2013-2025 Niels Lohmann. MIT. nlohmann-json-MIT.txt
+  utf8proc 2.12.0              MIT and Unicode license. utf8proc-MIT.txt
+  Eigen 5.0.1                  MPL-2.0. Unmodified source code:
+                               https://gitlab.com/libeigen/eigen/-/archive/5.0.1/eigen-5.0.1.tar.gz
+
+  Apache-2.0 components use Apache-2.0.txt. Eigen uses MPL-2.0.txt.
+  Copyright in the Kaldi components belongs to their individual contributors.
+
+AI MODELS (models folder)
+  CED sound recognition        Heinrich Dinkel and co-authors, Xiaomi. Apache-2.0
+  (models\ced)                 https://huggingface.co/mispeech/ced-small
+                               Converted to ONNX and quantized by the sherpa-onnx project.
+  Keyword spotting zipformer   k2-fsa project contributors. Apache-2.0
+  (models\kws)                 https://github.com/pkufool/keyword-spotting-models
+                               Quantized by the sherpa-onnx project.
+  Clip it! light voice         clip-listener.onnx is the keyword spotting encoder above plus
+  (models\kws)                 a small part trained for Clip it!. Trained with speech and noise from:
+                               AMI Meeting Corpus, LibriSpeech, The People's Speech, DEMAND
+                               and voices built from LibriTTS-R and CSTR VCTK (all CC BY 4.0).
+                               https://creativecommons.org/licenses/by/4.0/
+  VoxNexus-ASR-en-24M-v1       Copyright (c) 2026 CYBERNEXUS TECHNOLOGY PTE. LTD.
+  (models\voxnexus)            Powered by VoxNexus. VoxNexus ASR Community License 1.0.
+                               See models\voxnexus\LICENSE and models\voxnexus\NOTICE.
+                               Companies that make commercial use of this model must
+                               register first: https://voxnexus.ai/community-license/register
+
+VIDEO TOOL (ffmpeg.exe)
+  ffmpeg.exe is a separate program that Clip it! runs. It is free software under
+  the GNU General Public License. You may use, change and share it under version 3
+  of that license, or version 2 or later where the file says so. It comes with
+  no warranty.
+
+  FFmpeg-README.txt in the app folder lists the exact source archives, download
+  links, checksums and build settings for FFmpeg and the libraries inside it.
+  The same links are on every release page:
+    https://github.com/Aplex1234/Clip-It-Software/releases
+  The scripts used to build it are in the ffmpeg-build folder here. No changes
+  were made to the upstream source code.
+
+  FFmpeg 9.1        GPL-2.0-or-later   ffmpeg-GPLv2.txt, ffmpeg-GPLv3.txt
+  x264              GPL-2.0-or-later   x264-GPLv2.txt
+  FreeType 2.14.3   FTL or GPL-2.0-or-later
+                    freetype-LICENSE.txt, freetype-GPLv2.txt
+                    Portions of this software are copyright The FreeType Project
+                    (www.freetype.org). All rights reserved.
+  HarfBuzz 15.2.0   MIT                harfbuzz-MIT.txt
+  FriBidi 1.0.18    LGPL-2.1-or-later  fribidi-LGPLv2.1.txt
+  dav1d 1.5.5       BSD-2-Clause       dav1d-BSD2.txt
+  zlib 1.4          Zlib               zlib-LICENSE.txt
+  mingw-w64 runtime Several permissive licenses. mingw-w64-runtime.txt
+  GCC runtime       GPL-3.0 with the GCC Runtime Library Exception.
+                    ffmpeg-GPLv3.txt, gcc-runtime-exception.txt
+
+APP LIBRARIES (inside clip-it.exe)
+  Rust-libraries.txt lists every Rust library in the app with its license text.
+  The Rust standard library is Copyright (c) The Rust Project Contributors,
+  MIT or Apache-2.0.
+  Microsoft WebView2 loader: microsoft-webview2-loader-BSD3.txt.

@@ -1,12 +1,12 @@
 # Clip it! — Lightweight Instant Replay & Voice Clipper for Windows
 
-**Clip it!** is a free, lightweight **Windows instant replay buffer and game clipper** built in native **Rust** — a fast, low-CPU, low-RAM alternative to NVIDIA ShadowPlay, Medal.tv, and OBS Replay Buffer with **no OBS, no account, and no cloud uploads**.
+**Clip it!** is a free, open-source, lightweight **Windows instant replay buffer and game clipper** built in native **Rust** — a fast, low-CPU, low-RAM alternative to NVIDIA ShadowPlay, Medal.tv, and OBS Replay Buffer with **no OBS, no account, and no cloud uploads**.
 
 Save the **last 30 seconds** (or any custom duration) of your game or desktop after a moment happens: press **F9**, say **"clip that"** with built-in **offline voice commands**, or let Clip it! **automatically clip laughs and hype reactions**. Review, trim, and paste clips straight into Discord or chat without leaving the app.
 
-**[Download Clip it! for Windows](https://github.com/Aplex1234/Clip-It-Software/releases/latest)** · [Features](#why-clip-it) · [Performance tests](#performance-tests-low-cpu--low-ram) · [Troubleshooting](#troubleshooting) · [Report a bug](https://github.com/Aplex1234/Clip-It-Software/issues)
+**[Download Clip it! for Windows](https://github.com/Aplex1234/Clip-It-Software/releases/latest)** · [Features](#why-clip-it) · [Performance tests](#performance-tests-low-cpu--low-ram) · [Troubleshooting](#troubleshooting) · [Build from source](#build-from-source) · [Report a bug](https://github.com/Aplex1234/Clip-It-Software/issues)
 
-Windows 10 and 11 (64-bit) · Native Rust · 100% Offline Voice & Sound Detection · Hardware GPU Encoding · Video, Audio & Screenshots
+Windows 10 and 11 (64-bit) · Native Rust · 100% Offline Voice & Sound Detection · Hardware GPU Encoding · MIT License · Video, Audio & Screenshots
 
 ## Clip it! in 60 seconds
 
@@ -52,21 +52,47 @@ Clip it! keeps a rolling replay buffer while capture is active. A trigger saves 
 - **Hardware-accelerated recording:** Choose a display, resolution up to 4K where supported, 30/60 FPS frame rate, and cursor visibility — or switch to lightweight audio-only recording when the conversation is what matters.
 - **Library & quick sharing:** Press **Ctrl+F** to search. Filter by game, favorites, edits, or screenshots, rename clips inline, or use **Copy clip** from the three-dot menu to paste the file with **Ctrl+V** into Discord, chat, or a folder.
 - **Built-in non-destructive editor:** Trim the ends, cut out a middle section, crop video, add timed text overlays, or adjust/fade audio — plus crop, draw, and add captions to screenshots. Saving creates a new copy so your original stays untouched.
+- **Open any video or picture:** Drag a file onto Clip it!, or right-click it in Windows and choose **Open with**.
+- **Fast trims:** Plain trims and cuts of long clips save in seconds.
 - **Storage & retention:** Automatic cleanup is off by default. Set a cleanup schedule in **Settings > Storage** if you want one; favorited clips and manual recordings stay until you delete them.
 
 ### Settings worth trying
 
 | Goal | Setting |
 | --- | --- |
-| Try an alternate offline voice model | **Labs > Experimental voice** uses VoxNexus (separate from Light voice mode). |
 | Reduce GPU work on still screens | Turn on **Labs > Skip unchanged frames**. Audio keeps recording while the picture stays still. |
-| Use less RAM & CPU for short commands | **Labs > Light voice mode** uses a smaller offline model, cutting RAM use by up to ~50% and idle voice CPU by more than half. **Note:** voice command accuracy drops compared to the standard model, and we are still working on improving this. |
+| Lighter voice commands | **Labs > Light voice mode** uses a small model trained for Clip it!. In our tests it caught more commands than standard voice with half the memory, but it can save a clip by accident now and then. Phrases you add yourself work less reliably. |
+| Use less memory in the background | **Labs > Light tray startup** skips loading the window when Clip it! starts minimized, until you first open it. |
 | See recording status at a glance | Turn on system tray colors in **Labs** and hover over the tray icon to see how long you have been recording. |
 | Use voice commands without saving your voice | Turn on **Exclude mic from saved clips** in **Labs**. Your mic still listens for triggers. |
 
 ## Performance tests (Low CPU & Low RAM)
 
 Clip it! is built in native Rust to keep CPU, RAM, and GPU overhead minimal during gaming. These measurements are from one Windows 11 Pro PC with a Ryzen 5 5500, an RTX 4060, and 16 GB of RAM. Hardware, display activity, and recording settings can change results.
+
+### V2.35
+
+![Clip it! V2.35 specs: startup time, RAM and CPU in the tray, and how long edited clips take to save](docs/benchmarks/v2.35.png)
+
+| Running in the tray | Active RAM |
+| --- | ---: |
+| Paused | 12 MB |
+| Recording 1080p at 60 FPS | 30 MB |
+| Recording + light voice | 58 MB |
+| Recording + normal voice | 106 MB |
+| Recording + normal voice + sound detection | 112 MB |
+
+| Saving an edited clip | Time |
+| --- | ---: |
+| Trim a 35 second clip | 4.4 s |
+| Add text to a 35 second clip | 6.0 s |
+| Shrink a 35 second clip to 10 MB | 8.0 s |
+| Cut a minute off a 9 minute clip | 1.0 s |
+| Trim an 18 minute recording | 2.2 s |
+
+It starts in the tray in about 0.04 seconds, takes 113 MB installed, and used 0.1 to 0.3% of the whole processor while recording, with or without voice commands. CPU use goes up while people are talking.
+
+RAM and CPU are the middle of three runs, about 30 seconds after starting, in a quiet room with NVIDIA H.264 and a 30-second buffer. Save times are the average or the slower of two runs.
 
 ### Live comparison during gameplay: Clip it! vs Medal.tv
 
@@ -96,7 +122,10 @@ Key takeaways from this run:
 
 </details>
 
-### How much memory does voice clipping use?
+<details>
+<summary>Older tests (v2.23 to v2.26)</summary>
+
+#### How much memory does voice clipping use?
 
 With video recording and **Light voice mode** active, Windows Task Manager showed **72.3 MB** with automatic sound detection off and **about 110 MB** with it on. Voice commands were enabled in both setups.
 
@@ -107,7 +136,7 @@ With video recording and **Light voice mode** active, Windows Task Manager showe
 
 These are individual Task Manager readings from pre-release testing of v2.26.0. A displayed 0% can include small amounts of CPU work. Neither reading measures average usage over a session or the difference between Light and standard voice modes.
 
-### What does 1080p recording use in the background?
+#### What does 1080p recording use in the background?
 
 In a separate **v2.23.0** test, the recorder averaged **under 1% of total CPU capacity** in every 30-second recording run. The GPU handled video encoding. This test did not measure game FPS.
 
@@ -119,7 +148,7 @@ In a separate **v2.23.0** test, the recorder averaged **under 1% of total CPU ca
 
 Each range covers three 30-second runs after warm-up. The optimized test build used a separate profile, a 60 Hz display, NVIDIA H.264 at 8 Mbps, and a 30-second buffer. It recorded mic and PC audio with mic-only laughter detection. Voice commands were off.
 
-### How fast do clips reopen and export?
+#### How fast do clips reopen and export?
 
 The biggest gains came from reusing work. Clip it! loads saved thumbnails when you reopen the Library and copies existing video streams when a simple trim starts on a keyframe.
 
@@ -145,6 +174,8 @@ Both versions used matching debug build settings and the same synthetic media. T
 
 </details>
 
+</details>
+
 ## Privacy and updates
 
 Voice recognition and sound detection run 100% locally on your PC. Clips and screenshots stay in the folder you choose — no account, no cloud upload, and no internet connection required for recording or editing.
@@ -160,6 +191,59 @@ The built-in updater connects to GitHub Releases to check for and download new v
 
 If the problem continues, [open an issue](https://github.com/Aplex1234/Clip-It-Software/issues/new). Include your app version, what you did, what you expected, and what happened. **Settings > General > Copy Diagnostics** can help — review the text for personal details before posting it publicly.
 
+## Build from source
+
+Clip it! is open source. You need Windows, [Git](https://git-scm.com/) and the [Rust toolchain](https://rustup.rs/) with the MSVC target. The AI models and native libraries are included, so there is nothing else to download.
+
+```powershell
+cd "Clip it!"
+
+# Run unit tests
+cargo test --locked --lib -- --test-threads=1
+
+# Quick local build
+cargo build --locked --profile dev-fast --features dev-build --bin clip-it
+
+# Full release build
+cargo build --locked --release
+```
+
+To build the installer, install [Inno Setup 6](https://jrsoftware.org/isinfo.php) and run `tools/package_release.ps1`.
+
+Bug reports, ideas and pull requests are welcome. Please open an issue first for bigger changes.
+
+### Project Layout
+
+```text
+├── README.md                          # Project overview, download guide & benchmarks
+├── LICENSE                            # MIT license
+└── Clip it!/
+    ├── Cargo.toml                     # Rust package manifest
+    ├── build.rs                       # Copies ONNX/Sherpa DLLs & embeds icon/version info
+    ├── src/
+    │   ├── main.rs                    # Entry point, single-instance lock, tray & app startup
+    │   ├── core/                      # Audio/video capture, CED/VoxNexus AI, editor, hotkeys, updater
+    │   └── ui/                        # egui app UI, WebView2 player/editor, toast overlay, tray
+    ├── assets/                        # App icons (.ico / .png)
+    ├── models/                        # Bundled offline AI models (CED-Small, VoxNexus ASR, KWS)
+    ├── native/sherpa-onnx/            # sherpa-onnx & ONNX Runtime DLLs + C header
+    ├── installer/ClipIt.iss           # Inno Setup 6 Windows installer script
+    ├── tools/package_release.ps1      # One-command release builder & packager
+    ├── tools/light-voice/             # How the light voice model was trained
+    ├── release-notes/                 # Per-version What's New notes shown inside the app
+    ├── tests/                         # Integration tests & voice command WAV test fixtures
+    └── BENCHMARKS.md                  # Full historical benchmark log
+```
+
 ## Credits
 
-Inspired by [laugh-clipper](https://github.com/Bryson-he/laugh-clipper) by Bryson-he. Clip it! has since been completely rewritten in native Rust with built-in GPU replay buffering, offline voice commands, and a clip editor. Third-party media software and source downloads are listed in the [release notes](https://github.com/Aplex1234/Clip-It-Software/releases/latest).
+Inspired by [laugh-clipper](https://github.com/Bryson-he/laugh-clipper) by Bryson-he. Clip it! has since been completely rewritten in native Rust with built-in GPU replay buffering, offline voice commands, and a clip editor. FFmpeg source downloads are linked in every [release](https://github.com/Aplex1234/Clip-It-Software/releases/latest).
+
+## License
+
+Clip it! is released under the [MIT License](LICENSE).
+
+The bundled models and libraries keep their own licenses, listed in the [third-party notices](Clip%20it!/licenses/THIRD-PARTY-NOTICES.txt). Two to know about if you reuse this code:
+
+- **VoxNexus** (normal voice commands) uses the VoxNexus Community License. Companies that use it commercially must register with VoxNexus first.
+- **FFmpeg** (video editing) is a separate GPL program that Clip it! runs.

@@ -1,0 +1,15 @@
+tr_ami0 https://huggingface.co/datasets/edinburghcstr/ami/resolve/main/ihm/train-00000-of-00042.parquet
+tr_ami1 https://huggingface.co/datasets/edinburghcstr/ami/resolve/main/ihm/train-00007-of-00042.parquet
+tr_ami2 https://huggingface.co/datasets/edinburghcstr/ami/resolve/main/ihm/train-00014-of-00042.parquet
+tr_ami3 https://huggingface.co/datasets/edinburghcstr/ami/resolve/main/ihm/train-00024-of-00042.parquet
+tr_ami4 https://huggingface.co/datasets/edinburghcstr/ami/resolve/main/ihm/train-00033-of-00042.parquet
+tr_ami5 https://huggingface.co/datasets/edinburghcstr/ami/resolve/main/ihm/train-00039-of-00042.parquet
+tr_sdm0 https://huggingface.co/datasets/edinburghcstr/ami/resolve/main/sdm/train-00003-of-00027.parquet
+tr_sdm1 https://huggingface.co/datasets/edinburghcstr/ami/resolve/main/sdm/train-00017-of-00027.parquet
+tr_sdm2 https://huggingface.co/datasets/edinburghcstr/ami/resolve/main/
+tr_ps0 https://huggingface.co/datasets/MLCommons/peoples_speech/resolve/refs%2Fconvert%2Fparquet/clean/train/0000.parquet
+tr_ps1 https://huggingface.co/datasets/MLCommons/peoples_speech/resolve/refs%2Fconvert%2Fparquet/clean/train/0003.parquet
+tr_ps2 https://huggingface.co/datasets/MLCommons/peoples_speech/resolve/refs%2Fconvert%2Fparquet/clean/train/0009.parquet
+te_ami https://huggingface.co/datasets/edinburghcstr/ami/resolve/main/ihm/validation-00002-of-00005.parquet
+te_sdm https://huggingface.co/datasets/edinburghcstr/ami/resolve/main/sdm/validation-00001-of-00005.parquet
+te_ps https://huggingface.co/datasets/MLCommons/peoples_speech/resolve/refs%2Fconvert%2Fparquet/clean/test/0000.parquet

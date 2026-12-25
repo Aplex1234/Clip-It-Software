@@ -1,0 +1,2169 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>Clip it! • Player</title>
+  <style>
+    * { box-sizing:border-box }
+    [hidden] { display:none !important }
+    :root {
+      color-scheme:dark; --bg:#0d0d10; --fg:#f3f3f5; --dim:#a3a3ad; --line:#2c2d35;
+      --surface:#1c1c22; --hover:#292931; --accent:#f2b48e; --ink:#25160e;
+      --tint:#38251c; --danger:#ff9898; --handle:#edaa83;
+    }
+    :root.light {
+      color-scheme:light; --bg:#fafafa; --fg:#1e2026; --dim:#555b66; --line:#d9dbe1;
+      --surface:white; --hover:#e8e9ee; --accent:#a7411b; --ink:white; --tint:#fbe7da; --danger:#b52c31;
+    }
+    body {margin:0; background:var(--bg);color:var(--fg);font:14px "Segoe UI",sans-serif;user-select:none;scrollbar-width:thin}
+    main {max-width:1480px;margin:auto}
+    #workspace {height:100dvh;min-height:480px;display:flex;flex-direction:column;gap:14px}
+    header,.row,button,label,#tabs {display:flex;align-items:center;gap:10px}
+    header {min-height:48px}
+    .grow {flex:1;min-width:0}
+    header b,header small {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    b,h2 {font-weight:600}
+    header b {font-size:20px}
+    small,.muted,aside label {color:var(--dim);font-size:12px}
+    small {display:block;margin-top:4px;line-height:1.4}
+    button,input,select {font:inherit;color:inherit;min-width:0;accent-color:var(--accent)}
+    button,select,input:not([type=range]) {background:var(--surface);border:1px solid var(--line);border-radius:8px;height:34px;padding:0 10px;font-size:13px}
+    button,select {cursor:pointer}
+    button {justify-content:center;gap:7px;font-weight:500;white-space:nowrap}
+    button:hover:not(:disabled),select:hover {background:var(--hover)}
+    :focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+    button:disabled {opacity:.45;cursor:default}
+    svg {width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+    .icon,.quiet,#actions button {border:none;background:none}
+    .quiet {color:var(--dim);padding:0 9px}
+    .quiet:hover:not(:disabled) {color:var(--fg)}
+    .icon {width:34px;padding:0;flex:none}
+    .primary {background:var(--accent);color:var(--ink);border:none;padding:0 18px;height:38px;font-weight:600}
+    button.primary:hover:not(:disabled) {background:var(--accent);filter:brightness(1.09)}
+    #heart[aria-pressed=true] svg {fill:currentColor}
+    svg.play {fill:currentColor;stroke:none}
+    #heart[aria-pressed=true],#length {color:var(--accent)}
+    #delete,#discard,.danger {color:var(--danger)}
+    #notice {background:var(--tint);color:var(--accent);border-radius:8px;padding:8px 12px;overflow-wrap:anywhere;max-height:70px;overflow:auto}
+    #stage {display:flex;gap:24px;min-height:0;flex:1}
+    #viewer {min-width:0;flex:1;display:flex;flex-direction:column}
+    #surface {position:relative;flex:1;min-height:0;background:#070709;border-radius:10px;overflow:hidden;display:grid;place-items:center}
+    #screen {position:absolute;width:100%;height:100%;object-fit:contain;cursor:pointer}
+    #audioArt {position:absolute;width:91%;height:58%;pointer-events:none}
+    #captionLive {font:bold 18px "Segoe UI";position:absolute;transform:translate(-50%,-50%);left:50%;white-space:nowrap;line-height:1.15;touch-action:none;cursor:grab;user-select:none}
+    #captionLive.selected,#coverLive.selected {outline:1px solid white;box-shadow:0 0 0 2px #0009}
+    #captionWords {display:block;width:100%;height:100%}
+    #coverLive {position:absolute;touch-action:none;cursor:move}
+    #coverLive.selected ~ #captionLive {pointer-events:none}
+    #coverLive:not(.selected) i {display:none}
+    #coverLive i {position:absolute;width:12px;height:12px;background:white;border:1px solid #181818;border-radius:3px;transform:translate(-50%,-50%)}
+        .extraLayer {position:absolute;cursor:pointer;touch-action:none}
+    .extraLayer canvas {width:100%;height:100%;display:block}
+    #captionLive::before {content:"";position:absolute;inset:-4px}
+    #captionResize {position:absolute;right:-11px;bottom:-11px;width:22px;height:22px;cursor:nwse-resize;display:none;place-items:center}
+    #captionLive.selected #captionResize {display:grid}
+    #captionResize::after {content:"";width:10px;height:10px;border-radius:50%;background:white;border:1.5px solid #181818}
+    #captionLive.dragging {cursor:grabbing}
+    #captionInline {position:absolute;inset:0;width:100%;height:100%;font:inherit;text-align:center;background:#17171c;color:white;-webkit-text-stroke:0;cursor:text;user-select:text;border:0;padding:0}
+    #captionLive.editing #captionResize {display:none}
+    #captionLive.editing #captionWords {visibility:hidden}
+    .controls {height:44px;flex:none;font-variant-numeric:tabular-nums;gap:6px}
+    input[type=range] {height:4px;cursor:pointer;margin:0}
+    #seek {width:100%;margin:12px 0 4px}
+    #volume {width:clamp(52px,8vw,110px)}
+    #actions {border-top:1px solid var(--line);padding-top:10px}
+    body.full #viewer {position:fixed;inset:0;background:#080809;color:white;z-index:10;padding:0 16px}
+    body.full #total {color:#ccc}
+    #left-side {flex:1;min-width:0;display:flex;flex-direction:column;gap:10px}
+    #editBar {display:flex;align-items:center;gap:6px;flex:none}
+    #saveGroup {display:flex;gap:1px;margin-left:6px}
+    #saveGroup #save {border-radius:8px 0 0 8px}
+    #saveSize {position:relative;width:30px;height:38px;background:var(--accent);color:var(--ink);border-radius:0 8px 8px 0;justify-content:center}
+    #saveSize:hover {filter:brightness(1.09)}
+    #saveSize:focus-within {outline:2px solid var(--accent);outline-offset:2px}
+    #saveSize select {position:absolute;inset:0;width:100%;height:100%;opacity:0;background:var(--surface);color:var(--fg)}
+    #saveGroup.whole #save {border-radius:8px}
+    #saveGroup.whole #saveSize {display:none}
+    /* Draw dropdown menus in the app's own style instead of the plain Windows list. */
+    select,select::picker(select) {appearance:base-select}
+    select:not([hidden]) {display:inline-flex;align-items:center;justify-content:space-between}
+    select::picker-icon {content:"";width:6px;height:6px;margin:-4px 3px 0 0;border:solid var(--dim);border-width:0 1.6px 1.6px 0;transform:rotate(45deg)}
+    select::picker(select) {margin:6px 0;padding:5px;background:var(--surface);color:var(--fg);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 32px #0006;scrollbar-width:thin}
+    #resolution::picker-icon {display:none}
+    #resolution::picker(select) {position-area:block-end span-inline-start;min-width:210px}
+    option {display:flex;align-items:center;gap:8px;min-height:32px;padding:0 10px;border-radius:6px;font-size:13px;font-weight:500;cursor:pointer;outline:none}
+    option:hover,option:focus-visible {background:var(--hover)}
+    option:checked {background:var(--tint);color:var(--accent)}
+    option:disabled {background:none;color:var(--dim);opacity:.5;cursor:default}
+    option::checkmark {order:1;margin-left:auto;content:"✓"}
+    aside {width:clamp(250px,24vw,300px);flex:none;overflow:hidden auto;scrollbar-width:thin;border-left:1px solid var(--line);padding:0 4px 4px 18px}
+    #tabs {border-bottom:1px solid var(--line);gap:0;margin-bottom:14px}
+    #tabs button {flex:1;flex-direction:column;gap:4px;height:50px;padding:0;background:none;border:0;border-bottom:2px solid transparent;border-radius:8px 8px 0 0;color:var(--dim);font-size:12.5px}
+    #tabs button:hover {color:var(--fg)}
+    #tabs button.active {border-color:var(--accent);color:var(--accent)}
+    aside label {justify-content:space-between;margin:14px 0 6px}
+    aside .panel > label:first-child {margin-top:0}
+    aside input:not([type=range]),aside select {width:100%}
+    aside input[type=range] {width:100%;margin:8px 0}
+    aside small {margin-top:10px}
+    .pair {display:grid;grid-template-columns:1fr 1fr;gap:10px}
+    .pair > div {min-width:0}
+    .wide {width:100%;margin-top:14px}
+    .add {display:flex;gap:8px}
+    .add button:first-child {flex:1}
+    .add .danger {width:36px;padding:0}
+    .seg {display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:2px;padding:3px;background:var(--surface);border:1px solid var(--line);border-radius:8px}
+    .seg.rows {grid-auto-flow:row;grid-template-columns:repeat(3,1fr)}
+    .seg button {height:27px;padding:0 4px;border:0;border-radius:6px;background:none;color:var(--dim)}
+    .seg button.active {background:var(--tint);color:var(--accent)}
+    #cut.active {color:var(--danger);background:#bd474721}
+    details {margin-top:14px}
+    summary {display:flex;align-items:center;justify-content:space-between;height:30px;cursor:pointer;color:var(--dim);font-size:13px;list-style:none;border-radius:6px}
+    summary:hover {color:var(--fg)}
+    summary::after {content:"";width:7px;height:7px;margin:-4px 5px 0 0;border:solid currentColor;border-width:0 1.6px 1.6px 0;transform:rotate(45deg)}
+    details[open] summary::after {transform:rotate(-135deg);margin-top:4px}
+    details > label:nth-of-type(1),details > .pair:nth-child(2) label {margin-top:4px}
+    .colors {display:flex;align-items:center;gap:7px;height:28px}
+    .colors button {width:22px;height:22px;padding:0;border-radius:50%;border:1px solid #80808070;flex:none}
+    .colors button.active {outline:2px solid var(--accent);outline-offset:2px}
+    .colors .any {margin-left:auto;background:conic-gradient(from 90deg,red,#ff0,#0f0,#0ff,#00f,#f0f,red) !important}
+    #picker {margin-top:8px;padding:12px;background:var(--surface);border:1px solid var(--line);border-radius:10px}
+    #picker header {min-height:0;font-size:13px;font-weight:600;justify-content:space-between}
+    #picker header button {height:28px}
+    #wheel {position:relative;width:160px;height:160px;margin:12px auto;border-radius:50%;touch-action:none;cursor:crosshair;
+      background:radial-gradient(closest-side,#fff,transparent),conic-gradient(from 90deg,red,#ff0,#0f0,#0ff,#00f,#f0f,red)}
+    #wheel i {position:absolute;width:13px;height:13px;margin:-7px;border:2px solid white;border-radius:50%;box-shadow:0 0 0 1px black;pointer-events:none}
+    #picker input[type=range] {appearance:none;height:12px;border-radius:4px;margin:0}
+    #picker input[type=range]::-webkit-slider-thumb {appearance:none;width:15px;height:15px;border:2px solid white;border-radius:50%;box-shadow:0 0 0 1px black;background:none}
+    #rgb {display:grid;grid-template-columns:repeat(3,auto 1fr);align-items:center;gap:5px;margin-top:12px;font-size:12px}
+    #rgb input {padding:0 5px;height:28px}
+    #tools {font-variant-numeric:tabular-nums}
+    #range {font-size:12px;margin-left:8px}
+    #track {position:relative;background:#22232b;height:clamp(58px,10vh,112px);margin:4px 8px 0;cursor:crosshair;touch-action:none;border-radius:5px}
+    #strip {display:block;width:100%;height:100%;border-radius:5px}
+    .shade,#selection,#needle,.grip {position:absolute;top:0;bottom:0}
+    .shade {background:#08080cc9}
+    #selection {border:2px solid var(--handle);border-radius:5px;pointer-events:none;z-index:1}
+    #selection.cut {border-color:#e58e8e;background:repeating-linear-gradient(120deg,#a22c2c77 0 5px,#40131988 5px 10px)}
+    .grip {cursor:ew-resize;background:var(--handle);width:15px;transform:translateX(-50%);border-radius:5px;display:grid;place-items:center;touch-action:none;z-index:2}
+    .grip:before {content:"";width:3px;height:20px;background:#4c2919;border-radius:2px}
+    #needle {pointer-events:none;width:2px;background:white;top:-4px;bottom:-4px;box-shadow:0 0 3px #000;z-index:3}
+    #needle:after {content:"";position:absolute;left:-4px;top:-2px;width:10px;height:10px;background:white;clip-path:polygon(0 0,100% 0,100% 65%,50% 100%,0 65%)}
+    #layers {max-height:102px;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;margin-top:5px;scroll-snap-type:y proximity}
+    #layers:empty {display:none}
+    .lane {position:relative;height:25px;margin:0 10px;background:var(--surface);border-radius:5px;scroll-snap-align:start;scroll-margin-top:4px}
+    .laneRow {padding:4px 0 5px}
+    .lane.active {outline:1px solid var(--dim);outline-offset:1px}
+    .lane:not(.active) .segment {opacity:.78}
+    .lane:hover .segment {opacity:1}
+    .lane .segment {min-width:1px}
+    .lane .segment i {width:10px}
+    @media(max-height:720px){#layers {max-height:68px}}
+    @media(max-height:580px){#layers {max-height:34px}}
+    .segment {position:absolute;inset-block:0;color:var(--accent);background:var(--tint);border-radius:5px;cursor:grab;touch-action:none;display:flex;align-items:center}
+    .segment:active {cursor:grabbing}
+    .segment span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;margin:0 10px}
+    .segment i {position:absolute;top:0;bottom:0;width:12px;background:currentColor;border-radius:4px;cursor:ew-resize;display:grid;place-items:center}
+    .segment i:after {content:"";width:2px;height:12px;background:var(--ink)}
+    .segment i:first-child {right:100%;margin-right:-3px}
+    .segment i:last-child {left:100%;margin-left:-3px}
+    .lane.cover .segment {background:color-mix(in srgb,var(--surface),#52caba 16%);color:#79d8c6}
+    .light .lane.cover .segment {color:#146255}
+    #discardDialog {width:min(380px,90vw);color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:22px}
+    #discardDialog::backdrop {background:#050509b8}
+    #discardDialog h2 {margin:0;font-size:18px}
+    #discardDialog p {margin:8px 0 22px;color:var(--dim);line-height:1.5}
+    #discardDialog div {display:flex;gap:8px;justify-content:flex-end}
+    @media(max-width:820px),(max-height:680px){
+      #workspace {gap:8px}
+      #stage {gap:12px}
+      #left-side {gap:4px}
+      aside {width:236px;padding-left:12px}
+      #tabs {margin-bottom:10px}
+      aside label {margin-top:9px}
+      details {margin-top:8px}
+      .controls {height:38px}
+    }
+    @media(max-width:880px){
+      header b {font-size:17px}
+      #editBar {gap:2px}
+      body.editor #frame span {display:none}
+    }
+    @media(max-width:720px){
+      body.editor #range,body.editor #volume {display:none}
+    }
+    @media(max-width:540px){
+      #stage {flex-direction:column}
+      aside {width:100%;height:220px;border:none}
+      #workspace {min-height:740px}
+    }
+  </style>
+  <main>
+    <div id="workspace">
+      <header>
+        <button class="icon" id="back" title="Back" data-i="back"></button>
+        <div class="grow">
+          <b id="title">Clip it!</b><small id="meta"></small>
+        </div>
+        <button class="icon" id="heart" data-i="heart" title="Favorite"></button>
+        <button id="edit" class="primary" data-i="edit">Edit clip</button>
+        <div id="editBar" hidden>
+          <button class="icon" id="undo" title="Undo" aria-label="Undo" data-i="undo" disabled></button>
+          <button class="icon" id="redo" title="Redo" aria-label="Redo" data-i="redo" disabled></button>
+          <button class="quiet" id="reset" title="Clear every edit">Reset</button>
+          <button class="icon" id="reveal" title="Show in folder" aria-label="Show in folder" data-i="folder"></button>
+          <div id="saveGroup">
+            <button class="primary" id="save">Save copy</button>
+            <label id="saveSize" title="Size of the saved copy">
+              <select aria-label="Size of the saved copy" id="resolution">
+                <option value="original">Original</option>
+                <option value="1080p">1080p</option>
+                <option value="720p">720p</option>
+                <option value="480p">480p</option>
+                <option value="discord">Fit for Discord (20 MB)</option>
+              </select>
+            </label>
+          </div>
+        </div>
+      </header>
+      <div id="notice" role="status" hidden></div>
+      <div id="stage">
+        <div id="left-side">
+          <div id="viewer">
+            <div id="surface">
+              <video playsinline id="screen"></video
+              ><canvas id="audioArt" width="1000" height="200" hidden></canvas
+              ><div id="coverLive" hidden></div>
+              <span id="captionLive" hidden><canvas id="captionWords"></canvas><input id="captionInline" aria-label="Edit caption" maxlength="46" hidden><span id="captionResize" title="Drag to resize"></span></span>
+            </div>
+            <input type="range" id="seek" min="0" max="30" step=".01" aria-label="Seek" hidden />
+            <div class="row controls">
+              <button id="play" class="icon" title="Play or pause"></button
+              ><span id="clock"></span><span class="muted" id="total"></span>
+              <span class="muted" id="range" hidden></span>
+              <div class="grow"></div>
+              <button id="frame" class="quiet" title="Save this moment as a screenshot"></button>
+              <button id="mute" class="icon" title="Toggle sound"></button
+              ><input type="range" id="volume" min="0" max="1" value="1" step=".01"
+                aria-label="Playback volume" title="Playback volume"
+              /><button class="icon" id="full" title="Fullscreen" data-i="full"></button>
+            </div>
+          </div>
+          <section id="tools">
+            <div id="track">
+              <canvas width="1320" height="140" id="strip"></canvas>
+              <div class="shade" id="left"></div>
+              <div class="shade" id="right"></div>
+              <div id="gap" hidden></div>
+              <div id="selection"></div>
+              <div id="needle"></div>
+              <div class="grip" id="lo" tabindex="0" role="slider" aria-label="Start"></div>
+              <div class="grip" id="hi" tabindex="0" role="slider" aria-label="End"></div>
+            </div>
+            <div id="layers" aria-label="Overlay timing"></div>
+          </section>
+        </div>
+        <aside id="panel">
+          <div id="tabs" role="tablist">
+            <button data-tab="trim" data-i="trim">Trim</button>
+            <button data-tab="text" data-i="text">Text</button>
+            <button data-tab="cover" data-i="cover">Cover</button>
+            <button data-tab="audio" data-i="sound">Audio</button>
+            <button data-tab="speed" data-i="speed">Speed</button>
+          </div>
+          <div id="trimPanel" class="panel">
+            <div class="seg">
+              <button id="trim">Keep a part</button><button id="cut">Cut out</button>
+            </div>
+            <small id="trimHint"></small>
+            <div class="pair">
+              <div><label for="startTime" id="startLabel">Start (s)</label><input id="startTime" type="number" min="0" step="0.1"></div>
+              <div><label for="endTime" id="endLabel">End (s)</label><input id="endTime" type="number" min="0" step="0.1"></div>
+            </div>
+            <button class="danger wide" id="undoCut" data-i="trash" hidden>Remove cut</button>
+          </div>
+          <div id="textPanel" class="panel" hidden>
+            <div class="add">
+              <button id="addText" data-i="plus">Add text</button>
+              <button id="remove" class="danger" title="Remove text" aria-label="Remove text" data-i="trash"></button>
+            </div>
+            <small id="textEmpty">Add a caption, then drag it where you want it.</small>
+            <div id="textOptions" hidden>
+              <label for="caption">Caption</label>
+              <input id="caption" value="" maxlength="46" placeholder="Type a caption" />
+              <label>Color <output id="textHex"></output></label>
+              <input type="hidden" id="textColor" value="#ffffff">
+              <label for="size">Size <output id="sizeValue"></output></label>
+              <input id="size" type="range" min="0" max="1000" step="1">
+              <details>
+                <summary>More options</summary>
+                <label>Style</label>
+                <select id="style" data-seg>
+                  <option>Outline</option>
+                  <option>Box</option>
+                  <option>Plain</option>
+                </select>
+                <label for="pos">Position</label>
+                <select id="pos">
+                  <option>Bottom</option>
+                  <option>Center</option>
+                  <option>Top</option>
+                  <option disabled>Custom</option>
+                </select>
+                <div class="pair">
+                  <div><label for="from">Shows at (s)</label><input id="from" type="number" min="0" max="30" step=".1" value="7" /></div>
+                  <div><label for="to">Hides at (s)</label><input id="to" type="number" min=".1" max="30" step=".1" value="14" /></div>
+                </div>
+                <div class="pair">
+                  <div><label for="textIn">Fade in</label><select id="textIn"><option>Off</option><option>0.25s</option><option>0.5s</option><option>1s</option><option>2s</option></select></div>
+                  <div><label for="textOut">Fade out</label><select id="textOut"><option>Off</option><option>0.25s</option><option>0.5s</option><option>1s</option><option>2s</option></select></div>
+                </div>
+              </details>
+            </div>
+          </div>
+          <div id="coverPanel" class="panel" hidden>
+            <div class="add">
+              <button id="addCover" data-i="plus">Add cover</button>
+              <button id="removeCover" class="danger" title="Remove cover" aria-label="Remove cover" data-i="trash"></button>
+            </div>
+            <small>Hide a name, chat or scoreboard.</small>
+            <div id="coverOptions" hidden>
+              <label>Type</label>
+              <select id="coverMode" data-seg><option value="solid">Solid</option><option value="blur">Blur</option></select>
+              <div id="fillOptions">
+                <label>Color <output id="hex"></output></label>
+                <input id="coverColor" type="hidden" value="#000000">
+              </div>
+              <small id="blurHint" hidden>Use Solid to hide private information completely.</small>
+            </div>
+          </div>
+          <div id="audioPanel" class="panel" hidden>
+            <label for="level">Clip volume <output id="out">100%</output></label>
+            <input type="range" min="0" max="200" step="any" value="100" id="level" />
+            <small id="boostHint" hidden>Boost can distort loud sounds. Preview before saving.</small>
+            <button id="silence" class="wide" data-i="silent">Mute clip</button>
+            <details>
+              <summary>More options</summary>
+              <div class="pair">
+                <div><label for="fadein">Fade in</label><select id="fadein"><option>Off</option><option>0.5s</option><option>1s</option><option>2s</option></select></div>
+                <div><label for="fadeout">Fade out</label><select id="fadeout"><option>Off</option><option>0.5s</option><option>1s</option><option>2s</option></select></div>
+              </div>
+            </details>
+          </div>
+          <div id="speedPanel" class="panel" hidden>
+            <label>Clip speed</label>
+            <select id="speed" data-seg="3">
+              <option value="0.5">0.5x</option><option value="0.75">0.75x</option>
+              <option value="1" selected>1x</option><option value="1.25">1.25x</option>
+              <option value="1.5">1.5x</option><option value="2">2x</option>
+            </select>
+            <small>Changes the whole clip. Voices keep their normal pitch.</small>
+          </div>
+        </aside>
+      </div>
+      <div class="row" id="actions">
+        <button id="lib" data-i="folder">Show in folder</button
+        ><button id="open" data-i="external">Open file</button>
+        <div class="grow"></div>
+        <button id="delete" data-i="trash">Delete</button>
+      </div>
+    </div>
+    <dialog id="discardDialog" aria-labelledby="discardTitle" aria-describedby="discardBody">
+      <h2 id="discardTitle">Discard unsaved edits?</h2>
+      <p id="discardBody">You'll lose your changes to this clip. The original will stay unchanged.</p>
+      <div>
+        <button id="discard">Discard edits</button>
+        <button id="keep" class="primary" autofocus>Keep editing</button>
+      </div>
+    </dialog>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id),
+      icons = {
+        cover: "M3 5h18v14H3zM3 13l8-8M5 19L19 5M13 19l8-8",
+        text: "M4 7V4h16v3m-8-3v16m-4 0h8",
+        home: "M3 10l9-8 9 8v11h-6v-7H9v7H3z",
+        history: "M3 12a9 9 0 1 0 3-7L3 8m0-5v5h5m4-1v6l4 2",
+        capture: "M3 5h13v14H3zM16 10l6-4v12l-6-4",
+        detect: "M2 12h4l3-8 5 16 3-8h5",
+        gear: "M9 3h6l1 3 3 1 2 4-2 3 1 3-4 4-4-1-3 1-5-4 1-3-2-3 2-4 3-1zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
+        heart: "M12 21 3 12C-3 4 7 0 12 7 17 0 27 4 21 12Z",
+        folder: "M4.5 4.5H8Q9 4.5 10 5.5L11 6.5Q12 7.5 13 7.5H19.5Q21.5 7.5 21.5 9.5V17.5Q21.5 19.5 19.5 19.5H4.5Q2.5 19.5 2.5 17.5V6.5Q2.5 4.5 4.5 4.5Z",
+        trash: "M3 6H21M8 6L9.2 3H14.8L16 6M5.4 8.3L6.3 19Q6.5 21 8 21H16Q17.5 21 17.7 19L18.6 8.3M9.8 10V17M14.2 10V17",
+        external: "M13 3H21V11M21 3L10 14M10 5H4V20H19V14",
+        back: "M20 12H4m7-7-7 7 7 7",
+        edit: "M4 16 16 4q2-2 4 0t0 4L8 20l-5 1zM14 6l4 4",
+        play: "M7.5 5V19L19 12Z",
+        pause: "M8 5v14M16 5v14",
+        full: "M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5",
+        sound: "M2.5 9H6.5L12 4.5V19.5L6.5 15H2.5ZM16 8.5Q19 12 16 15.5M19 5Q25 12 19 19",
+        silent: "M2.5 9H6.5L12 4.5V19.5L6.5 15H2.5ZM16.5 9.5L21.5 14.5M21.5 9.5L16.5 14.5",
+        trim: "M5 5H19Q22 5 22 8V16Q22 19 19 19H5Q2 19 2 16V8Q2 5 5 5ZM7 5V19M17 5V19",
+        cut: "M8.5 6.5a3 3 0 1 1-6 0a3 3 0 1 1 6 0ZM8.5 17.5a3 3 0 1 1-6 0a3 3 0 1 1 6 0ZM5.5 9.5Q8.5 9.5 12 12L21 19M5.5 14.5Q8.5 14.5 12 12L21 5",
+        undo: "M8 4 3 9l5 5M3 9h11a6 6 0 0 1 0 12h-4",
+        redo: "m16 4 5 5-5 5m5-5H10a6 6 0 0 0 0 12h4",
+        speed: "M4 18a9 9 0 1 1 16 0M12 14l4-5",
+        camera: "M3 7h4l2-3h6l2 3h4v13H3zM16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0",
+        plus: "M12 5v14M5 12h14",
+        down: "m6 9 6 6 6-6",
+      };
+    const icon = (k) =>
+      '<svg class="' + k + '" viewBox="0 0 24 24"><path d="' + icons[k] + '"/></svg>';
+    document
+      .querySelectorAll("[data-i]")
+      .forEach((b) => b.insertAdjacentHTML("afterbegin", icon(b.dataset.i)));
+    const v = $("screen"),
+      send = (s) => window.ipc.postMessage(s),
+      strip = $("strip").getContext("2d");
+    let info = {},
+      duration = 1,
+      a = 0,
+      b = 1,
+      l = 0,
+      r = 0,
+      cut = false,
+      has = false,
+      editor = false,
+      full = false,
+      preview = false,
+      busy = false,
+      drag = null,
+      loaded = false,
+      restoring = false;
+    const THUMB_SLOTS = 12;
+    let thumbRun = 0,
+      thumbWorkers = [],
+      thumbTimers = [],
+      thumbDrawn = new Array(THUMB_SLOTS).fill(false),
+      thumbDone = false,
+      thumbCanvas = null,
+      waveRequested = false;
+    const pct = (t) => (100 * t) / duration + "%",
+      stamp = (t) =>
+        String(Math.floor(t / 60)).padStart(2, "0") +
+        ":" +
+        ((Math.floor(t * 10) % 600) / 10).toFixed(1).padStart(4, "0");
+    const speed = () => +$("speed").value,
+      lengthOfEdit = () => (b - a - (has ? r - l : 0))/speed(),
+      fade = (id) => parseFloat($(id).value) || 0;
+    function message(text) {
+      if (!text && info?.editingError) text = info.editingError;
+      $("notice").hidden = !text;
+      $("notice").textContent = text;
+      syncDraft(true);
+    }
+    const savingNote = () => info.outside ? "Saving a copy to your Library…" : "Saving a new copy next to the original…";
+    function favorite(on) {
+      $("heart").setAttribute("aria-pressed", on);
+      $("heart").title = on ? "Remove from favorites" : "Add to favorites";
+      $("delete").disabled = busy;
+      $("delete").title = on ? "Delete favorite…" : "Delete";
+    }
+    // Side-by-side buttons and color dots drive the plain inputs the editor already reads.
+    const refreshers = [];
+    const fire = (input, type) => input.dispatchEvent(new Event(type,{bubbles:true}));
+    for (const select of document.querySelectorAll("select[data-seg]")) {
+      const seg = document.createElement("div");
+      seg.className = select.dataset.seg ? "seg rows" : "seg";
+      seg.append(...[...select.options].map(option => {
+        const button = document.createElement("button");
+        button.textContent = option.text;
+        button.onclick = () => {
+          select.value = option.value;
+          fire(select,"input");
+          fire(select,"change");
+        };
+        return button;
+      }));
+      select.hidden = true;
+      select.after(seg);
+      refreshers.push(() => [...seg.children].forEach((button,i) => {
+        button.classList.toggle("active",i === select.selectedIndex);
+        button.setAttribute("aria-pressed",i === select.selectedIndex);
+      }));
+    }
+    const picker = document.createElement("div");
+    picker.id = "picker";
+    picker.hidden = true;
+    picker.innerHTML = '<header>Custom color<button>Done</button></header><div id="wheel"><i></i></div>' +
+      '<input type="range" id="shade" min="0" max="1" step=".005" aria-label="Brightness">' +
+      '<div id="rgb">' + ["R","G","B"].map(c => `<b>${c}</b><input type="number" min="0" max="255" aria-label="${c}">`).join("") + "</div>";
+    let picking = null, hue = 0, sat = 0, lastColor = null;
+    const channels = color => [1,3,5].map(i => parseInt(color.slice(i,i+2),16));
+    const toHex = rgb => "#" + rgb.map(n => Math.round(n).toString(16).padStart(2,"0")).join("");
+    const fromWheel = (h,s,l) => [5,3,1].map(n => {
+      const k = (n+h*6)%6;
+      return 255*l*(1-s*Math.max(0,Math.min(k,4-k,1)));
+    });
+    function closePicker() { picker.hidden = true; picking = null; }
+    function readColor() {
+      const [r,g,b] = channels(picking.value), max = Math.max(r,g,b), d = max-Math.min(r,g,b);
+      // Greys have no hue of their own, so keep the marker where it was.
+      if (d) hue = (((max === r ? (g-b)/d : max === g ? 2+(b-r)/d : 4+(r-g)/d)/6)+1)%1;
+      if (max) sat = d/max;
+      $("shade").value = max/255;
+    }
+    function paintPicker() {
+      const dot = $("wheel").firstChild, turn = hue*2*Math.PI;
+      dot.style.left = 50+50*sat*Math.cos(turn)+"%";
+      dot.style.top = 50+50*sat*Math.sin(turn)+"%";
+      $("shade").style.background = `linear-gradient(90deg,#000,${toHex(fromWheel(hue,sat,1))})`;
+      picker.querySelectorAll("#rgb input").forEach((input,i) => {
+        if (document.activeElement !== input) input.value = channels(picking.value)[i];
+      });
+    }
+    function setColor(input, color) {
+      input.value = color;
+      fire(input,"input");
+    }
+    function pickAt(e) {
+      const box = $("wheel").getBoundingClientRect(), half = box.width/2;
+      const x = e.clientX-box.left-half, y = e.clientY-box.top-half;
+      hue = (Math.atan2(y,x)/(2*Math.PI)+1)%1;
+      sat = Math.min(1,Math.hypot(x,y)/half);
+      if (!+$("shade").value) $("shade").value = 1;
+      setColor(picking,toHex(fromWheel(hue,sat,+$("shade").value)));
+    }
+    function keepColor() {
+      lastColor = picking.value;
+      fire(picking,"change");
+    }
+    $("coverOptions").append(picker);
+    picker.querySelector("button").onclick = closePicker;
+    $("wheel").onpointerdown = e => {
+      if (e.button) return;
+      e.preventDefault();
+      document.activeElement.blur();
+      $("wheel").setPointerCapture(e.pointerId);
+      pickAt(e);
+    };
+    $("wheel").onpointermove = e => { if ($("wheel").hasPointerCapture(e.pointerId)) pickAt(e); };
+    $("wheel").onlostpointercapture = () => { if (picking) keepColor(); };
+    $("shade").oninput = () => setColor(picking,toHex(fromWheel(hue,sat,+$("shade").value)));
+    $("shade").onchange = keepColor;
+    picker.querySelectorAll("#rgb input").forEach((input,i) => input.onchange = () => {
+      const rgb = channels(picking.value);
+      rgb[i] = Math.max(0,Math.min(255,Math.round(+input.value) || 0));
+      input.value = rgb[i];
+      setColor(picking,toHex(rgb));
+      readColor();
+      paintPicker();
+      keepColor();
+    });
+    const presets = {White:"#ffffff",Black:"#000000",Red:"#ff5551",Yellow:"#ffd338",Blue:"#43a7ff"};
+    for (const id of ["textColor","coverColor"]) {
+      const input = $(id), row = document.createElement("div");
+      row.className = "colors";
+      const dot = (name, color) => {
+        const button = document.createElement("button");
+        button.title = name;
+        button.setAttribute("aria-label",name);
+        button.onclick = () => {
+          setColor(input,button.dataset.color);
+          fire(input,"change");
+          if (picking) { readColor(); paintPicker(); }
+        };
+        if (color) button.style.background = button.dataset.color = color;
+        row.append(button);
+        return button;
+      };
+      for (const [name,color] of Object.entries(presets)) dot(name,color);
+      const last = dot("Last custom color"), any = dot("Choose any color");
+      any.className = "any";
+      any.onclick = () => {
+        if (picking === input) return closePicker();
+        picking = input;
+        row.after(picker);
+        picker.hidden = false;
+        readColor();
+        paintPicker();
+      };
+      input.after(row);
+      refreshers.push(() => {
+        const now = input.value.toLowerCase(), custom = !Object.values(presets).includes(now);
+        const recent = lastColor && !Object.values(presets).includes(lastColor) ? lastColor : custom ? now : null;
+        last.hidden = !recent;
+        if (recent) last.style.background = last.dataset.color = recent;
+        for (const button of row.children) button.classList.toggle("active",button !== any && !button.hidden && button.dataset.color === now);
+        any.classList.toggle("active",picking === input);
+        if (picking === input) paintPicker();
+      });
+    }
+    $("saveSize").insertAdjacentHTML("afterbegin",icon("down"));
+    let captionCenter = null, movingText = null, captionScale = 1;
+    let cover = null, movingCover = null, timingDrag = null;
+    const layerLimit = 16;
+    let texts = [], covers = [], textIndex = 0, coverIndex = 0;
+    function currentText() {
+      return {text:$("caption").value,from:+$("from").value,to:+$("to").value,
+        position:$("pos").selectedIndex,center:captionCenter,caption_scale:captionScale,
+        style:$("style").selectedIndex,color:$("textColor").value,fades:[fade("textIn"),fade("textOut")]};
+    }
+    function collectLayers() {
+      const text = currentText();
+      if (texts.length || text.text.trim()) texts[textIndex] = text;
+      if (cover) covers[coverIndex] = cover;
+      return {texts:texts.slice(),covers:covers.slice()};
+    }
+    function loadText(layer) {
+      $("caption").value = layer?.text ?? "";
+      $("textColor").value = layer?.color ?? "#ffffff";
+      $("from").value = layer?.from ?? 0;
+      $("to").value = layer?.to ?? +duration.toFixed(3);
+      captionCenter = layer?.center ?? null;
+      captionScale = layer?.caption_scale ?? 1;
+      $("pos").selectedIndex = layer?.position ?? 0;
+      $("style").selectedIndex = layer?.style ?? 0;
+      for (const [i,id] of ["textIn","textOut"].entries()) {
+        const value = layer?.fades?.[i] || 0;
+        $(id).selectedIndex = Math.max(0,[...$(id).options].findIndex(o => (parseFloat(o.value)||0) === value));
+      }
+    }
+    let savedEdit, exporting, leavePlayer = false;
+    const dialog = $("discardDialog");
+    function editState() {
+      return {
+        start: a, end: b, cut: has ? [l, r] : null,
+        volume: +$("level").value / 100,
+        fade_in: fade("fadein"), fade_out: fade("fadeout"),
+        height: [0, 1080, 720, 480, 0][$("resolution").selectedIndex],
+        max_mb: $("resolution").value === "discord" ? 20 : 0,
+        speed:speed(), overlays:collectLayers(),
+      };
+    }
+    function restoreEdit(state) {
+      a = Math.max(0, Math.min(duration, Number(state.start) || 0));
+      b = Math.max(
+        a,
+        Math.min(duration, Number.isFinite(state.end) ? state.end : duration),
+      );
+      cut = false;
+      has = Array.isArray(state.cut) && state.cut.length === 2;
+      if (has) {
+        l = Math.max(a, Math.min(b, Number(state.cut[0]) || 0));
+        r = Math.max(l, Math.min(b, Number(state.cut[1]) || 0));
+        if (r <= l) {
+          has = false;
+          l = r = 0;
+        }
+      } else {
+        l = r = 0;
+      }
+      $("level").value = Math.max(
+        0,
+        Math.min(
+          +$("level").max,
+          (Number.isFinite(state.volume) ? state.volume : 1) * 100,
+        ),
+      );
+      lastLevel = +$("level").value || 100;
+      for (const [id, value] of [
+        ["fadein", state.fade_in],
+        ["fadeout", state.fade_out],
+      ]) {
+        const idx = [...$(id).options].findIndex(
+          (o) => (parseFloat(o.value) || 0) === value,
+        );
+        if (idx < 0 && Number.isFinite(value) && value > 0 && value <= 2) {
+          $(id).add(new Option(`${value}s`, String(value)));
+          $(id).selectedIndex = $(id).options.length - 1;
+        } else {
+          $(id).selectedIndex = Math.max(0, idx);
+        }
+      }
+      const resIdx = state.max_mb ? 4 : [0, 1080, 720, 480].indexOf(state.height);
+      $("resolution").selectedIndex =
+        resIdx >= 0 && !$("resolution").options[resIdx].disabled ? resIdx : 0;
+      $("speed").value = String(state.speed || 1);
+      texts = state.overlays?.texts?.slice() ?? (state.text ? [{...state,fades:state.overlays?.fades}] : []);
+      covers = state.overlays?.covers?.slice() ?? (state.overlays?.cover ? [state.overlays.cover] : []);
+      textIndex = Math.max(0,Math.min(textIndex,texts.length-1));
+      coverIndex = Math.max(0,Math.min(coverIndex,covers.length-1));
+      cover = covers[coverIndex] || null;
+      loadText(texts[textIndex]);
+    }
+    function isDirty() {
+      return (
+        editor &&
+        !!savedEdit &&
+        JSON.stringify(editState()) !== JSON.stringify(exporting || savedEdit)
+      );
+    }
+    let draftTimer = 0,
+      lastDraftJson = "",
+      lastPosSent = 0,
+      lastPosVal = -1;
+    function buildDraft() {
+      return {
+        edit: editState(),
+        textIndex, coverIndex,
+        savedEdit,
+        exporting: busy ? exporting : null,
+        cut,
+        tab: openTab,
+        lastLevel,
+        volume: +$("volume").value,
+        lastVolume,
+        time: Number.isFinite(v.currentTime) ? v.currentTime : 0,
+        dirty: isDirty(),
+        confirmLeave: dialog.open ? leavePlayer : null,
+        notice: $("notice").hidden ? "" : $("notice").textContent,
+      };
+    }
+    function flushDraft(force = false) {
+      if (draftTimer) {
+        clearTimeout(draftTimer);
+        draftTimer = 0;
+      }
+      if (!editor || restoring || !loaded) return;
+      const payload = JSON.stringify(buildDraft());
+      if (!force && payload === lastDraftJson) return;
+      lastDraftJson = payload;
+      send("draft:" + payload);
+    }
+    function syncDraft(immediate = false) {
+      if (!editor || restoring || !loaded) return;
+      if (immediate) {
+        flushDraft();
+        return;
+      }
+      if (!draftTimer) {
+        draftTimer = setTimeout(() => flushDraft(false), 80);
+      }
+    }
+    function syncHistory() {
+      if (!editor || restoring || !loaded || !current) return;
+      send("history:" + JSON.stringify({ past, future, current }));
+    }
+    function syncPos(immediate = false, force = false) {
+      if (!editor || restoring || !loaded || !Number.isFinite(v.currentTime)) return;
+      const now = performance.now();
+      const t = +v.currentTime.toFixed(3);
+      if (!force) {
+        if (!immediate && (now - lastPosSent < 250 || Math.abs(t - lastPosVal) < 0.01)) return;
+        if (immediate && Math.abs(t - lastPosVal) < 0.001) return;
+      }
+      lastPosSent = now;
+      lastPosVal = t;
+      send("pos:" + t);
+    }
+    // Keep export data separate from editor-only details such as the active grips.
+    const past = [], future = [];
+    let current;
+    function snapshot() {
+      return {edit:editState(), cutting:cut, lastLevel, textIndex, coverIndex};
+    }
+    function resetHistory() {
+      past.length = future.length = 0;
+      current = snapshot();
+      historyButtons();
+      syncHistory();
+    }
+    function commitEdit() {
+      if (!editor || !current) return;
+      const next = snapshot();
+      if (JSON.stringify(next.edit) === JSON.stringify(current.edit)) return;
+      if (past.length >= 32) past.shift();
+      past.push(current);
+      current = next;
+      future.length = 0;
+      historyButtons();
+      syncHistory();
+      syncDraft(true);
+    }
+    function stepEdit(redo) {
+      const previous = (redo ? future : past).pop();
+      if (!previous) return;
+      v.pause();
+      preview = false;
+      (redo ? past : future).push(current);
+      current = previous;
+      textIndex = current.textIndex || 0;
+      coverIndex = current.coverIndex || 0;
+      restoreEdit(current.edit);
+      cut = current.cutting && openTab === "trim";
+      lastLevel = current.lastLevel;
+      v.currentTime = Math.max(a, Math.min(b, v.currentTime));
+      historyButtons();
+      message("");
+      render();
+      syncHistory();
+      syncDraft(true);
+    }
+    function historyButtons() {
+      $("undo").disabled = !past.length;
+      $("redo").disabled = !future.length;
+    }
+    $("undo").onclick = () => stepEdit(false);
+    $("redo").onclick = () => stepEdit(true);
+    function requestLeave(closePlayer) {
+      if (dialog.open) {
+        if (closePlayer) send("stay");
+        return;
+      }
+      leavePlayer = closePlayer;
+      if (isDirty()) {
+        v.pause();
+        dialog.showModal();
+        $("keep").focus();
+        syncDraft(true);
+      } else if (closePlayer) send("close");
+      else mode(false);
+    }
+    $("keep").onclick = () => {
+      dialog.close();
+      syncDraft(true);
+      if (leavePlayer) send("stay");
+    };
+    dialog.oncancel = (event) => {
+      event.preventDefault();
+      $("keep").click();
+    };
+    $("discard").onclick = () => {
+      dialog.close();
+      if (leavePlayer) send("close");
+      else {
+        restoreEdit(exporting || savedEdit);
+        resetHistory();
+        mode(false);
+      }
+    };
+    function saveLabel() {
+      const size = $("resolution");
+      $("save").disabled = size.disabled = busy;
+      $("save").textContent = busy ? "Saving…" : "Save copy" + (size.selectedIndex ?
+        ` (${size.value === "discord" ? "Discord" : size.value})` : "");
+    }
+    function saving(on, success = false) {
+      if (!on) {
+        if (success && exporting) savedEdit = exporting;
+        exporting = null;
+      }
+      busy = on;
+      saveLabel();
+      favorite($("heart").getAttribute("aria-pressed") === "true");
+      syncDraft(true);
+    }
+    function init(data) {
+      restoring = true;
+      loaded = false;
+      info = data;
+      document.documentElement.classList.toggle("light", data.light);
+      favorite(data.favorite);
+      $("delete").hidden = !!data.outside;
+      $("edit").disabled = true;
+      if (data.editingError) $("edit").title = data.editingError;
+      for (const name of ["text", "cover"])
+        document.querySelector(`[data-tab=${name}]`).hidden = data.audio;
+      $("frame").hidden = data.audio;
+      $("saveGroup").classList.toggle("whole", !!data.audio);
+      $("audioArt").hidden = !data.audio;
+      if (data.fullscreen) fullscreen(true);
+      if (data.audio && !data.editingError) {
+        v.style.aspectRatio = "3 / 1";
+        waveRequested = true;
+        send("wave");
+      }
+      tab("trim");
+      mode(false);
+      v.src = "/media";
+    }
+    function mode(on) {
+      if (editor !== on && !restoring) send(on ? "editing" : "viewing");
+      editor = on;
+      v.pause();
+      preview = false;
+      document.body.classList.toggle("editor", on);
+      $("title").textContent = on ? "Edit clip" : info.title;
+      $("back").title = on ? "Back to player" : "Back to clips";
+      $("meta").textContent = [
+        on ? info.title : "",
+        info.date,
+        info.audio ? (info.format || "Audio") : v.videoHeight ? v.videoHeight + "p" : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      $("panel").hidden = $("tools").hidden = $("editBar").hidden = $("range").hidden = !on;
+      $("actions").hidden = $("edit").hidden = on;
+      $("heart").hidden = on || !!info.outside;
+      $("seek").hidden = on && !full;
+      if (on) {
+        if (!info.audio && !thumbDone) thumbnails();
+        if (!info.audio && !waveRequested) {
+          waveRequested = true;
+          send("wave");
+        }
+      } else {
+        cancelThumbnails();
+        lastDraftJson = "";
+      }
+      if (!busy) message("");
+      render();
+      if (on && loaded && !restoring) {
+        syncPos(true);
+        syncDraft(true);
+        syncHistory();
+      }
+    }
+    function fullscreen(on) {
+      full = on;
+      document.body.classList.toggle("full", on);
+      $("seek").hidden = editor && !on;
+      render();
+    }
+    let openTab = "trim";
+    function tab(name) {
+      openTab = name;
+      // Only the Trim tab shows the red cut handles.
+      if (name !== "trim") cut = false;
+      closePicker();
+      for (const button of document.querySelectorAll("#tabs button")) {
+        const on = button.dataset.tab === name;
+        button.classList.toggle("active", on);
+        $(button.dataset.tab + "Panel").hidden = !on;
+      }
+      if (loaded) render();
+      syncDraft(true);
+    }
+    v.onloadedmetadata = () => {
+      if (!Number.isFinite(v.duration) || v.duration <= 0) {
+        restoring = false;
+        loaded = true;
+        message("Unable to read clip length. Try Open file.");
+        send("load_error");
+        return;
+      }
+      duration = b = v.duration;
+      $("seek").max = duration;
+      $("edit").disabled = !!info.editingError;
+      $("total").textContent = "/ " + stamp(duration);
+      for (const option of $("resolution").options) {
+        option.disabled = parseInt(option.value) >= v.videoHeight;
+      }
+      $("from").max = $("to").max = duration;
+      $("from").value = 0;
+      $("to").value = +duration.toFixed(3);
+      if (info.restore && !info.editingError) {
+        const d = info.restore;
+        textIndex = d.textIndex || 0;
+        coverIndex = d.coverIndex || 0;
+        if (d.edit) restoreEdit(d.edit);
+        cut = !!d.cut && has;
+        if (typeof d.lastLevel === "number" && Number.isFinite(d.lastLevel)) {
+          lastLevel = d.lastLevel;
+        }
+        if (typeof d.volume === "number" && Number.isFinite(d.volume)) {
+          $("volume").value = Math.max(0, Math.min(1, d.volume));
+        }
+        if (typeof d.lastVolume === "number" && Number.isFinite(d.lastVolume)) {
+          lastVolume = d.lastVolume;
+        }
+        savedEdit = d.savedEdit || editState();
+        exporting = info.busy && d.exporting ? d.exporting : null;
+        tab(d.tab || "trim");
+        const h = info.restoreHistory;
+        if (h && Array.isArray(h.past) && Array.isArray(h.future) && h.current) {
+          past.length = 0;
+          future.length = 0;
+          past.push(...h.past.slice(-32));
+          future.push(...h.future.slice(-32));
+          current = h.current;
+          historyButtons();
+        } else {
+          resetHistory();
+        }
+        const restoreTime =
+          typeof info.restoreTime === "number" ? info.restoreTime : d.time;
+        if (Number.isFinite(restoreTime)) {
+          v.currentTime = Math.max(0, Math.min(duration, restoreTime));
+        }
+        mode(true);
+        if (info.busy) {
+          saving(true);
+          message(savingNote());
+        } else if (info.pendingNotice) {
+          message(info.pendingNotice);
+        } else if (d.notice) {
+          message(d.notice);
+        }
+        restoring = false;
+        loaded = true;
+        if (
+          !info.pendingLeave &&
+          (d.confirmLeave === false || d.confirmLeave === true)
+        ) {
+          requestLeave(d.confirmLeave);
+        }
+        syncPos(true);
+        syncDraft(true);
+        send("loaded");
+      } else {
+        savedEdit = editState();
+        resetHistory();
+        const enterEditor = info.startEditing && !info.editingError;
+        if (enterEditor && !info.restore) {
+          // Ensure Rust bridge knows edit mode is active on fresh startEditing opens.
+          restoring = false;
+        }
+        mode(enterEditor);
+        if (info.busy) {
+          saving(true);
+          message(savingNote());
+        } else if (info.pendingNotice) {
+          message(info.pendingNotice);
+        }
+        if (
+          typeof info.restoreTime === "number" &&
+          Number.isFinite(info.restoreTime)
+        ) {
+          v.currentTime = Math.max(0, Math.min(duration, info.restoreTime));
+        }
+        restoring = false;
+        loaded = true;
+        if (editor) {
+          syncPos(true);
+          syncDraft(true);
+          syncHistory();
+        }
+        send("loaded");
+        if (!editor) v.play().catch(() => {});
+      }
+    };
+    v.onerror = () => {
+      restoring = false;
+      loaded = true;
+      message(
+        "Windows could not play this format here. Use Open file to try your default player.",
+      );
+      send("load_error");
+    };
+    function trackTileAspect() {
+      const box = $("track").getBoundingClientRect();
+      if (box.width > 0 && box.height > 0) {
+        const aspect = ((109 * box.width) / 1320) / ((99 * box.height) / 140);
+        if (Number.isFinite(aspect) && aspect > 0) {
+          return Math.max(0.75, Math.min(2.2, aspect));
+        }
+      }
+      return 16 / 9;
+    }
+    function drawThumbTile(ctx, source, index, tileAspect) {
+      const sw0 = source.videoWidth || source.naturalWidth || source.width;
+      const sh0 = source.videoHeight || source.naturalHeight || source.height;
+      if (!sw0 || !sh0) return false;
+      const dx = index * 110,
+        dy = 0,
+        dw = 109,
+        dh = 99;
+      const srcAspect = sw0 / sh0;
+      const targetAspect = tileAspect > 0 ? tileAspect : 16 / 9;
+      let sx = 0,
+        sy = 0,
+        sw = sw0,
+        sh = sh0;
+      if (srcAspect > targetAspect) {
+        sw = sh0 * targetAspect;
+        sx = (sw0 - sw) * 0.5;
+      } else if (srcAspect < targetAspect) {
+        sh = sw0 / targetAspect;
+        sy = (sh0 - sh) * 0.5;
+      }
+      ctx.fillStyle = "#16171d";
+      ctx.fillRect(dx, dy, dw, dh);
+      ctx.drawImage(source, sx, sy, sw, sh, dx, dy, dw, dh);
+      return true;
+    }
+    function cancelThumbnails() {
+      thumbRun++;
+      for (const id of thumbTimers) clearTimeout(id);
+      thumbTimers.length = 0;
+      for (const film of thumbWorkers) {
+        film.onloadedmetadata = film.onseeked = film.onloadeddata = film.onerror = null;
+        film.pause();
+        film.removeAttribute("src");
+        film.load();
+      }
+      thumbWorkers.length = 0;
+    }
+    function decodeThumbnails(run) {
+      const remaining = [];
+      for (let i = 0; i < THUMB_SLOTS; i++) {
+        if (!thumbDrawn[i]) remaining.push(i);
+      }
+      if (!remaining.length) {
+        thumbDone = true;
+        return;
+      }
+      if (!thumbCanvas) {
+        thumbCanvas = document.createElement("canvas");
+        thumbCanvas.width = 1320;
+        thumbCanvas.height = 99;
+      }
+      const cacheCtx = thumbCanvas.getContext("2d");
+      const tileAspect = trackTileAspect();
+      const pixels = (v.videoWidth || 1920) * (v.videoHeight || 1080);
+      const maxWorkers =
+        duration <= 2 ? 1 : pixels > 4000000 ? 2 : pixels > 2500000 ? 3 : 4;
+      const workerCount = Math.min(maxWorkers, remaining.length);
+      const chunk = Math.ceil(remaining.length / workerCount);
+      let activeWorkers = 0;
+      let failedAny = false;
+
+      function finishWorker(film) {
+        film.onloadedmetadata = film.onseeked = film.onloadeddata = film.onerror = null;
+        film.pause();
+        film.removeAttribute("src");
+        film.load();
+        const pos = thumbWorkers.indexOf(film);
+        if (pos !== -1) thumbWorkers.splice(pos, 1);
+        activeWorkers--;
+        if (activeWorkers === 0 && run === thumbRun) {
+          if (!failedAny && thumbDrawn.every(Boolean)) {
+            thumbDone = true;
+            try {
+              const dataUrl = thumbCanvas.toDataURL("image/jpeg", 0.8);
+              if (dataUrl.startsWith("data:image/jpeg;base64,")) {
+                info.filmstrip = dataUrl;
+                send("filmstrip:" + dataUrl);
+              }
+            } catch (_) {}
+          }
+        }
+      }
+
+      for (let w = 0; w < workerCount; w++) {
+        const slots = remaining.slice(w * chunk, (w + 1) * chunk);
+        if (!slots.length) continue;
+        const film = document.createElement("video");
+        film.muted = true;
+        film.playsInline = true;
+        film.preload = "metadata";
+        film.disableRemotePlayback = true;
+        thumbWorkers.push(film);
+        activeWorkers++;
+
+        let cursor = 0;
+        let timerId = 0;
+        const clearTimer = () => {
+          if (!timerId) return;
+          clearTimeout(timerId);
+          const idx = thumbTimers.indexOf(timerId);
+          if (idx !== -1) thumbTimers.splice(idx, 1);
+          timerId = 0;
+        };
+        const armTimer = (ms, onTimeout) => {
+          clearTimer();
+          timerId = setTimeout(() => {
+            const idx = thumbTimers.indexOf(timerId);
+            if (idx !== -1) thumbTimers.splice(idx, 1);
+            timerId = 0;
+            onTimeout();
+          }, ms);
+          thumbTimers.push(timerId);
+        };
+        const slotTime = (slot) =>
+          Math.min(
+            Math.max(0, (duration * (slot + 0.5)) / THUMB_SLOTS),
+            Math.max(0, duration - 0.001),
+          );
+        const capture = (expectedSlot) => {
+          if (run !== thumbRun || slots[cursor] !== expectedSlot) return;
+          clearTimer();
+          film.onloadeddata = null;
+          if (
+            film.readyState >= 2 &&
+            film.videoWidth > 0 &&
+            film.videoHeight > 0 &&
+            drawThumbTile(strip, film, expectedSlot, tileAspect)
+          ) {
+            drawThumbTile(cacheCtx, film, expectedSlot, tileAspect);
+            thumbDrawn[expectedSlot] = true;
+          } else {
+            failedAny = true;
+          }
+          cursor++;
+          step();
+        };
+        const step = () => {
+          if (run !== thumbRun) return;
+          clearTimer();
+          film.onloadeddata = null;
+          if (cursor >= slots.length) {
+            finishWorker(film);
+            return;
+          }
+          const slot = slots[cursor];
+          const target = slotTime(slot);
+          armTimer(4000, () => {
+            if (run !== thumbRun || slots[cursor] !== slot) return;
+            failedAny = true;
+            cursor++;
+            step();
+          });
+          if (Math.abs(film.currentTime - target) < 0.0005 && film.readyState >= 2) {
+            capture(slot);
+          } else {
+            film.currentTime = target;
+          }
+        };
+        film.onloadedmetadata = () => {
+          if (run !== thumbRun) return;
+          clearTimer();
+          step();
+        };
+        film.onseeked = () => {
+          if (run !== thumbRun || cursor >= slots.length) return;
+          const slot = slots[cursor];
+          if (film.readyState >= 2 && film.videoWidth > 0 && film.videoHeight > 0) {
+            capture(slot);
+          } else {
+            film.onloadeddata = () => capture(slot);
+          }
+        };
+        film.onerror = () => {
+          if (run !== thumbRun) return;
+          clearTimer();
+          failedAny = true;
+          finishWorker(film);
+        };
+        armTimer(6000, () => {
+          if (run !== thumbRun) return;
+          failedAny = true;
+          finishWorker(film);
+        });
+        film.src = "/media?thumb=" + w;
+      }
+    }
+    function thumbnails() {
+      if (thumbDone) return;
+      cancelThumbnails();
+      const run = thumbRun;
+      if (info.filmstrip) {
+        const img = new Image();
+        img.onload = () => {
+          if (run !== thumbRun) return;
+          strip.clearRect(0, 0, 1320, 100);
+          strip.drawImage(img, 0, 0, 1320, 99);
+          thumbDrawn.fill(true);
+          thumbDone = true;
+        };
+        img.onerror = () => {
+          if (run !== thumbRun) return;
+          info.filmstrip = null;
+          decodeThumbnails(run);
+        };
+        img.src = info.filmstrip;
+        return;
+      }
+      decodeThumbnails(run);
+    }
+    function waveform(values) {
+      waveRequested = true;
+      for (let [canvas, y, h] of [
+        [$("strip"), info.audio ? 70 : 120, info.audio ? 64 : 19],
+        [$("audioArt"), 100, 95],
+      ]) {
+        const pen = canvas.getContext("2d");
+        if (canvas.id === "strip") {
+          pen.clearRect(
+            0,
+            info.audio ? 0 : 100,
+            canvas.width,
+            info.audio ? canvas.height : 40,
+          );
+        } else {
+          pen.clearRect(0, 0, canvas.width, canvas.height);
+        }
+        pen.fillStyle = canvas.id === "strip" ? "#c3b2a9" : "#e8a27c";
+        const step = canvas.width / values.length;
+        values.forEach((u, i) => {
+          const bar = Math.max(1, u * h);
+          pen.fillRect(i * step, y - bar, step * 0.65, 2 * bar);
+        });
+      }
+    }
+    // The media element stops at unity gain. Only route through Web Audio
+    // when a clip actually needs boosting, and reuse the source across edits.
+    let boostNode = null, boostUnavailable = false;
+    function prepareBoost() {
+      if (!boostNode && !boostUnavailable && editor && +$("level").value > 100) {
+        try {
+          const context = new AudioContext();
+          const node = context.createGain();
+          node.connect(context.destination);
+          context.createMediaElementSource(v).connect(node);
+          boostNode = node;
+        } catch {
+          boostUnavailable = true;
+          $("boostHint").textContent = "Boost is available on the saved copy only on this device.";
+        }
+      }
+      if (boostNode?.context.state === "suspended") boostNode.context.resume().catch(() => {});
+    }
+    function sound() {
+      let gain = 1;
+      if (editor) {
+        const t = v.currentTime,
+          elapsed = (t - a - (has && t >= r ? r - l : 0))/speed(),
+          len = lengthOfEdit(),
+          fi = Math.min(len, fade("fadein")),
+          fo = Math.min(len, fade("fadeout"));
+        gain = +$("level").value / 100;
+        // Ordinary playback lets you hear the material just outside a trim.
+        // Preview applies both fades in sequence, as the exported copy does.
+        if (preview) {
+          if (fi) gain *= Math.max(0, Math.min(1, elapsed / fi));
+          if (fo) gain *= Math.max(0, Math.min(1, (len - elapsed) / fo));
+        }
+      }
+      if (boostNode) {
+        boostNode.gain.value = gain;
+        v.volume = +$("volume").value;
+      } else {
+        v.volume = Math.min(1, +$("volume").value * gain);
+      }
+    }
+    // Map to the decoded image, excluding any letterbox or pillarbox bars.
+    function imageRect() {
+      const box = v.getBoundingClientRect();
+      const scale = Math.min(box.width / v.videoWidth, box.height / v.videoHeight);
+      const w = scale * v.videoWidth, h = scale * v.videoHeight;
+      return {w, h, x:(box.width - w)/2, y:(box.height - h)/2, box};
+    }
+    const captionLive = $("captionLive");
+    const bound = (n,lo,hi) => Math.max(lo, Math.min(hi,n));
+    const pen = $("captionWords").getContext("2d");
+    const textMetrics = new Map();
+    function layoutText(str, rect, layer = currentText()) {
+      // Measure visible ink, not the font's line box (especially large for a dash).
+      if (!textMetrics.has(str)) {
+        pen.font = 'bold 512px "Segoe UI"';
+        const m = pen.measureText(str || "T");
+        if (textMetrics.size >= 64) textMetrics.clear();
+        textMetrics.set(str,{left:-m.actualBoundingBoxLeft/512, right:m.actualBoundingBoxRight/512,
+          up:m.actualBoundingBoxAscent/512, down:m.actualBoundingBoxDescent/512, advance:m.width/512});
+      }
+      const {left,right,up,down,advance} = textMetrics.get(str), style = layer.style;
+      const border = style === 0 ? .037 : 0, pad = style === 1 ? .008 : 0;
+      const emW = Math.max(.01,style === 1 ? advance : right-left) + 2*border;
+      const emH = Math.max(.01,up+down) + 2*border;
+      const max = Math.min(256, (rect.w/rect.h-2*pad)/(.075*emW), (1-2*pad)/(.075*emH));
+      const scale = Math.min(layer.caption_scale, max), font = rect.h*.075*scale;
+      const margin = rect.h*pad + font*border;
+      const w = font*emW+2*rect.h*pad, h = font*emH+2*rect.h*pad;
+      const [cx,cy] = layer.center || [.5,[.87,.5,.13,.5][layer.position]];
+      const x = bound(cx,w/(2*rect.w),1-w/(2*rect.w));
+      const y = bound(cy,h/(2*rect.h),1-h/(2*rect.h));
+      return {x,y,w,h,font,scale,max,style,margin,ink:[left,right],baseline:up*font+margin};
+    }
+    function fadeAt({from,to,fades:[fi,fo]}, t) {
+      return (fi ? bound((t-from)/fi,0,1) : 1) * (fo ? bound((to-t)/fo,0,1) : 1);
+    }
+    function paintText(layer, rect, t, label, index) {
+      const str = layer.text.trim(), p = layoutText(str, rect,layer);
+      const pen = label.querySelector("canvas").getContext("2d");
+      const {w,h,font,style} = p;
+      const editing = label === captionLive && !inline.hidden;
+      const width = editing ? Math.min(rect.w,Math.max(w,140)) : w;
+      const height = editing ? Math.min(rect.h,Math.max(h,36)) : h;
+      const x = bound(p.x*rect.w,width/2,rect.w-width/2);
+      const y = bound(p.y*rect.h,height/2,rect.h-height/2);
+      Object.assign(label.style,{width:width+"px",height:height+"px",zIndex:20+index,
+        transform:"translate(-50%,-50%)",
+        left:rect.x+x+"px",top:rect.y+y+"px",fontSize:bound(font,16,28)+"px"});
+      label.classList.toggle("selected",label === captionLive && v.paused && !$("textPanel").hidden);
+      const alpha = fadeAt(layer,t);
+      pen.canvas.style.opacity = v.paused && !preview && label === captionLive ? 1 : alpha;
+      const key = JSON.stringify([str,w,h,style,font,layer.color,devicePixelRatio]);
+      if (label.paintKey === key) return;
+      label.paintKey = key;
+      pen.canvas.width = Math.max(1,Math.ceil(w*devicePixelRatio));
+      pen.canvas.height = Math.max(1,Math.ceil(h*devicePixelRatio));
+      pen.scale(pen.canvas.width/w, pen.canvas.height/h);
+      inkText(pen,str,p,layer.color);
+    }
+    // Draw a laid-out caption with its top left corner at the origin.
+    function inkText(pen, str, {w,h,font,style,margin,baseline,ink}, color) {
+      const factor = font/512;
+      pen.scale(factor,factor);
+      pen.font = 'bold 512px "Segoe UI"';
+      const origin = (style === 1 ? margin : margin-ink[0]*font)/factor;
+      if (style === 1) {
+        pen.fillStyle = "rgba(0,0,0,.75)";
+        pen.fillRect(0,0,w/factor,h/factor);
+      } else if (style === 0) {
+        pen.lineJoin = "round";
+        pen.lineWidth = 2*margin/factor;
+        pen.strokeText(str,origin,baseline/factor);
+      }
+      pen.fillStyle = color;
+      pen.fillText(str,origin,baseline/factor);
+    }
+    const shape = $("coverLive");
+    for (const edge of ["nw","n","ne","e","se","s","sw","w"]) {
+      const grip = document.createElement("i");
+      grip.dataset.edge = edge;
+      grip.style.left = edge.includes("w") ? "0" : edge.includes("e") ? "100%" : "50%";
+      grip.style.top = edge.includes("n") ? "0" : edge.includes("s") ? "100%" : "50%";
+      grip.style.cursor = edge+"-resize";
+      shape.append(grip);
+    }
+    shape.onpointerdown = e => {
+      if (e.button || movingCover) return;
+      e.preventDefault();
+      document.activeElement.blur();
+      v.pause();
+      tab("cover");
+      movingCover = {id:e.pointerId,edge:e.target.dataset.edge,x:e.clientX,y:e.clientY,rect:cover.rect};
+      shape.setPointerCapture(e.pointerId);
+    };
+    shape.onpointermove = e => {
+      if (movingCover?.id !== e.pointerId) return;
+      const {edge,x,y,rect:[x0,y0,x1,y1]} = movingCover;
+      const {w,h} = imageRect();
+      const dx = (e.clientX-x)/w, dy = (e.clientY-y)/h;
+      const minX = Math.min(12/w,x1-x0), minY = Math.min(12/h,y1-y0);
+      let rect;
+      if (edge) {
+        rect = [edge.includes("w") ? bound(x0+dx,0,x1-minX) : x0,
+                edge.includes("n") ? bound(y0+dy,0,y1-minY) : y0,
+                edge.includes("e") ? bound(x1+dx,x0+minX,1) : x1,
+                edge.includes("s") ? bound(y1+dy,y0+minY,1) : y1];
+      } else {
+        const mx = bound(dx,-x0,1-x1), my = bound(dy,-y0,1-y1);
+        rect = [x0+mx,y0+my,x1+mx,y1+my];
+      }
+      cover = {...cover,rect};
+      live();
+      syncDraft();
+    };
+    shape.onlostpointercapture = () => {
+      movingCover = null;
+      commitEdit();
+    };
+    function paintCover(layer, {x,y,w,h}, node, index) {
+      const [x0,y0,x1,y1] = layer.rect;
+      node.classList.toggle("selected",node === shape && v.paused && !$("coverPanel").hidden);
+      Object.assign(node.style,{left:x+w*x0+"px",top:y+h*y0+"px",zIndex:1+index,
+        width:w*(x1-x0)+"px",height:h*(y1-y0)+"px",background:layer.blur ? "transparent" : layer.color,
+        backdropFilter:layer.blur ? `blur(${h*.027}px)` : "none"});
+    }
+    const extraNodes = new Map();
+    function paintLayers(t) {
+      let showCover = false, showText = false;
+      const visible = new Set();
+      if (editor && v.videoWidth && v.clientHeight) {
+        const rect = imageRect(), text = currentText();
+        const {scale,max} = layoutText(text.text.trim(),rect,text);
+        $("size").disabled = !text.text.trim();
+        $("size").value = 1000*Math.sqrt(Math.max(0,(scale-.4)/Math.max(.001,max-.4)));
+        $("sizeValue").textContent = Math.round(scale*100)+"%";
+        function draw(layer,index,isCover) {
+          if (!layer || t < layer.from || t >= layer.to) return;
+          const active = index === (isCover ? coverIndex : textIndex);
+          if (!isCover && !layer.text.trim() && !(active && !inline.hidden)) return;
+          let node = isCover ? shape : captionLive;
+          if (!active) {
+            const key = `${isCover}:${index}`;
+            visible.add(key);
+            if (!extraNodes.has(key)) {
+              const extra = document.createElement("div");
+              extra.className = "extraLayer";
+              if (!isCover) extra.append(document.createElement("canvas"));
+              extra.onclick = () => selectLayer(isCover,index);
+              $("surface").append(extra);
+              extraNodes.set(key,extra);
+            }
+            node = extraNodes.get(key);
+            node.style.pointerEvents = !isCover && !$("coverPanel").hidden ? "none" : "";
+          }
+          if (node === shape) showCover = true;
+          if (node === captionLive) showText = true;
+          if (isCover) paintCover(layer,rect,node,index);
+          else paintText(layer,rect,t,node,index);
+        }
+        covers.forEach((c,i) => draw(i === coverIndex ? cover : c,i,true));
+        texts.forEach((c,i) => draw(i === textIndex ? text : c,i,false));
+        if (!texts.length) draw(text,0,false);
+      }
+      shape.hidden = !showCover;
+      captionLive.hidden = !showText;
+      for (const [key,node] of extraNodes) {
+        if (!visible.has(key)) {node.remove();extraNodes.delete(key);}
+      }
+    }
+    const inline = $("captionInline");
+    captionLive.ondblclick = e => {
+      if (e.target === inline || e.target === $("captionResize")) return;
+      v.pause();
+      inline.value = $("caption").value;
+      inline.hidden = false;
+      captionLive.classList.add("editing");
+      inline.focus();
+      inline.select();
+    };
+    inline.oninput = () => {
+      $("caption").value = inline.value;
+      render();
+    };
+    inline.onkeydown = e => {
+      if (!e.isComposing && (e.key === "Enter" || e.key === "Escape")) {
+        e.stopPropagation();
+        inline.blur();
+      }
+    };
+    inline.onblur = () => {
+      inline.hidden = true;
+      captionLive.classList.remove("editing");
+      render();
+    };
+    captionLive.onpointerdown = e => {
+      if (e.target === inline) return;
+      if (e.button !== 0 || movingText) return;
+      e.preventDefault();
+      document.activeElement.blur();
+      v.pause();
+      tab("text");
+      const box = captionLive.getBoundingClientRect();
+      const {scale,max} = layoutText($("caption").value.trim(),imageRect());
+      movingText = {id:e.pointerId, resize:e.target === $("captionResize"),
+        start:scale, max, x:e.clientX, y:e.clientY, w:box.width, h:box.height, dx:e.clientX-box.left-box.width/2, dy:e.clientY-box.top-box.height/2};
+      captionLive.setPointerCapture(e.pointerId);
+      captionLive.classList.add("dragging");
+    };
+    captionLive.onpointermove = e => {
+      if (!movingText || e.pointerId !== movingText.id) return;
+      if (movingText.resize) {
+        const {start,x,y,w,h} = movingText;
+        const delta = ((e.clientX-x)*w + (e.clientY-y)*h) / Math.max(1,w*w+h*h);
+        captionScale = bound(start*(1+2*delta),Math.min(.4,movingText.max),movingText.max);
+        live();
+        syncDraft(false);
+        return;
+      }
+      const rect = imageRect();
+      const mx = movingText.w/(2*rect.w), my = movingText.h/(2*rect.h);
+      captionCenter = [
+        bound((e.clientX-movingText.dx-rect.box.left-rect.x)/rect.w,mx,1-mx),
+        bound((e.clientY-movingText.dy-rect.box.top-rect.y)/rect.h,my,1-my)
+      ];
+      $("pos").selectedIndex = 3;
+      live();
+      syncDraft(false);
+    };
+    captionLive.onlostpointercapture = () => {
+      movingText = null;
+      commitEdit();
+      syncDraft(true);
+      captionLive.classList.remove("dragging");
+    };
+    function live() {
+      const t = v.currentTime;
+      $("clock").textContent = stamp(t);
+      $("seek").value = t;
+      $("needle").style.left = pct(t);
+      paintLayers(t);
+      sound();
+    }
+    function render() {
+      collectLayers();
+      renderLayers();
+      const rate = editor ? speed() : 1;
+      if (v.playbackRate !== rate) v.playbackRate = rate;
+      saveLabel();
+      $("remove").disabled = !texts.length;
+      $("removeCover").disabled = !cover;
+      $("textOptions").hidden = !texts.length;
+      $("textEmpty").hidden = !!texts.length;
+      $("coverOptions").hidden = !cover;
+      $("textHex").textContent = $("textColor").value.toUpperCase();
+      if (cover) {
+        $("coverMode").value = cover.blur ? "blur" : "solid";
+        $("fillOptions").hidden = !!cover.blur;
+        $("blurHint").hidden = !cover.blur;
+        $("coverColor").value = cover.color;
+        $("hex").textContent = cover.color.toUpperCase();
+      }
+      live();
+      $("play").innerHTML = icon(v.paused ? "play" : "pause");
+      $("mute").innerHTML = icon(+$("volume").value ? "sound" : "silent");
+      $("left").style.cssText = "left:0;width:" + pct(a);
+      $("right").style.cssText = "right:0;width:" + pct(duration - b);
+      const x = cut ? l : a,
+        y = cut ? r : b;
+      $("selection").style.cssText = "left:" + pct(x) + ";width:" + pct(y - x);
+      $("selection").classList.toggle("cut", cut);
+      for (let [id, n] of [
+        ["lo", x],
+        ["hi", y],
+      ]) {
+        $(id).style.left = pct(n);
+        $(id).setAttribute("aria-valuenow", n);
+        $(id).setAttribute("aria-valuemax", duration);
+        $(id).setAttribute("aria-valuetext", stamp(n));
+        $(id).style.background = cut ? "#e58e8e" : "";
+      }
+      $("trimHint").textContent = cut
+        ? "Drag the red handles around the part to remove."
+        : "Drag the orange handles to keep the part you want.";
+      $("trim").classList.toggle("active", !cut);
+      $("cut").classList.toggle("active", cut);
+      $("undoCut").hidden = !has;
+      $("startLabel").textContent = cut ? "Cut from (s)" : "Start (s)";
+      $("endLabel").textContent = cut ? "To (s)" : "End (s)";
+      for (const [id, n] of [["startTime", x], ["endTime", y]]) {
+        if (document.activeElement !== $(id)) $(id).value = +n.toFixed(3);
+        $(id).max = duration;
+      }
+      $("range").innerHTML =
+        (has ? (r - l).toFixed(1) + "s removed · " : "") +
+        '<b id="length">' + lengthOfEdit().toFixed(1) + (speed() === 1 ? "s long" : "s after speed") + "</b>";
+      $("gap").hidden = !has || cut;
+      $("gap").style.cssText =
+        "position:absolute;top:0;bottom:0;background:#a03838bb;left:" +
+        pct(l) +
+        ";width:" +
+        pct(r - l);
+      $("out").textContent = +(+$("level").value).toFixed(2) + "%";
+      $("boostHint").hidden = +$("level").value <= 100;
+      const muted = !+$("level").value;
+      $("silence").innerHTML =
+        icon(muted ? "sound" : "silent") +
+        (muted ? "Unmute clip" : "Mute clip");
+      for (const refresh of refreshers) refresh();
+      syncDraft(!(drag || movingText || movingCover || timingDrag));
+    }
+    let raf;
+    function tick() {
+      if (v.paused) return;
+      if (preview) {
+        if (v.currentTime >= b) {
+          v.pause();
+          v.currentTime = b;
+          return;
+        }
+        if (has && v.currentTime >= l && v.currentTime < r) v.currentTime = r;
+      }
+      live();
+      syncPos(false);
+      raf = requestAnimationFrame(tick);
+    }
+    v.onplay = () => {
+      cancelAnimationFrame(raf);
+      render();
+      tick();
+    };
+    v.onpause = () => {
+      cancelAnimationFrame(raf);
+      // A late pause event must not end a preview that has already resumed.
+      if (v.paused) preview = false;
+      render();
+      syncPos(true);
+    };
+    v.onseeked = () => {
+      live();
+      syncPos(!drag);
+    };
+    window.onresize = live;
+    function play(edited) {
+      if (!v.paused && (!edited || preview)) {
+        v.pause();
+        return;
+      }
+      preview = edited;
+      prepareBoost();
+      if (edited && (v.currentTime < a || v.currentTime >= b - 0.01)) v.currentTime = a;
+      v.play().catch(() => message("Playback unavailable. Try Open file."));
+      render();
+    }
+    $("play").onclick = v.onclick = () => play(editor);
+    $("full").onclick = () => send("full");
+    $("back").onclick = () => (requestLeave(!editor));
+    $("edit").onclick = () => mode(true);
+    $("delete").onclick = () => send("delete");
+    $("lib").onclick = $("reveal").onclick = () => send("folder");
+    $("open").onclick = () => {
+      v.pause();
+      send("open");
+    };
+    $("heart").onclick = () => send("favorite");
+    $("volume").oninput = render;
+    let lastVolume = 1;
+    $("mute").onclick = () => {
+      const n = +$("volume").value;
+      if (n) lastVolume = n;
+      $("volume").value = n ? 0 : lastVolume;
+      render();
+    };
+    $("seek").oninput = () => {
+      v.currentTime = +$("seek").value;
+      live();
+    };
+    for (const button of document.querySelectorAll("#tabs button"))
+      button.onclick = () => { tab(button.dataset.tab); revealLayer(); };
+    function selectLayer(isCover,index,seek = true) {
+      v.pause();
+      preview = false;
+      collectLayers();
+      if (isCover) {
+        coverIndex = index;
+        cover = covers[index];
+      } else {
+        textIndex = index;
+        loadText(texts[index]);
+      }
+      const layer = isCover ? cover : texts[index];
+      if (seek && (v.currentTime < layer.from || v.currentTime >= layer.to)) v.currentTime = layer.from;
+      tab(isCover ? "cover" : "text");
+      render();
+      if (seek) revealLayer();
+    }
+    function revealLayer() {
+      const list = $("layers"), lane = list.querySelector(".active");
+      if (!lane) return;
+      const top = lane.parentElement.getBoundingClientRect().top-list.getBoundingClientRect().top;
+      if (top < 0) list.scrollTop += top;
+      else if (top+34 > list.clientHeight) list.scrollTop += top+34-list.clientHeight;
+    }
+    $("addText").onclick = () => {
+      v.pause();
+      preview = false;
+      collectLayers();
+      textIndex = texts.length;
+      loadText(null);
+      $("caption").value = "Text";
+      captionCenter = [.5,.24+.12*(textIndex%6)];
+      $("pos").selectedIndex = 3;
+      if (v.currentTime >= duration) v.currentTime = a;
+      render();
+      revealLayer();
+      $("caption").focus();
+      $("caption").select();
+    };
+    $("addCover").onclick = () => {
+      v.pause();
+      preview = false;
+      collectLayers();
+      coverIndex = covers.length;
+      const y = .44+(coverIndex%4)*.13;
+      cover = {rect:[.35,y,.65,y+.12],color:"#000000",blur:false,from:0,to:duration};
+      if (v.currentTime >= duration) v.currentTime = a;
+      render();
+      revealLayer();
+    };
+    $("removeCover").onclick = () => {
+      covers.splice(coverIndex,1);
+      coverIndex = Math.max(0,coverIndex-1);
+      cover = covers[coverIndex] || null;
+      render();
+    };
+    $("coverMode").oninput = e => {
+      cover = {...cover,blur:e.target.value === "blur"};
+      if (v.currentTime < cover.from || v.currentTime >= cover.to) v.currentTime = cover.from;
+      render();
+    };
+    $("coverColor").oninput = e => {
+      cover = {...cover,color:e.target.value};
+      if (v.currentTime < cover.from || v.currentTime >= cover.to) v.currentTime = cover.from;
+      render();
+    };
+    $("size").oninput = e => {
+      const {max} = layoutText($("caption").value.trim(),imageRect());
+      captionScale = Math.min(max,.4+(max-.4)*(+e.target.value/1000)**2);
+      if (v.currentTime < +$("from").value || v.currentTime >= +$("to").value)
+        v.currentTime = +$("from").value;
+      render();
+    };
+    $("remove").onclick = () => {
+      texts.splice(textIndex,1);
+      textIndex = Math.max(0,textIndex-1);
+      loadText(texts[textIndex]);
+      render();
+    };
+    function renderLayers() {
+      const list = $("layers");
+      let row = 0;
+      for (const isCover of [false,true]) {
+        const layers = isCover ? covers : texts, selected = isCover ? coverIndex : textIndex;
+        $(isCover ? "addCover" : "addText").disabled = layers.length >= layerLimit;
+        layers.forEach((layer,index) => {
+          const title = isCover ? `Cover ${index+1} · ${layer.blur ? "Blur" : "Solid"}` : layer.text.trim() || "Text";
+          let lane = list.children[row++]?.firstChild;
+          if (!lane) {
+            const wrapper = document.createElement("div");
+            wrapper.className = "laneRow";
+            lane = document.createElement("div");
+            lane.innerHTML = '<div class="segment"><i data-edge="from"></i><span></span><i data-edge="to"></i></div>';
+            wireSegment(lane.firstChild);
+            wrapper.append(lane);
+            list.append(wrapper);
+          }
+          lane.index = index;
+          lane.isCover = isCover;
+          lane.className = "lane"+(isCover ? " cover" : "")+
+            (index === selected && !$(isCover ? "coverPanel" : "textPanel").hidden ? " active" : "");
+          const segment = lane.firstChild;
+          segment.querySelector("span").textContent = title;
+          segment.style.left = pct(layer.from);
+          segment.style.width = pct(Math.max(0,layer.to-layer.from));
+          segment.title = `${title}, ${stamp(layer.from)} to ${stamp(layer.to)}. Drag to move or trim.`;
+        });
+      }
+      while (list.children.length > row) list.lastChild.remove();
+    }
+    function wireSegment(segment) {
+      segment.onpointerdown = e => {
+        if (e.button || timingDrag) return;
+        e.preventDefault();
+        document.activeElement.blur();
+        v.pause();
+        preview = false;
+        const {isCover,index} = segment.parentElement;
+        selectLayer(isCover,index,false);
+        const {from,to} = isCover ? cover : {from:+$("from").value,to:+$("to").value};
+        const edge = e.target.dataset.edge;
+        timingDrag = {id:e.pointerId,from,to,edge,isCover,x:e.clientX,width:segment.parentElement.clientWidth};
+        segment.setPointerCapture(e.pointerId);
+        v.currentTime = edge === "to" ? Math.max(from,to-.001) : from;
+      };
+      segment.onpointermove = e => {
+        if (timingDrag?.id !== e.pointerId) return;
+        const {from,to,edge,isCover,x,width} = timingDrag;
+        const dt = duration*(e.clientX-x)/width, min = Math.min(.1,duration);
+        const shift = bound(dt,-from,duration-to);
+        const start = edge === "from" ? bound(from+dt,0,to-min) : edge ? from : from+shift;
+        const end = edge === "to" ? bound(to+dt,from+min,duration) : edge ? to : to+shift;
+        if (isCover) cover = {...cover,from:start,to:end};
+        else {
+          $("from").value = +start.toFixed(3);
+          $("to").value = +end.toFixed(3);
+        }
+        v.currentTime = edge === "to" ? Math.max(start,end-.001) : isCover ? start : +$("from").value;
+        render();
+      };
+      segment.onlostpointercapture = () => {
+        timingDrag = null;
+        commitEdit();
+        syncPos(true);
+      };
+    }
+    let lastLevel = 100;
+    // Ease into each stop, then smoothly rejoin the normal slider scale.
+    function dragLevel(value) {
+      const stop = Math.round(value/50)*50;
+      const distance = Math.abs(value-stop);
+      if (stop === 0 || stop === 200 || distance >= 10) return Math.round(value);
+      const t = Math.max(0,(distance-3)/7);
+      return Math.round(stop + (value-stop)*t*(2-t));
+    }
+    $("level").onkeydown = e => {
+      if (!["ArrowLeft","ArrowRight","ArrowDown","ArrowUp"].includes(e.key)) return;
+      e.preventDefault();
+      $("level").value = Math.round(+$("level").value) + (["ArrowLeft","ArrowDown"].includes(e.key) ? -1 : 1);
+      prepareBoost();
+      render();
+      commitEdit();
+    };
+    $("silence").onclick = () => {
+      const n = +$("level").value;
+      if (n) lastLevel = n;
+      $("level").value = n ? 0 : lastLevel;
+      render();
+    };
+    for (let id of ["level", "fadein", "fadeout", "caption", "pos", "style","textColor","speed","resolution"])
+      $(id).oninput = () => {
+        if (id === "level") {
+          $("level").value = dragLevel(+$("level").value);
+          prepareBoost();
+        }
+        if (id === "pos") captionCenter = null;
+        if (
+          ["caption", "style", "pos", "textColor"].includes(id) &&
+          (v.currentTime < +$("from").value || v.currentTime >= +$("to").value)
+        )
+          v.currentTime = +$("from").value;
+        render();
+      };
+    for (let id of ["from", "to"])
+      $(id).onchange = () => {
+        const x = Math.min(
+          Math.max(0, duration - 0.1),
+          Math.max(0, +$("from").value),
+        );
+        $("from").value = +x.toFixed(3);
+        $("to").value = +Math.min(
+          duration,
+          Math.max(x + 0.1, +$("to").value),
+        ).toFixed(3);
+        v.pause();
+        v.currentTime = id === "from" ? x : Math.max(x, +$("to").value - 0.001);
+        render();
+      };
+    $("trim").onclick = () => {
+      cut = false;
+      current.cutting = false;
+      message("");
+      render();
+    };
+    $("cut").onclick = () => {
+      if (cut) return;
+      if (!has) {
+        if (b - a < 0.5) return message("Keep at least half a second before making a cut.");
+        l = a + (b - a) * 0.4;
+        r = a + (b - a) * 0.6;
+      }
+      if (has) current.cutting = true;
+      cut = has = true;
+      message("");
+      render();
+    };
+    $("undoCut").onclick = () => {
+      has = cut = false;
+      message("");
+      render();
+    };
+    for (const [field, grip] of [["startTime","lo"], ["endTime","hi"]]) {
+      $(field).onchange = () => {
+        const input = $(field);
+        if (Number.isFinite(input.valueAsNumber)) adjust(grip, input.valueAsNumber);
+        const value = grip === "lo" ? (cut ? l : a) : (cut ? r : b);
+        input.value = +value.toFixed(3);
+      };
+      $(field).onkeydown = e => { if (e.key === "Enter") e.target.blur(); };
+    }
+    $("reset").onclick = () => {
+      v.pause();
+      preview = has = cut = false;
+      texts = [];
+      covers = [];
+      textIndex = coverIndex = 0;
+      $("textColor").value = "#ffffff";
+      $("speed").value = "1";
+      cover = null;
+      $("textIn").selectedIndex = $("textOut").selectedIndex = 0;
+      a = 0;
+      b = duration;
+      $("from").value = 0;
+      $("to").value = +b.toFixed(3);
+      $("caption").value = "";
+      captionCenter = null;
+      captionScale = 1;
+      $("level").value = lastLevel = 100;
+      for (let id of ["fadein", "fadeout", "resolution", "pos", "style"])
+        $(id).selectedIndex = 0;
+      message("");
+      render();
+    };
+    function adjust(id, n) {
+      const min = Math.min(0.1, duration / 10, (b - a) / 3),
+        clamp = (x, y) => Math.max(x, Math.min(y, n));
+      v.pause();
+      preview = false;
+      if (id === "lo") {
+        if (cut) n = l = clamp(a + min, r - min);
+        else n = a = clamp(0, has ? l - min : b - Math.min(0.2, duration));
+      } else if (id === "hi") {
+        if (cut) n = r = clamp(l + min, b - min);
+        else
+          n = b = clamp(has ? r + min : a + Math.min(0.2, duration), duration);
+      }
+      v.currentTime = Math.max(0, Math.min(n, duration));
+      render();
+    }
+    function move(e) {
+      let box = $("track").getBoundingClientRect();
+      adjust(drag, (duration * (e.clientX - box.left)) / box.width);
+    }
+    $("track").onpointerdown = (e) => {
+      if (e.button !== 0) return;
+      drag = e.target.id || "seek";
+      if (drag === "lo" || drag === "hi") tab("trim");
+      $("track").setPointerCapture(e.pointerId);
+      move(e);
+    };
+    $("track").onpointermove = (e) => {
+      if (drag) move(e);
+    };
+    $("track").onlostpointercapture = () => {
+      if (drag === "lo" || drag === "hi") commitEdit();
+      drag = null;
+      syncPos(true);
+      syncDraft(true);
+    };
+    for (const id of ["level","fadein","fadeout","caption","captionInline","pos","style",
+                      "resolution","from","to","startTime","endTime","size","textIn","textOut","coverColor","coverMode","textColor","speed"]) {
+      $(id).addEventListener("change", commitEdit);
+    }
+    for (const id of ["reset","remove","silence","cut","undoCut","addCover","removeCover","addText"])
+      $(id).addEventListener("click", commitEdit);
+    document.onkeydown = (e) => {
+      if (dialog.open) return;
+      if (editor && !e.isComposing && !e.target.matches('input:not([type="range"]),textarea')) {
+        const matches = key => key && key.vk === e.keyCode && key.ctrl === e.ctrlKey &&
+          key.alt === e.altKey && key.shift === e.shiftKey && key.win === e.metaKey;
+        if (matches(info.undo) || matches(info.redo)) {
+          e.preventDefault();
+          if (!e.repeat && !drag && !movingText && !movingCover && !timingDrag) stepEdit(!!matches(info.redo));
+          return;
+        }
+      }
+      // An open dropdown handles its own keys. Escape must not also leave the editor.
+      if (CSS.supports("selector(select:open)") && document.querySelector("select:open")) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (e.repeat) return;
+        if (full) send("full");
+        else if (!$("picker").hidden) closePicker();
+        else $("back").click();
+        return;
+      }
+      if (e.code === "Space") {
+        if (e.target.matches('input:not([type="range"]),textarea,select,button:focus-visible,summary:focus-visible')) return;
+        e.preventDefault();
+        play(editor);
+        return;
+      }
+      if (e.target.matches("input,textarea,select")) return;
+      if (["ArrowLeft", "ArrowRight"].includes(e.key)) {
+        e.preventDefault();
+        let id = e.target.id;
+        adjust(
+          id,
+          (id === "lo"
+            ? cut
+              ? l
+              : a
+            : id === "hi"
+              ? cut
+                ? r
+                : b
+              : v.currentTime) + (e.key === "ArrowRight" ? 0.1 : -0.1),
+        );
+        if (id === "lo" || id === "hi") commitEdit();
+      }
+    };
+    $("save").onclick = () => {
+      collectLayers();
+      const kept = ({from,to}) => to > from && to > a && from < b && (!has || from < l || to > r);
+      const invalid = [...texts.filter(c=>c.text.trim()),...covers].find(c=>!kept(c));
+      if (invalid) {
+        const isCover = covers.includes(invalid);
+        selectLayer(isCover,(isCover ? covers : texts).indexOf(invalid));
+        message("Move the selected layer into the part you're keeping, or remove it.");
+        return;
+      }
+      v.pause();
+      exporting = editState();
+      saving(true);
+      message(savingNote());
+      const job = structuredClone(exporting);
+      job.overlays.texts = job.overlays.texts.filter(c=>c.text.trim()).map(c => {
+        const text = c.text.trim();
+        const p = layoutText(text,{w:v.videoWidth,h:v.videoHeight},c);
+        return {...c,text,center:[p.x,p.y],caption_scale:p.scale,ink:p.ink};
+      });
+      send("save:" + JSON.stringify(job));
+      syncDraft(true);
+    };
+    // Save exactly what's on screen, at the video's own size, with its text and covers.
+    let frameTimer = 0;
+    function frameLabel(text) {
+      $("frame").innerHTML = icon("camera") + "<span>" + text + "</span>";
+    }
+    frameLabel("Save frame");
+    $("frame").onclick = () => {
+      const w = v.videoWidth, h = v.videoHeight, t = v.currentTime;
+      if (!w || v.readyState < 2) return;
+      const canvas = document.createElement("canvas"), art = canvas.getContext("2d");
+      canvas.width = w;
+      canvas.height = h;
+      art.drawImage(v,0,0,w,h);
+      if (editor) {
+        collectLayers();
+        const showing = layer => t >= layer.from && t < layer.to;
+        for (const {rect:[x0,y0,x1,y1],blur,color} of covers.filter(showing)) {
+          art.save();
+          art.beginPath();
+          art.rect(x0*w,y0*h,(x1-x0)*w,(y1-y0)*h);
+          art.clip();
+          if (blur) {
+            const under = document.createElement("canvas"), edge = h*.08;
+            under.width = w;
+            under.height = h;
+            under.getContext("2d").drawImage(canvas,0,0);
+            art.filter = `blur(${h*.027}px)`;
+            // Blurring fades out at the border. Fill behind it so nothing sharp shows through.
+            art.drawImage(under,-edge,-edge,w+2*edge,h+2*edge);
+            art.drawImage(under,0,0);
+          } else {
+            art.fillStyle = color;
+            art.fillRect(0,0,w,h);
+          }
+          art.restore();
+        }
+        for (const layer of texts.filter(c => showing(c) && c.text.trim())) {
+          const str = layer.text.trim(), p = layoutText(str,{w,h},layer);
+          const ink = document.createElement("canvas");
+          ink.width = Math.max(1,Math.ceil(p.w));
+          ink.height = Math.max(1,Math.ceil(p.h));
+          inkText(ink.getContext("2d"),str,p,layer.color);
+          art.globalAlpha = fadeAt(layer,t);
+          art.drawImage(ink,p.x*w-p.w/2,p.y*h-p.h/2);
+          art.globalAlpha = 1;
+        }
+      }
+      $("frame").disabled = true;
+      frameLabel("Saving…");
+      canvas.toBlob(blob => {
+        if (!blob) return frameSaved("Couldn't save this frame.");
+        fetch("/frame",{method:"POST",body:blob}).catch(() => frameSaved("Couldn't save this frame."));
+      },"image/png");
+    };
+    function frameSaved(problem) {
+      $("frame").disabled = false;
+      if (problem) message(problem);
+      frameLabel(problem ? "Save frame" : "Frame saved");
+      clearTimeout(frameTimer);
+      frameTimer = setTimeout(() => frameLabel("Save frame"),2000);
+    }
+    function prepareSuspend(token) {
+      v.pause();
+      cancelThumbnails();
+      if (editor && loaded && !restoring) {
+        if (!dialog.open) {
+          if (!inline.hidden) {
+            $("caption").value = inline.value;
+            inline.blur();
+          } else if (
+            document.activeElement &&
+            document.activeElement.matches("#caption,#startTime,#endTime,#from,#to")
+          ) {
+            document.activeElement.blur();
+          }
+        }
+        syncPos(true, true);
+        syncHistory();
+        flushDraft(true);
+      }
+      send("suspend_ack:" + token);
+    }
+    function resumeSuspend() {
+      if (editor && loaded && !restoring && !info.audio && !thumbDone) {
+        thumbnails();
+      }
+    }
+    window.addEventListener("pagehide", () => {
+      cancelThumbnails();
+      syncPos(true);
+      syncDraft(true);
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        syncPos(true);
+        syncDraft(true);
+      }
+    });
+    send("ready");
+  </script>
+</html>

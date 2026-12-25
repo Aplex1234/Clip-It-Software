@@ -1,0 +1,18 @@
+# Build & packaging outputs
+Clip it!/target/
+Clip it!/dist/
+Clip it!/dist-rust/
+Clip it!/clip-it.exe
+Clip it!/ClipIt-*.exe
+Clip it!/onnxruntime.dll
+Clip it!/sherpa-onnx-c-api.dll
+
+# Debug symbols & test caches
+*.pdb
+.pytest_cache/
+
+# OS & temporary files
+.DS_Store
+Thumbs.db
+*.tmp
+*.log
