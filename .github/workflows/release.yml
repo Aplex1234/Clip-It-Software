@@ -1,0 +1,166 @@
+name: Build and release Clip it!
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Optional version override (defaults to Cargo.toml version)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+defaults:
+  run:
+    working-directory: "Clip it!"
+
+jobs:
+  windows-release:
+    if: github.repository == 'Aplex1234/Clip-It-Software' && github.actor == 'Aplex1234' && github.triggering_actor == 'Aplex1234' && (github.ref_type == 'tag' || github.ref == 'refs/heads/main')
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require approved source history
+        shell: pwsh
+        run: |
+          git merge-base --is-ancestor HEAD origin/main
+          if ($LASTEXITCODE) { throw 'Release must come from main.' }
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "Clip it!"
+
+      - name: Determine version and tag
+        shell: pwsh
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq "tag") {
+            $tag = $env:GITHUB_REF_NAME
+            $v = $tag.TrimStart('v', 'V')
+          } elseif ($env:REQUESTED_VERSION) {
+            $v = $env:REQUESTED_VERSION.Trim().TrimStart('v', 'V')
+            $tag = "v$v"
+          } else {
+            $v = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+            $tag = "v$v"
+          }
+
+          if ($v -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or $tag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') {
+            throw "Releases require a three-part version (e.g. v2.17.1)."
+          }
+
+          "APP_VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "CLIP_IT_VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "CLIP_IT_REPO=$env:GITHUB_REPOSITORY" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      # The license for ffmpeg.exe requires its exact source to stay downloadable.
+      - name: Check FFmpeg source downloads
+        shell: pwsh
+        run: '& .\tools\check_ffmpeg_sources.ps1 -Folder "$env:RUNNER_TEMP\ffmpeg-source"'
+
+      - name: Run unit tests
+        run: cargo test --lib -- --test-threads=1
+
+      - name: Ensure Inno Setup is available
+        shell: pwsh
+        run: |
+          $iscc = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "${env:ProgramFiles}\Inno Setup 6\ISCC.exe",
+            "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Build and package Clip it!
+        shell: pwsh
+        run: |
+          & .\tools\package_release.ps1 `
+            -Version "$env:APP_VERSION" `
+            -Repo "$env:GITHUB_REPOSITORY" `
+            -TagName "$env:RELEASE_TAG"
+
+      - name: Verify bundled editor and run real exports
+        shell: pwsh
+        run: |
+          & .\tools\test_editor_bundle.ps1 -Bundle ".\dist-rust\ClipIt"
+
+      - name: Verify packaged installer
+        shell: pwsh
+        run: |
+          $installer = "dist\ClipIt-Setup-$env:APP_VERSION.exe"
+          if (-not (Test-Path -LiteralPath $installer)) {
+            throw "Missing required release asset: $installer"
+          }
+          $feedPath = "dist-rust\ClipIt\update-feed.json"
+          if (-not (Test-Path -LiteralPath $feedPath)) {
+            throw "Missing packaged update-feed.json."
+          }
+          $feedText = Get-Content -LiteralPath $feedPath -Raw
+          if ($feedText -notmatch [regex]::Escape($env:GITHUB_REPOSITORY)) {
+            throw "update-feed.json does not reference this repository ($env:GITHUB_REPOSITORY)."
+          }
+
+      - name: Attest that this repository built the installer
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: Clip it!/dist/ClipIt-Setup-*.exe
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClipIt-${{ env.APP_VERSION }}
+          path: |
+            Clip it!/dist/ClipIt-Setup-*.exe
+
+      - name: Prepare release notes
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          $notes = "release-notes/v$env:APP_VERSION.md"
+          if (-not (Test-Path -LiteralPath $notes)) {
+            Set-Content -LiteralPath $notes -Value "## What's new`n`n- Maintenance release." -Encoding utf8
+          }
+
+          # Add third-party downloads only to GitHub, after packaging the in-app notes.
+          $sources = Get-Content -LiteralPath 'native/ffmpeg/FFmpeg-README.txt' |
+            ForEach-Object { $_.Trim() } |
+            Where-Object { $_ -match '^https://[^\s]+\.tar\.(xz|bz2|gz)$' } |
+            ForEach-Object { "[$([IO.Path]::GetFileName($_))]($_)" }
+          if ($sources.Count -ne 7) { throw 'Check the FFmpeg source links before publishing.' }
+          Add-Content -LiteralPath $notes -Encoding utf8 -Value @(
+            ''
+            '<details><summary>FFmpeg and third-party source downloads</summary>'
+            ''
+            'Download the matching source archives below. The installed FFmpeg-README.txt lists their SHA-256 checksums and build configuration.'
+            ''
+            ($sources -join ' · ')
+            ''
+            '</details>'
+          )
+
+      - name: Publish GitHub Release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          target_commitish: main
+          name: Clip it! ${{ env.RELEASE_TAG }}
+          body_path: Clip it!/release-notes/v${{ env.APP_VERSION }}.md
+          generate_release_notes: false
+          files: |
+            Clip it!/dist/ClipIt-Setup-*.exe
