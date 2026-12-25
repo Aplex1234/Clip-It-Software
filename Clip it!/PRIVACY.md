@@ -1,0 +1,36 @@
+# Clip it! Privacy Policy
+
+Last updated: December 25, 2026
+
+## The short version
+- Your clips, recordings and voice stay on your PC. Clip it! never uploads them.
+- There are no accounts, ads or usage tracking, and your data is never sold or shared.
+
+## What Clip it! uses on your PC
+- **Screen, microphone and PC sound:** used to record clips and take screenshots. Recent footage is held temporarily and thrown away unless a clip is saved.
+- **Voice commands and sound detection:** listen for your phrases and for sounds like laughter. All of this runs on your PC.
+- **Keyboard and controller:** checked only for the shortcuts you set. What you type is not saved.
+- **Open apps and windows:** checked to tell which game you are playing and when an app blocks recording.
+
+## What is saved on your PC
+- Your clips, recordings and screenshots, in the folder you choose.
+- Your settings, game list and Library details, such as clip titles and game names.
+- Log files that help fix problems. If you turn on Detailed logs, they also include folder, device and game names, and the voice commands it heard.
+
+## When Clip it! goes online
+- **Updates:** Clip it! contacts GitHub to check for and download new versions. You can turn off automatic checks in General settings.
+- **Sound model:** if the sound detection file is missing or damaged, Clip it! downloads it again from GitHub.
+- GitHub can see your IP address and basic connection details when this happens. GitHub's privacy policy covers how it uses them.
+- The clip player uses Microsoft Edge WebView2, which is part of Windows. Microsoft's privacy policy covers it.
+
+## Your choices
+- You can delete clips, clear logs and change what Clip it! records at any time.
+- When you uninstall, you can choose to remove your settings and Library details. Your clips and screenshots stay until you delete them.
+- Copy Diagnostics only copies text to your clipboard. Nothing is sent unless you share it yourself.
+
+## Recording other people
+- Clips can include other people's voices, such as friends in a call. Some places require you to ask before recording them.
+
+## Changes and questions
+- If this policy changes, the new version will come with an app update and the date above will change.
+- Questions? Open an issue at github.com/Aplex1234/Clip-It-Software/issues. Issues are public, so leave out private details.

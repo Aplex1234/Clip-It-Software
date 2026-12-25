@@ -2544,7 +2544,9 @@ impl Controller {
                 let label = next_block_name
                     .as_deref()
                     .unwrap_or("An open app");
-                log::info!("Pausing clipping while {label} prevents screen recording");
+                // The label can be a window title, so the log only gets the program's file name.
+                let exe = next_block.as_ref().and_then(|b| b.app.as_ref()).map_or("an open app", |a| a.exe.as_str());
+                log::info!("Pausing clipping while {exe} prevents screen recording");
                 // Notify once if we were actively listening and not stopping a manual recording
                 // (manual stop shows its own notification).
                 if !self.engine.is_gated() && s.running && self.manual.is_none() {

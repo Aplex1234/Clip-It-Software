@@ -141,6 +141,13 @@ pub fn parse_version(v: &str) -> (u32, u32, u32) {
     (nums[0], nums[1], nums[2])
 }
 
+/// Exactly three numbers, such as `2.36.0`.
+fn is_plain_version(v: &str) -> bool {
+    let parts: Vec<_> = v.split('.').collect();
+    parts.len() == 3
+        && parts.iter().all(|p| (1..=6).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
 fn clean_version_tag(raw: &str) -> String {
     let trimmed = raw.trim();
     let lower = trimmed.to_ascii_lowercase();
@@ -334,22 +341,19 @@ pub fn verify_pe_app_identity(path: &Path, is_installer: bool) -> Result<()> {
 }
 
 fn query_authenticode(path: &Path) -> Result<AuthenticodeInfo> {
-    let esc = path.to_string_lossy().replace('\'', "''");
-    let cmd = format!(
-        "$s = Get-AuthenticodeSignature -LiteralPath '{}'; \
-         $tp = if ($s.SignerCertificate) {{ $s.SignerCertificate.Thumbprint }} else {{ '' }}; \
-         Write-Output \"$($s.Status)|$tp\"",
-        esc
-    );
-    let out = Command::new("powershell.exe")
-        .env_remove("PSModulePath")
+    // The path goes through the environment, so no character in it can be read as code.
+    let cmd = "$s = Get-AuthenticodeSignature -LiteralPath $env:CLIP_SIGNED_FILE; \
+         $tp = if ($s.SignerCertificate) { $s.SignerCertificate.Thumbprint } else { '' }; \
+         Write-Output \"$($s.Status)|$tp\"";
+    let out = winutil::powershell()
+        .env("CLIP_SIGNED_FILE", path)
         .args([
             "-NoProfile",
             "-NonInteractive",
             "-WindowStyle",
             "Hidden",
             "-Command",
-            &cmd,
+            cmd,
         ])
         .creation_flags(CREATE_NO_WINDOW)
         .output()?;
@@ -694,9 +698,25 @@ fn pick_app_asset(data: &Value, prefer_installer: bool) -> Result<(&Value, Strin
     Ok(matched_assets.into_iter().next().unwrap())
 }
 
+/// Never follow a redirect from a secure address to an insecure one.
+fn web_client(url: &str) -> reqwest::blocking::ClientBuilder {
+    let local = version::is_loopback_http_url(url);
+    reqwest::blocking::Client::builder().redirect(reqwest::redirect::Policy::custom(move |next| {
+        let safe = next.url().scheme() == "https"
+            || (local && version::is_loopback_http_url(next.url().as_str()));
+        if !safe {
+            next.error("refusing an insecure redirect")
+        } else if next.previous().len() > 10 {
+            next.error("too many redirects")
+        } else {
+            next.follow()
+        }
+    }))
+}
+
 fn fetch_companion_text(url: &str, feed: &UpdateFeedConfig) -> Result<String> {
     validate_asset_url(url, feed)?;
-    let client = reqwest::blocking::Client::builder()
+    let client = web_client(url)
         .timeout(Duration::from_secs(15))
         .build()?;
     let text = client
@@ -830,7 +850,7 @@ fn parse_release_info_for_feed(
         .or_else(|| data.get("tag_name").and_then(Value::as_str))
         .unwrap_or("");
     let cleaned_ver = clean_version_tag(raw_ver);
-    if cleaned_ver.is_empty() || parse_version(&cleaned_ver) == (0, 0, 0) {
+    if !is_plain_version(&cleaned_ver) || parse_version(&cleaned_ver) == (0, 0, 0) {
         return Err(anyhow!("release metadata is missing a valid version"));
     }
 
@@ -943,7 +963,7 @@ fn download_release(
                 progress: 100,
             });
         } else {
-            let client = reqwest::blocking::Client::builder()
+            let client = web_client(&info.url)
                 .connect_timeout(Duration::from_secs(20))
                 .timeout(Duration::from_secs(600))
                 .build()?;
@@ -1015,10 +1035,6 @@ fn check_directory_writable(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn ps_single_quote(s: &str) -> String {
-    s.replace('\'', "''")
-}
-
 /// Spawn the hidden PowerShell helper that waits for `wait_pid` to exit, re-verifies SHA-256,
 /// atomically swaps `target_exe` with `staged_src` (keeping a `.bak` backup), relaunches
 /// `target_exe`, and rolls back automatically if replacement or startup fails.
@@ -1045,163 +1061,15 @@ pub fn spawn_standalone_swap_script_for_target(
 
     fs::create_dir_all(script_dir)?;
     let script_path = script_dir.join(format!("apply-clip-it-update-{}.ps1", wait_pid));
-    let args_literal = relaunch_args
-        .iter()
-        .map(|a| format!("'{}'", ps_single_quote(a)))
-        .collect::<Vec<_>>()
-        .join(", ");
-
-    let script = format!(
-        "$ErrorActionPreference = 'Stop'\r\n\
-         $pidToWait = {pid}\r\n\
-         $src = '{src}'\r\n\
-         $dst = '{dst}'\r\n\
-         $expectedSha = '{sha}'\r\n\
-         $targetVersion = '{ver}'\r\n\
-         $statusFile = '{status}'\r\n\
-         $relaunchArgs = @({args})\r\n\
-         function Write-UpdateStatus([string]$status, [string]$message) {{\r\n\
-             try {{\r\n\
-                 $dir = Split-Path -Parent $statusFile\r\n\
-                 if ($dir -and -not (Test-Path -LiteralPath $dir)) {{\r\n\
-                     New-Item -ItemType Directory -Force -Path $dir | Out-Null\r\n\
-                 }}\r\n\
-                 $payload = @{{ status = $status; target_version = $targetVersion; message = $message }} | ConvertTo-Json -Compress\r\n\
-                 $utf8 = New-Object System.Text.UTF8Encoding($false)\r\n\
-                 [System.IO.File]::WriteAllText($statusFile, $payload, $utf8)\r\n\
-             }} catch {{}}\r\n\
-         }}\r\n\
-         function Start-TargetApp([string]$exePath) {{\r\n\
-             $workDir = Split-Path -Parent $exePath\r\n\
-             if ($relaunchArgs.Count -gt 0) {{\r\n\
-                 return Start-Process -FilePath $exePath -ArgumentList $relaunchArgs -WorkingDirectory $workDir -PassThru\r\n\
-             }} else {{\r\n\
-                 return Start-Process -FilePath $exePath -WorkingDirectory $workDir -PassThru\r\n\
-             }}\r\n\
-         }}\r\n\
-         function Get-FileSha256Hex([string]$filePath) {{\r\n\
-             $sha = [System.Security.Cryptography.SHA256]::Create()\r\n\
-             try {{\r\n\
-                 $fs = [System.IO.File]::Open($filePath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)\r\n\
-                 try {{\r\n\
-                     $hashBytes = $sha.ComputeHash($fs)\r\n\
-                     return ([System.BitConverter]::ToString($hashBytes) -replace '-', '').ToLowerInvariant()\r\n\
-                 }} finally {{\r\n\
-                     $fs.Dispose()\r\n\
-                 }}\r\n\
-             }} finally {{\r\n\
-                 $sha.Dispose()\r\n\
-             }}\r\n\
-         }}\r\n\
-         $exited = $false\r\n\
-         for ($i = 0; $i -lt 200; $i++) {{\r\n\
-             if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) {{\r\n\
-                 $exited = $true\r\n\
-                 break\r\n\
-             }}\r\n\
-             Start-Sleep -Milliseconds 150\r\n\
-         }}\r\n\
-         if (-not $exited) {{\r\n\
-             Write-UpdateStatus 'timeout' 'Timed out waiting for Clip it! to exit before updating.'\r\n\
-             Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue\r\n\
-             exit 1\r\n\
-         }}\r\n\
-         try {{\r\n\
-             if (-not (Test-Path -LiteralPath $src)) {{ throw 'Staged update file is missing.' }}\r\n\
-             $actualHash = Get-FileSha256Hex $src\r\n\
-             if ($actualHash -ne $expectedSha) {{ throw \"Staged update SHA-256 mismatch.\" }}\r\n\
-         }} catch {{\r\n\
-             Write-UpdateStatus 'verification_failed' $_.Exception.Message\r\n\
-             Remove-Item -LiteralPath $src -Force -ErrorAction SilentlyContinue\r\n\
-             try {{ Start-TargetApp $dst | Out-Null }} catch {{}}\r\n\
-             Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue\r\n\
-             exit 1\r\n\
-         }}\r\n\
-         $stage = \"$dst.new.$pidToWait\"\r\n\
-         $backup = \"$dst.bak.$pidToWait\"\r\n\
-         try {{\r\n\
-             Copy-Item -LiteralPath $src -Destination $stage -Force -ErrorAction Stop\r\n\
-             $stageHash = Get-FileSha256Hex $stage\r\n\
-             if ($stageHash -ne $expectedSha) {{ throw 'Staged copy checksum mismatch after copy.' }}\r\n\
-         }} catch {{\r\n\
-             Remove-Item -LiteralPath $stage -Force -ErrorAction SilentlyContinue\r\n\
-             Write-UpdateStatus 'stage_failed' ('Could not stage update safely: ' + $_.Exception.Message)\r\n\
-             try {{ Start-TargetApp $dst | Out-Null }} catch {{}}\r\n\
-             Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue\r\n\
-             exit 1\r\n\
-         }}\r\n\
-         $swapped = $false\r\n\
-         $lastErr = ''\r\n\
-         for ($i = 0; $i -lt 40; $i++) {{\r\n\
-             try {{\r\n\
-                 if (Test-Path -LiteralPath $backup) {{ throw 'A previous backup is already present.' }}\r\n\
-                 [System.IO.File]::Replace($stage, $dst, $backup, $true)\r\n\
-                 $swapped = $true\r\n\
-                 break\r\n\
-             }} catch {{\r\n\
-                 $lastErr = $_.Exception.Message\r\n\
-                 if (Test-Path -LiteralPath $backup) {{\r\n\
-                     if (-not (Test-Path -LiteralPath $dst)) {{\r\n\
-                         try {{ Move-Item -LiteralPath $backup -Destination $dst -ErrorAction Stop }} catch {{}}\r\n\
-                     }}\r\n\
-                     break\r\n\
-                 }}\r\n\
-                 Start-Sleep -Milliseconds 250\r\n\
-             }}\r\n\
-         }}\r\n\
-         if (-not $swapped) {{\r\n\
-             Remove-Item -LiteralPath $stage -Force -ErrorAction SilentlyContinue\r\n\
-             Write-UpdateStatus 'swap_failed' ('Could not replace executable; previous version preserved. ' + $lastErr)\r\n\
-             try {{ Start-TargetApp $dst | Out-Null }} catch {{}}\r\n\
-             Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue\r\n\
-             exit 1\r\n\
-         }}\r\n\
-         $launchFailed = $false\r\n\
-         $launchErr = ''\r\n\
-         try {{\r\n\
-             $proc = Start-TargetApp $dst\r\n\
-             Start-Sleep -Milliseconds 1000\r\n\
-             $proc.Refresh()\r\n\
-             if ($proc.HasExited) {{\r\n\
-                 $launchFailed = $true\r\n\
-                 $launchErr = \"Updated app exited immediately with code $($proc.ExitCode).\"\r\n\
-             }}\r\n\
-         }} catch {{\r\n\
-             $launchFailed = $true\r\n\
-             $launchErr = 'Updated app failed to start: ' + $_.Exception.Message\r\n\
-         }}\r\n\
-         if ($launchFailed) {{\r\n\
-             $failedPath = \"$dst.failed.$pidToWait\"\r\n\
-             try {{\r\n\
-                 if (Test-Path -LiteralPath $dst) {{ Move-Item -LiteralPath $dst -Destination $failedPath -Force -ErrorAction SilentlyContinue }}\r\n\
-                 if (Test-Path -LiteralPath $backup) {{ Move-Item -LiteralPath $backup -Destination $dst -Force -ErrorAction Stop }}\r\n\
-                 Remove-Item -LiteralPath $failedPath -Force -ErrorAction SilentlyContinue\r\n\
-                 Remove-Item -LiteralPath $src -Force -ErrorAction SilentlyContinue\r\n\
-                 Write-UpdateStatus 'rolled_back' (\"Update v$targetVersion failed on startup and was rolled back to the previous version. \" + $launchErr)\r\n\
-                 try {{ Start-TargetApp $dst | Out-Null }} catch {{}}\r\n\
-             }} catch {{\r\n\
-                 Write-UpdateStatus 'rollback_failed' (\"Update v$targetVersion failed ($launchErr) and rollback hit an error: \" + $_.Exception.Message)\r\n\
-             }}\r\n\
-             Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue\r\n\
-             exit 1\r\n\
-         }}\r\n\
-         Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue\r\n\
-         Remove-Item -LiteralPath $src -Force -ErrorAction SilentlyContinue\r\n\
-         Write-UpdateStatus 'applied' \"Updated Clip it! cleanly to v$targetVersion.\"\r\n\
-         Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue\r\n\
-         exit 0\r\n",
-        pid = wait_pid,
-        src = ps_single_quote(&staged_src.to_string_lossy()),
-        dst = ps_single_quote(&target_exe.to_string_lossy()),
-        sha = ps_single_quote(&expected_sha256.to_ascii_lowercase()),
-        ver = ps_single_quote(target_version),
-        status = ps_single_quote(&status_file.to_string_lossy()),
-        args = args_literal,
-    );
-
-    fs::write(&script_path, script)?;
-    Command::new("powershell.exe")
-        .env_remove("PSModulePath")
+    fs::write(&script_path, include_str!("updater/swap.ps1"))?;
+    winutil::powershell()
+        .env("CLIP_SWAP_PID", wait_pid.to_string())
+        .env("CLIP_SWAP_SOURCE", staged_src)
+        .env("CLIP_SWAP_TARGET", target_exe)
+        .env("CLIP_SWAP_SHA", expected_sha256.to_ascii_lowercase())
+        .env("CLIP_SWAP_VERSION", target_version)
+        .env("CLIP_SWAP_STATUS", status_file)
+        .env("CLIP_SWAP_ARGS", relaunch_args.join("\n"))
         .args([
             "-NoProfile",
             "-NonInteractive",
@@ -1540,7 +1408,7 @@ fn fetch_release(feed: &UpdateFeedConfig, timeout: Duration) -> Result<Value> {
             Ok(serde_json::from_str(&raw)?)
         }
         UpdateFeedConfig::ManifestUrl { url, .. } => {
-            let client = reqwest::blocking::Client::builder()
+            let client = web_client(url)
                 .timeout(timeout)
                 .build()?;
             let resp = client
@@ -1568,7 +1436,7 @@ fn fetch_release(feed: &UpdateFeedConfig, timeout: Duration) -> Result<Value> {
                 ));
             }
             let url = format!("https://api.github.com/repos/{}/releases/latest", repo);
-            let client = reqwest::blocking::Client::builder()
+            let client = web_client(&url)
                 .timeout(timeout)
                 .build()?;
             let resp = client
@@ -1923,7 +1791,8 @@ mod tests {
     #[test]
     fn test_local_e2e_swap_and_restart_with_expendable_fixtures() {
         let tmp = tempfile::tempdir().unwrap();
-        let install_dir = tmp.path().join("install");
+        // Curly quotes end a string in PowerShell, so a user name can break a careless script.
+        let install_dir = tmp.path().join("Sam\u{2019}s it's & install");
         let stage_dir = tmp.path().join("stage");
         let scripts_dir = tmp.path().join("scripts");
         fs::create_dir_all(&install_dir).unwrap();
@@ -1993,6 +1862,28 @@ mod tests {
         assert_eq!(result.status, "applied");
         assert_eq!(result.target_version, "99.0.1");
         assert!(!staged_v2.exists(), "staged payload should be cleaned up");
+    }
+
+    #[test]
+    fn signature_checks_work_with_any_quote_in_the_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        for name in ["it's", "it\u{2019}s", "\u{2018};exit 9;\u{201a}", "$(exit 9)`"] {
+            let dir = tmp.path().join(name);
+            fs::create_dir_all(&dir).unwrap();
+            let exe = dir.join("app.exe");
+            fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
+            assert_eq!(query_authenticode(&exe).unwrap().status, "NotSigned", "{name}");
+        }
+    }
+
+    #[test]
+    fn only_plain_versions_are_accepted() {
+        for good in ["2.36.0", "10.0.12"] {
+            assert!(is_plain_version(good), "{good}");
+        }
+        for bad in ["", "2.36", "2.36.0.1", "2.36.0-beta", "2.36.0';calc;'", "2..0", "2.36.\u{0663}", "2.36.1234567"] {
+            assert!(!is_plain_version(bad), "{bad}");
+        }
     }
 
     #[test]

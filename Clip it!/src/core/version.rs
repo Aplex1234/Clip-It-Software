@@ -110,18 +110,14 @@ pub fn is_valid_github_repo(repo: &str) -> bool {
 }
 
 pub fn is_loopback_http_url(url: &str) -> bool {
-    let lower = url.trim().to_ascii_lowercase();
-    let Some(rest) = lower.strip_prefix("http://") else {
+    let Ok(url) = reqwest::Url::parse(url.trim()) else {
         return false;
     };
-    rest.starts_with("127.0.0.1:")
-        || rest.starts_with("127.0.0.1/")
-        || rest == "127.0.0.1"
-        || rest.starts_with("localhost:")
-        || rest.starts_with("localhost/")
-        || rest == "localhost"
-        || rest.starts_with("[::1]:")
-        || rest.starts_with("[::1]/")
+    // `http://127.0.0.1:x@example.com` really points at example.com.
+    url.scheme() == "http"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
 }
 
 pub fn is_allowed_remote_feed_url(url: &str) -> bool {
@@ -346,18 +342,20 @@ pub fn is_packaged() -> bool {
 
 /// Base directory where bundled resources (`assets/`, `models/`, `release-notes/`) live.
 pub fn base_dir() -> PathBuf {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            if dir.join("assets").is_dir() || dir.join("models").is_dir() {
-                return dir.to_path_buf();
-            }
-        }
+    let exe = std::env::current_exe().unwrap_or_default();
+    let dir = exe.parent().unwrap_or(Path::new("."));
+    if dir.join("assets").is_dir() || dir.join("models").is_dir() {
+        return dir.to_path_buf();
     }
+    // The source folder is only for builds run straight from Cargo's output folder.
+    let from_cargo = cfg!(debug_assertions)
+        || dir.components().any(|c| c.as_os_str().eq_ignore_ascii_case("target"));
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    if manifest.join("assets").is_dir() || manifest.join("models").is_dir() {
+    if from_cargo && (manifest.join("assets").is_dir() || manifest.join("models").is_dir()) {
         return manifest;
     }
-    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+    // Never the folder Clip it! was started from. Someone else may control what is in it.
+    dir.to_path_buf()
 }
 
 /// Resolve a bundled resource path relative to `base_dir()`.
@@ -423,6 +421,17 @@ pub fn history_path() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loopback_check_reads_the_real_host() {
+        for ok in ["http://127.0.0.1", "http://127.0.0.1:8080/a", "http://LOCALHOST/a", "http://[::1]:9/a"] {
+            assert!(is_loopback_http_url(ok), "{ok}");
+        }
+        for bad in ["http://127.0.0.1:x@example.com/a", "http://localhost:80@example.com", "http://localhost@example.com",
+            "http://127.0.0.1.example.com", "http://example.com/127.0.0.1", "https://127.0.0.1", "ftp://127.0.0.1", "127.0.0.1"] {
+            assert!(!is_loopback_http_url(bad), "{bad}");
+        }
+    }
 
     #[test]
     fn test_user_feed_accepts_an_absolute_local_manifest() {

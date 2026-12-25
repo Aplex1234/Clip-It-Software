@@ -1907,8 +1907,9 @@ fn stop_for_denial(
         st.restarting(format!("Display capture denied ({error})"));
         return false;
     }
-    let name = app.as_ref().map(|a| a.name.as_str()).unwrap_or("an open app");
-    log::info!("Display capture denied by {name} ({error}); stopping capture");
+    // The app's name can be a window title, so the log only gets the program's file name.
+    let exe = app.as_ref().map_or("an open app", |a| a.exe.as_str());
+    log::info!("Display capture denied by {exe} ({error}); stopping capture");
     st.active = false;
     st.error = None;
     st.blocked = Some(CaptureBlock {
@@ -3269,6 +3270,23 @@ fn shutdown_mft(mft: &IMFTransform, activate: &IMFActivate, detach_d3d: bool) {
         }
         let _ = activate.ShutdownObject();
     }
+    release_later(mft.clone(), activate.clone());
+}
+
+/// Keep a stopped encoder in memory a little longer. NVIDIA's encoder can still be running a
+/// background callback after it shuts down, and freeing it then crashes the whole app.
+fn release_later(mft: IMFTransform, activate: IMFActivate) {
+    struct Retired(#[allow(dead_code)] IMFTransform, #[allow(dead_code)] IMFActivate);
+    // SAFETY: Media Foundation transforms are free-threaded, and only the final release happens there.
+    unsafe impl Send for Retired {}
+    // If the thread can't start, leaking one encoder is better than crashing.
+    let retired = std::mem::ManuallyDrop::new(Retired(mft, activate));
+    let _ = std::thread::Builder::new().name("clip-it-encoder-release".into()).spawn(move || {
+        let retired = retired;
+        std::thread::sleep(Duration::from_secs(5));
+        let _com = com_init_mta();
+        drop(std::mem::ManuallyDrop::into_inner(retired));
+    });
 }
 
 fn set_codec_u32(api: &ICodecAPI, key: &GUID, val: u32) {
@@ -3674,13 +3692,15 @@ fn extract_video_thumbnail_ffmpeg(path: &Path, max_width: usize) -> Option<Video
     } else {
         "scale=iw:ih".to_string()
     };
-    let out = Command::new(ffmpeg)
-        .creation_flags(0x08000000)
+    let mut cmd = Command::new(ffmpeg);
+    cmd.creation_flags(0x08000000)
         .args([
             "-nostdin",
             "-hide_banner",
             "-loglevel",
             "error",
+            "-protocol_whitelist",
+            "file,pipe",
             "-ss",
             "00:00:01",
             "-i",
@@ -3696,8 +3716,10 @@ fn extract_video_thumbnail_ffmpeg(path: &Path, max_width: usize) -> Option<Video
             "-vcodec",
             "png",
             "pipe:1",
-        ])
-        .output()
+        ]);
+    // A damaged file must not leave the Library waiting forever.
+    let out = super::winutil::run_child_within(&mut cmd, Duration::from_secs(20))
+        .map_err(|e| log::warn!("Preview picture failed: {e}"))
         .ok()?;
     if !out.status.success() || out.stdout.is_empty() {
         return None;
@@ -4152,6 +4174,52 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    /// Destroying a busy hardware encoder used to crash the app.
+    #[test]
+    #[ignore = "stress test, requires a hardware encoder"]
+    fn restarting_a_busy_encoder_is_safe() -> Result<()> {
+        let _com = com_init_mta();
+        ensure_mf_started();
+        let secs = std::env::var("CLIP_IT_STRESS_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(20);
+        let started = Instant::now();
+        let restarts = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..3).map(|worker| {
+                let (started, restarts) = (&started, &restarts);
+                scope.spawn(move || -> Result<Duration> {
+                    let _com = com_init_mta();
+                    let mut device = None;
+                    unsafe {
+                        D3D11CreateDevice(None, windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE, HMODULE::default(),
+                            D3D11_CREATE_DEVICE_VIDEO_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut device), None, None)?;
+                    }
+                    let device = device.unwrap();
+                    let stop = AtomicBool::new(false);
+                    let (mut run, mut slowest) = (worker, Duration::ZERO);
+                    while started.elapsed() < Duration::from_secs(secs) {
+                        let codec = if run % 2 == 0 { VideoCodec::Av1 } else { VideoCodec::H264 };
+                        let mut enc = MfVideoEncoder::new(codec, &device, false, 1280, 720, 30, 4_000_000)?;
+                        assert!(enc.is_hardware);
+                        for i in 0..run % 5 {
+                            // A busy PC can time out here, which is exactly when the app restarts the encoder.
+                            let _ = enc.encode_frame(Nv12Frame::CpuBuffer(vec![90; 1280 * 720 * 3 / 2]), i as f64 / 30., 1. / 30., &stop);
+                        }
+                        let at = Instant::now();
+                        enc.shutdown();
+                        slowest = slowest.max(at.elapsed());
+                        run += 1;
+                        eprintln!("{} restarts, slowest shutdown {slowest:?}", restarts.fetch_add(1, Ordering::Relaxed) + 1);
+                    }
+                    Ok(slowest)
+                })
+            }).collect();
+            for worker in workers {
+                worker.join().unwrap()?;
+            }
+            Ok(())
+        })
     }
 
     #[test]

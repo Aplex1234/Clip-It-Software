@@ -1,6 +1,6 @@
 [package]
 name = "clip-it"
-version = "2.35.1"
+version = "2.36.0"
 edition = "2021"
 description = "Clip it! — Automatic highlight and laugh clipper for Windows"
 

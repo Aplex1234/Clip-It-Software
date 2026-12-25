@@ -330,9 +330,8 @@ fn start_installer_with_timeouts(
     stable_ms: Option<u64>,
 ) -> Result<()> {
     let lock = dir.join(LOCK);
-    let mut cmd = Command::new("powershell.exe");
-    cmd.env_remove("PSModulePath")
-        .env("CLIP_PARENT", pid.to_string())
+    let mut cmd = winutil::powershell();
+    cmd.env("CLIP_PARENT", pid.to_string())
         .env("CLIP_SETUP", package)
         .env("CLIP_TARGET", target)
         .env("CLIP_SHA", &info.sha256)

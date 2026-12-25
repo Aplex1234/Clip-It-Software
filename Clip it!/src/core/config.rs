@@ -900,31 +900,19 @@ pub fn clean_games_value(val: &Value) -> Vec<GameEntry> {
     clean_games(&raw)
 }
 
-/// Load settings from `%APPDATA%\Clip it!` (migrating from `%APPDATA%\Laugh Clipper` if needed).
+/// Load settings from `%APPDATA%\Clip it!`, and never from any other folder.
 /// Returns `(settings, loaded_existing)` where `loaded_existing == false` means first run.
 pub fn load() -> (Settings, bool) {
-    load_in(&version::data_dir(), &version::base_dir())
+    load_in(&version::data_dir())
 }
 
-pub fn load_in(data_dir: &Path, base_dir: &Path) -> (Settings, bool) {
+pub fn load_in(data_dir: &Path) -> (Settings, bool) {
     let _ = fs::create_dir_all(data_dir);
     let settings_path = data_dir.join("settings.json");
     let backup_path = data_dir.join("settings.backup.json");
     let bad_path = data_dir.join("settings.bad.json");
 
-    let mut candidates = vec![
-        settings_path.clone(),
-        backup_path.clone(),
-        base_dir.join("laugh_clipper_settings.json"),
-    ];
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join("laugh_clipper_settings.json"));
-    }
-
-    if version::PREVIEW || version::LOCAL_TEST {
-        candidates.truncate(2); // Never import a legacy production profile into the test.
-    }
-    for path in candidates {
+    for path in [settings_path.clone(), backup_path.clone()] {
         let raw = match fs::read_to_string(&path) {
             Ok(s) => s,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
@@ -1048,13 +1036,21 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
+    fn settings_from_other_folders_are_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("laugh_clipper_settings.json"), r#"{"audio_clips_folder":"C:\\\\planted"}"#).unwrap();
+        let (settings, existed) = load_in(dir.path());
+        assert!(!existed && settings.audio_clips_folder.is_empty());
+    }
+
+    #[test]
     fn theme_and_delete_preferences_survive_restart() {
         let old = Settings::from_json_value(&serde_json::json!({})).unwrap();
         assert!(old.confirm_delete && !old.light_mode);
         let dir = tempdir().unwrap();
         let settings = Settings { confirm_delete: false, light_mode: true, ..old };
         save_to(&settings, dir.path()).unwrap();
-        let (loaded, _) = load_in(dir.path(), dir.path());
+        let (loaded, _) = load_in(dir.path());
         assert!(!loaded.confirm_delete && loaded.light_mode);
     }
 
@@ -1100,7 +1096,7 @@ mod tests {
         s.profile_mut(Some("Roblox")).cooldown = 4.0;
         s.defaults.threshold = 0.61;
         save_to(&s, dir.path()).unwrap();
-        let (mut loaded, ok) = load_in(dir.path(), dir.path());
+        let (mut loaded, ok) = load_in(dir.path());
         assert!(ok);
         assert!(!loaded.has_active_triggers());
         assert!(loaded.active_game.is_empty());
@@ -1196,6 +1192,26 @@ mod tests {
     }
 
     #[test]
+    fn setup_shows_until_finished_and_never_again() {
+        let dir = tempdir().unwrap();
+        let (mut s, existed) = load_in(dir.path());
+        assert!(!existed && !s.setup_done, "a new install starts with setup");
+        save_to(&s, dir.path()).unwrap();
+        assert!(!load_in(dir.path()).0.setup_done, "closing setup early brings it back");
+
+        s.setup_done = true;
+        save_to(&s, dir.path()).unwrap();
+        for _ in 0..2 {
+            let (s, existed) = load_in(dir.path());
+            assert!(existed && s.setup_done);
+        }
+        // A damaged file falls back to the backup, which remembers it too.
+        fs::write(dir.path().join("settings.json"), "{ broken").unwrap();
+        let (s, existed) = load_in(dir.path());
+        assert!(existed && s.setup_done);
+    }
+
+    #[test]
     fn test_clean_games_dedup_and_migrate() {
         let dir = tempdir().unwrap();
         let json = serde_json::json!({
@@ -1206,7 +1222,7 @@ mod tests {
             "pad_button": {}
         });
         fs::write(dir.path().join("settings.json"), json.to_string()).unwrap();
-        let (s, existed) = load_in(dir.path(), dir.path());
+        let (s, existed) = load_in(dir.path());
         assert!(existed);
         assert!((s.defaults.min_laugh - 1.5).abs() < 1e-6);
         assert!(s.setup_done);
@@ -1229,7 +1245,7 @@ mod tests {
         .unwrap();
         fs::write(dir.path().join("settings.json"), "{not valid json").unwrap();
 
-        let (loaded, existed) = load_in(dir.path(), dir.path());
+        let (loaded, existed) = load_in(dir.path());
         assert!(existed);
         assert_eq!(loaded.hotkey, "f9");
         assert!(dir.path().join("settings.bad.json").exists());
@@ -1289,7 +1305,7 @@ mod tests {
         s.sound_name = "sparkle".to_string();
         save_to(&s, dir.path()).unwrap();
 
-        let (loaded, existed) = load_in(dir.path(), dir.path());
+        let (loaded, existed) = load_in(dir.path());
         assert!(existed);
         assert_eq!(loaded.audio_clip_length, 360);
         assert_eq!(loaded.audio_clip_forward, 15);
@@ -1349,7 +1365,7 @@ mod tests {
         s.lazy_tray_ui = true;
         save_to(&s, dir.path()).unwrap();
 
-        let (loaded, existed) = load_in(dir.path(), dir.path());
+        let (loaded, existed) = load_in(dir.path());
         assert!(existed);
         assert_eq!(loaded.clip_mode, "video");
         assert_eq!(loaded.video_monitor, 2);
@@ -1404,7 +1420,7 @@ mod tests {
             s.video_resolution = res.to_string();
             save_to(&s, dir.path()).unwrap();
 
-            let (loaded, existed) = load_in(dir.path(), dir.path());
+            let (loaded, existed) = load_in(dir.path());
             assert!(existed);
             assert_eq!(loaded.video_resolution, res);
         }
@@ -1434,12 +1450,12 @@ mod tests {
                 "cleanup_days": days, "cleanup_earliest": 123, "setup_done": true
             });
             fs::write(dir.path().join("settings.json"), legacy.to_string()).unwrap();
-            let (mut settings, found) = load_in(dir.path(), dir.path());
+            let (mut settings, found) = load_in(dir.path());
             assert!(found && settings.setup_done);
             assert_eq!((settings.cleanup_days, settings.cleanup_earliest), (0, 0));
             settings.cleanup_days = days;
             save_to(&settings, dir.path()).unwrap();
-            let (reloaded, found) = load_in(dir.path(), dir.path());
+            let (reloaded, found) = load_in(dir.path());
             assert!(found);
             assert_eq!(reloaded.cleanup_days, days);
         }
@@ -1462,7 +1478,7 @@ mod tests {
         s.library_edited_only = true;
         save_to(&s, dir.path()).unwrap();
 
-        let (loaded, existed) = load_in(dir.path(), dir.path());
+        let (loaded, existed) = load_in(dir.path());
         assert!(existed);
         assert_eq!(loaded.cleanup_days, 0);
         assert_eq!(loaded.library_sort, "largest");
@@ -1472,7 +1488,7 @@ mod tests {
         s.library_edited_only = false;
         s.library_screenshots_only = true;
         save_to(&s, dir.path()).unwrap();
-        assert!(load_in(dir.path(), dir.path()).0.library_screenshots_only);
+        assert!(load_in(dir.path()).0.library_screenshots_only);
 
         let fallback = Settings::from_json_value(&serde_json::json!({
             "library_sort": "bogus",
@@ -1518,7 +1534,7 @@ mod tests {
         s.exclude_sound_from_clips = true;
         save_to(&s, dir.path()).unwrap();
 
-        let (loaded, existed) = load_in(dir.path(), dir.path());
+        let (loaded, existed) = load_in(dir.path());
         assert!(existed);
         assert!(loaded.screenshot_clipboard);
         assert_eq!(loaded.screenshot_hotkey, "ctrl+f7");

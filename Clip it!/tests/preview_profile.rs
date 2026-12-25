@@ -12,5 +12,5 @@ fn preview_keeps_real_data_and_public_updates_out() {
     assert!(!Updater::supported());
     assert_eq!(config::default_audio_clips_folder(), preview.join("Clips"));
     std::fs::write(root.path().join("laugh_clipper_settings.json"), "{}").unwrap();
-    assert!(!config::load_in(&preview, root.path()).1);
+    assert!(!config::load_in(&preview).1);
 }

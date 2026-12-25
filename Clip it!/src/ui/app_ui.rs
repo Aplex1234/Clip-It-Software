@@ -36,12 +36,13 @@ use crate::core::whatsnew;
 use crate::core::winutil;
 
 use super::bridge::AppBridge;
+use super::onboarding;
 use super::theme::{
     self, card_frame, centered_labels, check_chip, chip_pill, combo_box,
     danger_button, ghost_button, hotkey_button, icon_square_button,
-    mini_level_meter, paint_brand_logo, paint_clip_thumbnail, paint_hairline, paint_icon,
+    mini_level_meter, multi_combo_box, paint_brand_logo, paint_clip_thumbnail, paint_hairline, paint_icon,
     panel_card, primary_button, secondary_button, setting_row,
-    snapping_slider_u32, toggle_switch, Icon, col_acc, col_acc2, col_acc_dim, col_acc_line,
+    snapping_slider_u32, tick_item, toggle_switch, Icon, col_acc, col_acc2, col_acc_dim, col_acc_line,
     col_danger, col_bg, col_card, col_hover, col_line, col_line2, col_line3, RADIUS_SM, col_raise, col_side, col_sub_bg, col_t1, col_t2, col_t3, col_t4,
     col_warn, col_warn_bg,
 };
@@ -454,7 +455,7 @@ const PREFERENCES: &[Preference] = &[
     Preference{page:NavPage::Settings(SettingsTab::Games),group:"Clipping",title:"Games",icon:Icon::Games,keywords:"apps profiles game only monitor active ignore"},
     Preference{page:NavPage::Settings(SettingsTab::Shortcuts),group:"App",title:"Shortcuts",icon:Icon::Shortcuts,keywords:"screenshot screen shot video editor undo redo keys hotkey keyboard controller gamepad save pause"},
     Preference{page:NavPage::Settings(SettingsTab::Notifications),group:"App",title:"Notifications",icon:Icon::Notification,keywords:"screenshot screen shot popup position size small medium large display monitor sound cues volume test exclude clips"},
-    Preference{page:NavPage::Settings(SettingsTab::General),group:"App",title:"General",icon:Icon::Gear,keywords:"theme dark light appearance delete clips confirmation favorites startup start windows tray minimized updates diagnostics logs setup version changelog release"},
+    Preference{page:NavPage::Settings(SettingsTab::General),group:"App",title:"General",icon:Icon::Gear,keywords:"theme dark light appearance delete clips confirmation favorites startup start windows tray minimized updates diagnostics logs setup version changelog release privacy policy data"},
     Preference{page:NavPage::Settings(SettingsTab::Labs),group:"App",title:"Labs",icon:Icon::Labs,keywords:"light tray startup minimized memory ram window voice recognition commands silence sleep always awake listening cpu accuracy mic microphone exclude mute audio clips light lite model memory ram gpu video skip unchanged frames idle desktop tray icon status colors timer recording"},
 ];
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -939,6 +940,7 @@ struct SetupModal {
     furthest: u8,
     editing: bool,
     first_run: bool,
+    scene: onboarding::Scene,
 }
 
 impl SetupModal {
@@ -948,12 +950,50 @@ impl SetupModal {
             furthest: 0,
             editing: false,
             first_run,
+            scene: onboarding::Scene::new(),
         }
     }
 }
 
 fn setup_total_clip_duration(before: u32, after: u32) -> u32 {
     before.saturating_add(after)
+}
+
+const SETUP_DEVICE_WIDTH: f32 = 240.;
+
+/// The headline, explanation and Scout's mood for each page of the guide.
+fn setup_words(step: u8, settings: &Settings, t: f32) -> ((String, String), &'static str, onboarding::Mood) {
+    use onboarding::Mood;
+    let words = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+    match step {
+        0 => {
+            let secs = settings.audio_clip_length;
+            let length = match secs {
+                60 => "minute.".to_owned(),
+                s if s > 60 && s % 60 == 0 => format!("{} minutes.", s / 60),
+                s => format!("{s} seconds."),
+            };
+            (words("Save the last", &length), "Clip it! is always ready, so you never miss the good part.", Mood::Calm)
+        }
+        1 => (words("Hear it", "all."), "Your mic, your game and your friends in voice chat.", Mood::Calm),
+        2 => {
+            let on = SOUNDS.iter().filter(|s| settings.defaults.sound_detection_enabled && settings.defaults.triggers.iter().any(|k| k == s.key)).collect::<Vec<_>>();
+            let Some(sound) = on.get((t / 1.9) as usize % on.len().max(1)) else {
+                return (words("Auto-clip", "is off."), "Pick a sound to clip moments automatically.", Mood::Calm);
+            };
+            let (word, mood) = match sound.key {
+                "laughter" => ("laughs.", Mood::Happy),
+                "cheering" => ("cheers.", Mood::Happy),
+                "shouting" => ("shouts.", Mood::Wide),
+                "screaming" => ("screams.", Mood::Wide),
+                _ => ("gasps.", Mood::Wide),
+            };
+            (words("Auto-clip", word), "Pick the sounds that should save a clip.", mood)
+        }
+        3 => (words("Just say", "“clip that.”"), "Save a clip without touching your keyboard.", Mood::Calm),
+        4 => (words("Clip it", "your way."), "Choose when to ask first and when to listen.", Mood::Calm),
+        _ => (words("You’re", "all set."), "Here’s a quick recap. You can change any of this later.", Mood::Happy),
+    }
 }
 
 fn setup_choice_card(
@@ -963,35 +1003,14 @@ fn setup_choice_card(
     subtitle: &str,
     selected: bool,
 ) -> bool {
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 62.0), Sense::click());
-    if ui.is_rect_visible(rect) {
-        let painter = ui.painter();
-        painter.rect_filled(
-            rect,
-            CornerRadius::same(8),
-            if selected { col_raise() } else { col_bg() },
-        );
-        painter.rect_stroke(
-            rect,
-            CornerRadius::same(8),
-            Stroke::new(1.0_f32, if selected { col_acc_line() } else { col_line2() }),
-            StrokeKind::Inside,
-        );
-        painter.text(
-            Pos2::new(rect.left() + 12.0, rect.center().y - 9.0),
-            Align2::LEFT_CENTER,
-            title,
-            FontId::proportional(13.0),
-            col_t1(),
-        );
-        painter.text(
-            Pos2::new(rect.left() + 12.0, rect.center().y + 11.0),
-            Align2::LEFT_CENTER,
-            subtitle,
-            FontId::proportional(11.5),
-            col_t3(),
-        );
-    }
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 64.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, selected, title));
+    let lit = ui.ctx().animate_bool(response.id, selected);
+    onboarding::card_back(ui, rect, lit, response.hovered() || response.has_focus());
+    let painter = ui.painter();
+    let left = rect.left() + 14.0;
+    painter.text(Pos2::new(left, rect.center().y - 10.0), Align2::LEFT_CENTER, title, onboarding::font(ui.ctx(), 14.0, true), col_t1());
+    painter.text(Pos2::new(left, rect.center().y + 11.0), Align2::LEFT_CENTER, subtitle, FontId::proportional(12.0), col_t2());
     response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
@@ -1407,6 +1426,8 @@ pub struct ClipItApp {
     manual_update_started_at: Option<Instant>,
 
     setup_modal: Option<SetupModal>,
+    /// When the closing swipe began.
+    setup_swipe: Option<f64>,
     editing_profile: Option<String>,
     calibration_report: Option<Report>,
     whats_new_releases: Option<Vec<whatsnew::ReleaseEntry>>,
@@ -1434,6 +1455,7 @@ pub struct ClipItApp {
     delete_jobs: Vec<DeleteJob>,
     screenshot_copy: Option<crossbeam_channel::Receiver<bool>>,
     phrase_editor: Option<PhraseEditor>,
+    privacy_open: bool,
     confirm_phrase_reset: bool,
     new_phrase_input: String,
     new_phrase_error: Option<String>,
@@ -1517,6 +1539,7 @@ impl ClipItApp {
             } else {
                 None
             },
+            setup_swipe: None,
             editing_profile: None,
             calibration_report: None,
             whats_new_releases: None,
@@ -1542,6 +1565,7 @@ impl ClipItApp {
             confirm_phrase_reset: false,
             screenshot_copy: None,
             phrase_editor: None,
+            privacy_open: false,
             new_phrase_input: String::new(),
             new_phrase_error: None,
             thumb_textures: HashMap::new(),
@@ -2015,9 +2039,7 @@ impl ClipItApp {
         } else {
             audio_clips_folder(settings)
         };
-        if std::fs::create_dir_all(&folder).is_ok() {
-            winutil::open_file(&folder.to_string_lossy());
-        } else {
+        if std::fs::create_dir_all(&folder).is_err() || !winutil::open_folder(&folder) {
             self.flash("Couldn't open the folder.");
         }
     }
@@ -2700,6 +2722,7 @@ impl eframe::App for ClipItApp {
         self.ui_assign_game(ctx);
         self.ui_delete_unsaved_modal(ctx);
         self.ui_phrases_modal(ctx, &settings);
+        self.ui_privacy_modal(ctx);
         self.ui_setup_modal(ctx, &settings, &devices, &telemetry);
         let pending = self.ctrl.lock().confirm_recording_change();
         if pending {
@@ -2805,7 +2828,7 @@ impl ClipItApp {
         capturing: bool,
         body: impl FnOnce(&mut Self, &mut egui::Ui),
     ) {
-        let nested = self.phrase_editor.is_some() || self.setup_modal.is_some();
+        let nested = self.phrase_editor.is_some() || self.setup_modal.is_some() || self.privacy_open;
         let size = (ctx.screen_rect().size() - Vec2::new(72., 64.)).min(Vec2::new(1000., 668.));
         let mut close = false;
         let was_searching = !self.settings_search.is_empty();
@@ -3364,7 +3387,7 @@ impl ClipItApp {
     /// Open a file from Explorer on the Library page once nothing needs an answer first.
     fn open_pending_file(&mut self, ctx: &egui::Context) {
         let Some((entry, asked)) = self.pending_file.take() else { return };
-        if self.setup_modal.is_some() || self.suspended_editor.is_some() || self.phrase_editor.is_some()
+        if self.setup_modal.is_some() || self.suspended_editor.is_some() || self.phrase_editor.is_some() || self.privacy_open
             || self.rename_clip.is_some() || self.assign_game.is_some() || !self.delete_selection.is_empty()
             || self.confirm_delete_unsaved.is_some() || self.ctrl.lock().confirm_recording_change()
         {
@@ -4057,7 +4080,7 @@ impl ClipItApp {
         };
         setting_row(ui, title,
             Some(if settings.cleanup_days == 0 {
-                "Off — keeps all clips until you delete them."
+                "Off: keeps all clips until you delete them."
             } else if !settings.use_video_mode() {
                 "Only new audio and video clips go to the Recycle Bin. Manual recordings, favorites, screenshots and edited copies stay."
             } else {
@@ -4443,7 +4466,7 @@ impl ClipItApp {
                 }
                 if secondary_button(ui, None, "Open Folder", 28.0).clicked() {
                     let _ = std::fs::create_dir_all(&folder);
-                    winutil::open_file(&folder_str);
+                    winutil::open_folder(Path::new(&folder_str));
                 }
                 if secondary_button(ui, None, "Choose Folder…", 28.0).clicked() {
                     if let Some(p) = rfd::FileDialog::new().pick_folder() {
@@ -6426,6 +6449,27 @@ impl ClipItApp {
 
             panel_card(
                 ui,
+                "Privacy",
+                None,
+                |_| {},
+                |ui| {
+                    setting_row(
+                        ui,
+                        "Privacy policy",
+                        Some("Your clips and voice stay on this PC."),
+                        false,
+                        false,
+                        |ui| {
+                            if secondary_button(ui, None, "View Policy", 28.0).clicked() {
+                                self.privacy_open = true;
+                            }
+                        },
+                    );
+                },
+            );
+
+            panel_card(
+                ui,
                 "Tools & diagnostics",
                 None,
                 |_| {},
@@ -6470,7 +6514,7 @@ impl ClipItApp {
                             {
                                 let dir = version::data_dir();
                                 let _ = std::fs::create_dir_all(&dir);
-                                winutil::open_file(&dir.to_string_lossy());
+                                winutil::open_folder(&dir);
                             }
                             if secondary_button(ui, None, "Copy Diagnostics", 28.0).clicked() {
                                 let diag = self.ctrl.lock().diagnostics();
@@ -7025,6 +7069,31 @@ impl ClipItApp {
         }
     }
 
+    fn ui_privacy_modal(&mut self, ctx: &egui::Context) {
+        if !self.privacy_open {
+            return;
+        }
+        let dialog = egui::Modal::new(egui::Id::new("privacy_policy"))
+            .frame(card_frame().inner_margin(egui::Margin::same(22)))
+            .show(ctx, |ui| {
+                ui.set_width(560.);
+                ui.label(RichText::new("Privacy policy").size(20.).strong().color(col_t1()));
+                ui.add_space(6.);
+                let height = (ctx.screen_rect().height() - 220.).clamp(160., 440.);
+                egui::ScrollArea::vertical().max_height(height).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 7.;
+                    show_note_lines(ui, &whatsnew::privacy_policy());
+                });
+                ui.add_space(12.);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    primary_button(ui, None, "Done", 30.).clicked()
+                }).inner
+            });
+        if dialog.inner || dialog.should_close() {
+            self.privacy_open = false;
+        }
+    }
+
     fn ui_phrases_modal(&mut self, ctx: &egui::Context, settings: &Settings) {
         let Some(target) = self.phrase_editor else {
             self.confirm_phrase_reset = false;
@@ -7219,716 +7288,686 @@ impl ClipItApp {
         devices: &crate::core::wasapi::AudioDeviceList,
         telemetry: &HashMap<SourceKey, crate::core::engine::SourceTelemetry>,
     ) {
+        if let Some(began) = self.setup_swipe {
+            let p = (ctx.input(|i| i.time) - began) / onboarding::SWIPE;
+            if p >= 0.5 {
+                self.setup_modal = None;
+            }
+            if p < 1. {
+                onboarding::swipe(ctx, p as f32);
+                ctx.request_repaint();
+            } else {
+                self.setup_swipe = None;
+            }
+        }
         let Some(mut modal) = self.setup_modal.take() else {
             return;
         };
-
+        let t = modal.scene.tick(ctx);
+        let screen = ctx.screen_rect();
         let mut keep_open = true;
-        let hint = meter_hint(self.ctrl.lock().status());
-        let mut audio_sources_available = settings.listen_mic ||
-            connected_outputs(settings.outputs.as_deref().unwrap_or_default(), &devices.speakers) > 0;
 
-        let startup_enabled = winutil::startup_enabled();
-        let modal_response = egui::Modal::new(egui::Id::new("setup-guide"))
-            .backdrop_color(Color32::from_black_alpha(150))
-            .frame(
-                egui::Frame::new()
-                    .fill(col_card())
-                    .stroke(Stroke::new(1.0_f32, col_line2()))
-                    .corner_radius(CornerRadius::same(14))
-                    .inner_margin(egui::Margin::same(20)),
-            )
+        let response = egui::Modal::new(egui::Id::new("setup-guide"))
+            .backdrop_color(Color32::TRANSPARENT)
+            .frame(egui::Frame::NONE)
             .show(ctx, |ui| {
-                ui.set_min_size(Vec2::new(648.,530.));
-                ui.set_max_size(Vec2::new(648.,530.));
+                ui.set_min_size(screen.size());
+                ui.set_max_size(screen.size());
+                modal.scene.background(ui.painter(), screen, t);
 
-                ui.vertical(|ui| {
-                    let step_labels = ["Clips","Audio","Triggers","Phrases","Behavior","Ready"];
-                    let segment_width=(ui.available_width()-40.)/6.;
-
-                    ui.horizontal(|ui| {
-                        for (index, label) in step_labels.iter().enumerate() {
-                            let selected = modal.step == index as u8;
-                            let button = egui::Button::new(
-                                RichText::new(format!("{}. {}", index + 1, label))
-                                    .size(10.5)
-                                    .color(if selected || index as u8 <= modal.furthest {
-                                        col_t1()
-                                    } else {
-                                        col_t3()
-                                    }),
-                            )
-                            .min_size(Vec2::new(segment_width, 25.0))
-                            .fill(if selected { col_raise() } else { col_bg() })
-                            .stroke(Stroke::new(
-                                1.0_f32,
-                                if selected { col_acc_line() } else { col_line2() },
-                            ));
-                            if ui
-                                .add_enabled(index as u8 <= modal.furthest, button)
-                                .clicked()
-                            {
-                                modal.step = index as u8;
-                                modal.editing = false;
-                            }
-                        }
-                    });
-                    ui.add_space(10.0);
-
-                    let (title, subtitle) = match modal.step {
-                        0 => (
-                            "Set up your clips",
-                            if settings.use_video_mode() { "Choose your clip length and quality." } else { "Choose how long to record and keep your audio clips." },
-                        ),
-                        1 => (
-                            "Pick what Clip it! listens to",
-                            "Choose what to record. Only your mic triggers clips by default.",
-                        ),
-                        2 => (
-                            "Choose what triggers a clip",
-                            "Choose the sounds that should trigger a clip.",
-                        ),
-                        3 => ("Save a clip with your voice","Say a phrase to save a clip without touching the keyboard."),
-                        4 => (
-                            "How Clip it! should behave",
-                            "Choose whether clips ask first and when Clip it! should listen.",
-                        ),
-                        _ => (
-                            "You’re all set!",
-                            "Here’s a quick recap. You can change any of this anytime.",
-                        ),
-                    };
-                    ui.label(RichText::new(title).size(18.0).strong().color(col_t1()));
-                    ui.label(RichText::new(subtitle).size(12.0).color(col_t2()));
-                    ui.add_space(8.0);
-
-                    let mut edit_step = None;
-                    ui.allocate_ui_with_layout(Vec2::new(ui.available_width(),348.),egui::Layout::top_down(egui::Align::LEFT),|ui|{
-                            ui.set_min_height(371.);
-                            ui.spacing_mut().item_spacing.y=2.;
-                            ui.set_width(ui.available_width());
-
-                            match modal.step {
-                                0 => {
-                                    let mut back_len=settings.audio_clip_length;
-                                    let mut forward_len=settings.audio_clip_forward;
-                                    setting_row(ui,"Before the moment",None,false,false,|ui|{
-                                        if clip_length_control(ui,&mut back_len,5..=MAX_LOOKBACK_SECS,30){self.ctrl.lock().mutate_settings(|s|s.audio_clip_length=back_len);}
-                                    });
-                                    setting_row(ui,"After the moment",Some(&format!("Up to {} per clip",clip_length_label(setup_total_clip_duration(back_len,forward_len)))),false,false,|ui|{
-                                        if clip_length_control(ui,&mut forward_len,0..=60,10){self.ctrl.lock().mutate_settings(|s|s.audio_clip_forward=forward_len);}
-                                    });
-                                    self.cleanup_setting(ui,settings);
-
-                                    if settings.use_video_mode() {
-                                        let mut quality = quality_preset(settings.video_bitrate_mbps);
-                                        let options = setup_quality_options(quality);
-                                        if version::LOCAL_TEST {
-                                            static FIRST_VIEW: std::sync::Once = std::sync::Once::new();
-                                            FIRST_VIEW.call_once(|| log::info!("Setup guide opened on Clips with video quality options: {options:?}"));
-                                        }
-                                        setting_row(ui, "Video quality", Some("Higher quality uses more storage."), false, false, |ui| {
-                                            if choice(ui, "setup_quality", &mut quality, options) {
-                                                self.ctrl.lock().mutate_settings(|s| s.video_bitrate_mbps = quality);
-                                            }
-                                        });
-
-                                        let monitors = winutil::enumerate_monitors();
-                                        let refresh_hz = monitors
-                                            .iter()
-                                            .find(|m| m.matches_capture(settings.video_monitor, &settings.video_display_id))
-                                            .or_else(|| monitors.first())
-                                            .map_or(60, |m| m.refresh_hz);
-                                        let (mut fps_now, fps_options, fps_hint) =
-                                            frame_rate_choices(settings.video_fps, refresh_hz);
-                                        setting_row(ui,"Frame rate",Some(&fps_hint),false,false,|ui|{
-                                            if choice(ui,"setup_fps",&mut fps_now,&fps_options){self.ctrl.lock().mutate_settings(|s|s.video_fps=fps_now);}
-                                        });
-
-                                    }
-                                }
-                                1 => {
-                                    let mut mic_enabled = settings.listen_mic;
-                                    setting_row(
-                                        ui,
-                                        "Your microphone",
-                                        Some("Records your voice."),
-                                        false,
-                                        true,
-                                        |ui| {
-                                            if toggle_switch(ui, &mut mic_enabled).changed() {
-                                                self.ctrl.lock().mutate_settings(|s| {
-                                                    s.listen_mic = mic_enabled;
-                                                });
-                                            }
-                                        },
-                                    );
-                                    if mic_enabled {
-                                        let mic_label = if settings.mic_device.is_empty() {
-                                            "Windows default".to_string()
-                                        } else {
-                                            settings.mic_device.clone()
-                                        };
-                                        setting_row(
-                                            ui,
-                                            "Microphone device",
-                                            None,
-                                            true,
-                                            true,
-                                            |ui| {
-                                                combo_box(
-                                                    ui,
-                                                    "setup_mic_device",
-                                                    220.0,
-                                                    &mic_label,
-                                                    |ui| {
-                                                        if ui
-                                                            .selectable_label(
-                                                                settings.mic_device.is_empty(),
-                                                                "Windows default",
-                                                            )
-                                                            .clicked()
-                                                        {
-                                                            self.ctrl
-                                                                .lock()
-                                                                .mutate_settings(|s| s.mic_device.clear());
-                                                        }
-                                                        for mic in &devices.mics {
-                                                            if ui
-                                                                .selectable_label(
-                                                                    settings.mic_device == *mic,
-                                                                    mic,
-                                                                )
-                                                                .clicked()
-                                                            {
-                                                                let name = mic.clone();
-                                                                self.ctrl.lock().mutate_settings(|s| {
-                                                                    s.mic_device = name;
-                                                                });
-                                                            }
-                                                        }
-                                                    },
-                                                );
-                                            },
-                                        );
-                                        let mic_level = telemetry
-                                            .get(&SourceKey::mic(settings.mic_device.clone()))
-                                            .map(|source| loudness_meter(source.volume))
-                                            .unwrap_or(0.0);
-                                        setting_row(
-                                            ui,
-                                            "Mic level",
-                                            if modal.first_run { Some("Microphone starts after setup.") } else { hint.or(Some("Speak to check your microphone.")) },
-                                            true,
-                                            true,
-                                            |ui| mini_level_meter(ui, mic_level, 130.0),
-                                        );
-                                    }
-
-                                    let mut selected_outputs =
-                                        settings.outputs.clone().unwrap_or_default();
-                                    setting_row(
-                                        ui,
-                                        "PC / game audio",
-                                        Some("Choose where you hear game sounds and voice chat."),
-                                        false,
-                                        true,
-                                        |ui| {
-                                            if secondary_button(ui, None, "Refresh", 28.0)
-                                                .clicked()
-                                            {
-                                                self.ctrl.lock().engine.refresh_devices();
-                                            }
-                                        },
-                                    );
-                                    let outputs = output_choices(&devices.speakers, &selected_outputs);
-                                    if outputs.is_empty() {
-                                        ui.label(
-                                            RichText::new("No output devices detected yet.")
-                                                .size(12.0)
-                                                .color(col_t3()),
-                                        );
-                                    }
-                                    egui::ScrollArea::vertical().id_salt("setup_outputs").max_height(96.).show(ui,|ui|{
-                                    ui.set_width(ui.available_width()-14.);
-                                    for (index, speaker) in outputs.iter().enumerate() {
-                                        let connected = devices.speakers.contains(speaker);
-                                        let mut checked = selected_outputs.contains(speaker);
-                                        let level = telemetry
-                                            .get(&SourceKey::out(speaker.clone()))
-                                            .map(|source| loudness_meter(source.volume))
-                                            .unwrap_or(0.0);
-                                        setting_row(
-                                            ui,
-                                            speaker,
-                                            if !connected {Some("Disconnected · Turn off to remove")} else if checked {hint} else {None},
-                                            false,
-                                            index + 1 < outputs.len(),
-                                            |ui| {
-                                                if toggle_switch(ui, &mut checked).changed() {
-                                                    let name = speaker.clone();
-                                                    if checked {
-                                                        if !selected_outputs.contains(&name) {
-                                                            selected_outputs.push(name.clone());
-                                                        }
-                                                    } else {
-                                                        selected_outputs.retain(|item| item != &name);
-                                                    }
-                                                    self.ctrl.lock().mutate_settings(|s| {
-                                                        s.outputs = Some(selected_outputs.clone());
-                                                    });
-                                                }
-                                                if checked && connected && hint.is_none() {
-                                                    ui.add_space(6.0);
-                                                    mini_level_meter(ui, level, 105.0);
-                                                }
-                                            },
-                                        );
-                                    }
-                                    });
-                                    audio_sources_available =
-                                        mic_enabled || connected_outputs(&selected_outputs, &devices.speakers) > 0;
-                                    if !audio_sources_available {
-                                        ui.add_space(4.0);
-                                        ui.label(
-                                            RichText::new(
-                                                "Choose a microphone or a connected output to record audio.",
-                                            )
-                                            .size(11.5)
-                                            .color(col_warn()),
-                                        );
-                                    }
-                                }
-                                2 => {
-                                    for sound in SOUNDS {
-                                        let mut enabled = settings.defaults.sound_detection_enabled
-                                            && settings
-                                                .defaults
-                                                .triggers
-                                                .iter()
-                                                .any(|trigger| trigger == sound.key);
-                                        setting_row(
-                                            ui,
-                                            sound.name,
-                                            Some(sound.hint),
-                                            false,
-                                            true,
-                                            |ui| {
-                                                if toggle_switch(ui, &mut enabled).changed() {
-                                                    let key = sound.key.to_string();
-                                                    self.ctrl.lock().mutate_settings(|s| {
-                                                        if !s.defaults.sound_detection_enabled {
-                                                            s.defaults.triggers.clear();
-                                                        }
-                                                        if enabled {
-                                                            if !s.defaults.triggers.contains(&key) {
-                                                                s.defaults.triggers.push(key);
-                                                            }
-                                                        } else {
-                                                            s.defaults.triggers.retain(|item| item != &key);
-                                                        }
-                                                        s.defaults.sound_detection_enabled =
-                                                            !s.defaults.triggers.is_empty();
-                                                    });
-                                                }
-                                            },
-                                        );
-                                    }
-                                    ui.label(
-                                        RichText::new(
-                                            "You can adjust sensitivity or customize these per game later in Detection.",
-                                        )
-                                        .size(11.5)
-                                        .color(col_t3()),
-                                    );
-
-                                }
-                                3 => {
-                                    ui.add_space(12.);
-                                    ui.label(RichText::new("“Clip that”     “Clip it”     “Save a clip”").size(25.).strong().color(col_acc2()));
-                                    ui.label(RichText::new("Works offline on this PC. You can customize phrases in Voice commands.").color(col_t2()));
-                                    ui.add_space(14.);
-
-                                    let voice_available = voice::available();
-                                    let voice_enabled = settings.listen_mic && voice_available;
-                                    let mut clip_phrases = settings.hype_phrases;
-                                    setting_row(
-                                        ui,
-                                        "Listen for clip phrases",
-                                        Some("Say a selected phrase to save hands-free."),
-                                        false,
-                                        true,
-                                        |ui| {
-                                            let changed = ui
-                                                .add_enabled_ui(voice_enabled, |ui| {
-                                                    toggle_switch(ui, &mut clip_phrases).changed()
-                                                })
-                                                .inner;
-                                            if changed {
-                                                self.ctrl.lock().mutate_settings(|s| {
-                                                    s.hype_phrases = clip_phrases;
-                                                });
-                                            }
-                                        },
-                                    );
-                                    let mut voice_cancel = settings.voice_cancel;
-                                    setting_row(
-                                        ui,
-                                        "Say “don’t clip” to cancel",
-                                        Some("Cancel a sound-triggered clip during its countdown."),
-                                        false,
-                                        false,
-                                        |ui| {
-                                            let changed = ui
-                                                .add_enabled_ui(voice_enabled, |ui| {
-                                                    toggle_switch(ui, &mut voice_cancel).changed()
-                                                })
-                                                .inner;
-                                            if changed {
-                                                self.ctrl.lock().mutate_settings(|s| {
-                                                    s.voice_cancel = voice_cancel;
-                                                });
-                                            }
-                                        },
-                                    );
-                                    if !settings.listen_mic {
-                                        ui.horizontal(|ui| {
-                                            ui.label(
-                                                RichText::new("Voice commands need your microphone.")
-                                                    .size(11.5)
-                                                    .color(col_t3()),
-                                            );
-                                            if secondary_button(ui, None, "Turn mic on", 26.0)
-                                                .clicked()
-                                            {
-                                                self.ctrl
-                                                    .lock()
-                                                    .mutate_settings(|s| s.listen_mic = true);
-                                            }
-                                        });
-                                    }
-                                    if !voice_available {
-                                        ui.label(
-                                            RichText::new("Speech model unavailable on this device.")
-                                                .size(11.5)
-                                                .color(col_t3()),
-                                        );
-                                    }
-                                }
-                                4 => {
-                                    let card_width = (ui.available_width() - 8.0) * 0.5;
-                                    let mut auto_save = settings.auto_clip;
-                                    ui.horizontal(|ui| {
-                                        if setup_choice_card(
-                                            ui,
-                                            card_width,
-                                            "Ask me first",
-                                            "Show a popup for sound triggers",
-                                            !auto_save,
-                                        ) {
-                                            auto_save = false;
-                                            self.ctrl
-                                                .lock()
-                                                .mutate_settings(|s| s.auto_clip = false);
-                                        }
-                                        if setup_choice_card(
-                                            ui,
-                                            card_width,
-                                            "Auto-save",
-                                            "Save sound triggers automatically",
-                                            auto_save,
-                                        ) {
-                                            auto_save = true;
-                                            self.ctrl
-                                                .lock()
-                                                .mutate_settings(|s| s.auto_clip = true);
-                                        }
-                                    });
-                                    if settings.hype_phrases {
-                                        ui.add_space(6.0);
-                                        ui.label(
-                                            RichText::new(
-                                                "Voice clip phrases save immediately. “Ask me first” only applies to sound triggers.",
-                                            )
-                                            .size(11.5)
-                                            .color(col_acc2()),
-                                        );
-                                    }
-
-                                    ui.add_space(14.0);
-                                    let mut game_only = settings.game_only;
-                                    ui.horizontal(|ui| {
-                                        if setup_choice_card(
-                                            ui,
-                                            card_width,
-                                            "Games and desktop",
-                                            "Listen in games and outside them",
-                                            !game_only,
-                                        ) {
-                                            game_only = false;
-                                            self.ctrl
-                                                .lock()
-                                                .mutate_settings(|s| s.game_only = false);
-                                        }
-                                        if setup_choice_card(
-                                            ui,
-                                            card_width,
-                                            "Game in front only",
-                                            "Pause when you switch away",
-                                            game_only,
-                                        ) {
-                                            game_only = true;
-                                            self.ctrl
-                                                .lock()
-                                                .mutate_settings(|s| s.game_only = true);
-                                        }
-                                    });
-                                    ui.add_space(14.0);
-                                    let mut starts_with_windows = startup_enabled;
-                                    setting_row(
-                                        ui,
-                                        "Start with Windows",
-                                        Some("Open quietly in the background when you sign in."),
-                                        false,
-                                        false,
-                                        |ui| {
-                                            if toggle_switch(ui, &mut starts_with_windows).changed() {
-                                                winutil::set_startup(starts_with_windows);
-                                            }
-                                        },
-                                    );
-                                    self.appearance_picker(ui,settings);
-                                }
-                                _ => {
-                                    let recording = if settings.use_video_mode() {
-                                        match VideoCodec::from_setting(&settings.video_format) {
-                                            VideoCodec::H264 => "Screen video (.mp4)",
-                                            VideoCodec::Av1 => "Screen video (AV1 · .mp4)",
-                                            VideoCodec::Hevc => "Screen video (HEVC · .mp4)",
-                                        }
-                                    } else {
-                                        match AudioFormat::from_setting(&settings.audio_format) {
-                                            AudioFormat::M4a => "Audio only (.m4a)",
-                                            AudioFormat::Flac => "Audio only (.flac)",
-                                            AudioFormat::Wav => "Audio only (.wav)",
-                                        }
-                                    };
-                                    let monitor_summary = if settings.use_video_mode() {
-                                        let monitors = winutil::enumerate_monitors();
-                                        let selected = monitors
-                                            .iter()
-                                            .find(|monitor| monitor.matches_capture(settings.video_monitor, &settings.video_display_id));
-                                        let display = selected
-                                            .filter(|_| monitors.len() > 1)
-                                            .map(|monitor| format!(" · {}", monitor.display_label()))
-                                            .unwrap_or_else(|| if selected.is_none() { " · Display disconnected".to_string() } else { String::new() });
-                                        let fps = config::capture_fps(
-                                            settings.video_fps,
-                                            selected.or_else(|| monitors.first()).map_or(60, |m| m.refresh_hz),
-                                        );
-                                        format!("{display} · {fps} fps")
-                                    } else {
-                                        String::new()
-                                    };
-                                    let recording_summary = format!(
-                                        "{}{} · {} before + {}s after",
-                                        recording,
-                                        monitor_summary,
-                                        clip_length_label(settings.audio_clip_length),
-                                        settings.audio_clip_forward
-                                    );
-                                    setting_row(
-                                        ui,
-                                        "Recording",
-                                        Some(&recording_summary),
-                                        false,
-                                        true,
-                                        |ui| {
-                                            if secondary_button(ui, None, "Edit", 28.0).clicked() {
-                                                edit_step = Some(0);
-                                            }
-                                        },
-                                    );
-
-                                    let mic_summary = if settings.listen_mic {
-                                        if settings.mic_device.is_empty() {
-                                            "Microphone (Windows default)".to_string()
-                                        } else {
-                                            format!("Microphone ({})", settings.mic_device)
-                                        }
-                                    } else {
-                                        "Microphone off".to_string()
-                                    };
-                                    let output_count = connected_outputs(settings.outputs.as_deref().unwrap_or_default(), &devices.speakers);
-
-                                    let audio_summary = format!(
-                                        "{} · {} PC output{}",
-                                        mic_summary,
-                                        output_count,
-                                        if output_count == 1 { "" } else { "s" }
-                                    );
-                                    setting_row(
-                                        ui,
-                                        "Audio",
-                                        Some(&audio_summary),
-                                        false,
-                                        true,
-                                        |ui| {
-                                            if secondary_button(ui, None, "Edit", 28.0).clicked() {
-                                                edit_step = Some(1);
-                                            }
-                                        },
-                                    );
-
-                                    let mut trigger_names: Vec<String> = Vec::new();
-                                    if settings.defaults.sound_detection_enabled {
-                                        for sound in SOUNDS {
-                                            if settings
-                                                .defaults
-                                                .triggers
-                                                .iter()
-                                                .any(|trigger| trigger == sound.key)
-                                            {
-                                                trigger_names.push(sound.name.to_string());
-                                            }
-                                        }
-                                    }
-
-                                    let trigger_summary = if trigger_names.is_empty() {
-                                        "No sound triggers".to_string()
-                                    } else {
-                                        trigger_names.join(" · ")
-                                    };
-                                    setting_row(
-                                        ui,
-                                        "Triggers",
-                                        Some(&trigger_summary),
-                                        false,
-                                        true,
-                                        |ui| {
-                                            if secondary_button(ui, None, "Edit", 28.0).clicked() {
-                                                edit_step = Some(2);
-                                            }
-                                        },
-                                    );
-                                    let voice_summary = voice_summary(settings, voice::available());
-
-
-                                    setting_row(ui,"Voice commands",Some(voice_summary),false,false,|ui|{
-                                        if secondary_button(ui,None,"Edit",28.).clicked(){edit_step=Some(3);}
-                                    });
-                                    let behavior_summary = format!(
-                                        "{} · {} · {}",
-                                        if settings.auto_clip {
-                                            "Auto-save"
-                                        } else {
-                                            "Ask first"
-                                        },
-                                        if settings.game_only {
-                                            "Game in front only"
-                                        } else {
-                                            "Games and desktop"
-                                        },
-                                        if startup_enabled {
-                                            "Starts with Windows"
-                                        } else {
-                                            "Doesn’t start with Windows"
-                                        }
-                                    );
-                                    setting_row(
-                                        ui,
-                                        "Behavior",
-                                        Some(&behavior_summary),
-                                        false,
-                                        true,
-                                        |ui| {
-                                            if secondary_button(ui, None, "Edit", 28.0).clicked() {
-                                            edit_step = Some(4);
-                                            }
-                                        },
-                                    );
-
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "Manual clip shortcut: {}",
-                                            hotkey_label(&settings.hotkey)
-                                        ))
-                                        .size(12.0)
-                                        .color(col_t2()),
-                                    );
-                                    ui.label(
-                                        RichText::new(
-                                            "Clip it! keeps running in the system tray when you close this window. Run this guide again from General settings anytime.",
-                                        )
-                                        .size(11.5)
-                                        .color(col_t3()),
-                                    );
-                                }
-                            }
-                        });
-
-                    ui.add_space(6.0);
-                    ui.separator();
-                    ui.add_space(8.0);
-                    ui.set_width(ui.available_width());
-                    ui.allocate_ui_with_layout(Vec2::new(ui.available_width(),34.),egui::Layout::left_to_right(egui::Align::Center),|ui| {
-                        if !modal.first_run && theme::close_button(ui, 32., "Close setup", col_t1()).clicked(){keep_open=false;}
-                        ui.label(RichText::new(format!("Step {} of 6",modal.step+1)).color(col_t3()));
-
-                        ui.with_layout(
-                            egui::Layout::right_to_left(egui::Align::Center),
-                            |ui| {
-                                let next_label = if modal.step == 5 {
-                                    "Start using Clip it!"
-                                } else if modal.editing { "Return to summary" } else {
-                                    "Next"
-                                };
-                                let can_advance = modal.step != 1
-                                    || settings.use_video_mode()
-                                    || audio_sources_available;
-                                if ui
-                                    .add_enabled_ui(can_advance, |ui| {
-                                        primary_button(ui, None, next_label, 32.0).clicked()
-                                    })
-                                    .inner
-                                {
-                                    if modal.step == 5 {
-                                        self.ctrl
-                                            .lock()
-                                            .complete_setup();
-                                        keep_open = false;
-                                    } else if modal.editing {
-                                        modal.step = 5;
-                                        modal.editing = false;
-                                    } else {
-                                        modal.step = (modal.step + 1).min(5);
-                                        modal.furthest = modal.furthest.max(modal.step);
-                                    }
-                                }
-                                if modal.step > 0
-                                    && secondary_button(ui, None, "Back", 32.0).clicked()
-                                {
-                                    modal.editing = false;
-                                    modal.step = modal.step.saturating_sub(1);
-                                }
-                            },
-                        );
-                    });
-
-                    if let Some(step) = edit_step {
-                        modal.step = step;
-                        modal.editing = true;
+                if modal.scene.welcoming() {
+                    if modal.scene.welcome(ui, screen, t) {
+                        modal.scene.enter(t);
                     }
-                    modal.furthest = modal.furthest.max(modal.step);
-                });
+                } else {
+                    // Wide windows keep the words and the card together.
+                    let stage = Rect::from_center_size(screen.center(), Vec2::new(screen.width().min(1320.), screen.height().min(860.)));
+                    let card_size = Vec2::new((stage.width() * 0.54).clamp(500., 620.), (stage.height() - 56.).min(564.));
+                    let card = Rect::from_center_size(
+                        Pos2::new(stage.right() - stage.width() * 0.035 - card_size.x / 2., stage.center().y), card_size);
+                    let left = stage.left() + stage.width() * 0.05;
+                    let column = Rect::from_min_max(Pos2::new(left, card.top()), Pos2::new(card.left() - 30., card.bottom()));
+                    let (headline, note, mood) = setup_words(modal.step, settings, t);
+                    modal.scene.side(ui, screen, column, t, [&headline.0, &headline.1], note, mood);
+                    keep_open = self.setup_card(ui, card, &mut modal, settings, devices, telemetry, t);
+                }
+                if let Some(cue) = modal.scene.poke(ui, t) {
+                    sounds::play_chime(settings.sound_volume, &settings.sound_device, cue);
+                }
+                if !modal.first_run {
+                    let corner = Rect::from_min_size(Pos2::new(screen.right() - 44., screen.top() + 10.), Vec2::splat(32.));
+                    let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(corner));
+                    if theme::close_button(&mut ui, 32., "Close setup", Color32::from_rgb(0xE8, 0xDD, 0xD8)).clicked() {
+                        keep_open = false;
+                    }
+                }
             });
 
-        if !modal.first_run && modal_response.should_close() {
+        if !modal.first_run && response.should_close() {
             keep_open = false;
         }
         if keep_open {
             self.setup_modal = Some(modal);
         }
+    }
+
+    /// The settings half of the guide. Returns false once the guide should close.
+    #[allow(clippy::too_many_arguments)]
+    fn setup_card(
+        &mut self,
+        ui: &mut egui::Ui,
+        card: Rect,
+        modal: &mut SetupModal,
+        settings: &Settings,
+        devices: &crate::core::wasapi::AudioDeviceList,
+        telemetry: &HashMap<SourceKey, crate::core::engine::SourceTelemetry>,
+        t: f32,
+    ) -> bool {
+        let arrived = modal.scene.card(t);
+        let card = card.translate(Vec2::new((1. - arrived) * card.width() * 0.9, 0.));
+        let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(card.shrink2(Vec2::new(26., 22.))));
+        ui.set_opacity(arrived);
+        ui.painter().add(egui::Shadow { offset: [0, 18], blur: 60, spread: 4, color: Color32::from_black_alpha(150) }.as_shape(card, 20));
+        ui.painter().rect(card, 20, col_card(), Stroke::new(1.0_f32, col_line2()), StrokeKind::Inside);
+
+        let before = modal.step;
+        let labels = ["Clips", "Audio", "Sounds", "Voice", "Behavior", "Ready"];
+        if let Some(step) = onboarding::progress(&mut ui, &labels, modal.step as usize, modal.furthest as usize) {
+            modal.step = step as u8;
+            modal.editing = false;
+        }
+        ui.add_space(12.);
+
+        let footer = 58.;
+        let content = ui.available_rect_before_wrap();
+        let content = content.with_max_y(content.bottom() - footer);
+        let (shift, shown) = modal.scene.slide(t);
+        let mut body = ui.new_child(egui::UiBuilder::new().max_rect(content.translate(Vec2::new(shift, 0.))));
+        body.multiply_opacity(shown);
+        body.shrink_clip_rect(content.expand2(Vec2::new(24., 0.)));
+        let (edit_step, audio_sources_available) = egui::ScrollArea::vertical()
+            .id_salt(("setup_step", modal.step))
+            .auto_shrink(false)
+            .show(&mut body, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.;
+                self.setup_step(ui, modal, settings, devices, telemetry, t)
+            })
+            .inner;
+
+        let mut open = true;
+        let bar = Rect::from_min_max(Pos2::new(content.left(), content.bottom() + 14.), Pos2::new(content.right(), content.bottom() + footer));
+        let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(bar).layout(egui::Layout::right_to_left(egui::Align::Center)));
+        let next = match modal.step {
+            5 => "Start clipping",
+            _ if modal.editing => "Back to summary",
+            _ => "Next",
+        };
+        let can_advance = modal.step != 1 || settings.use_video_mode() || audio_sources_available;
+        let clicked = ui.add_enabled_ui(can_advance, |ui| {
+            onboarding::big_button(ui, next, Vec2::new(if next == "Next" { 118. } else { 178. }, 42.)).clicked()
+        }).inner;
+        if clicked && self.setup_swipe.is_none() {
+            if modal.step == 5 {
+                self.ctrl.lock().complete_setup();
+                if modal.scene.still() {
+                    open = false;
+                } else {
+                    self.setup_swipe = Some(ui.input(|i| i.time));
+                }
+            } else {
+                modal.step = if modal.editing { 5 } else { modal.step + 1 };
+                modal.editing = false;
+            }
+        }
+        if modal.step > 0 && ghost_button(&mut ui, None, "Back", 42., false).clicked() {
+            modal.editing = false;
+            modal.step -= 1;
+        }
+        if let Some(step) = edit_step {
+            modal.step = step;
+            modal.editing = true;
+        }
+        modal.furthest = modal.furthest.max(modal.step);
+        if modal.step != before {
+            modal.scene.step_to(t, modal.step > before);
+        }
+        open
+    }
+
+    /// One page of settings. Returns a page to edit, and whether there is anything to record from.
+    fn setup_step(
+        &mut self,
+        ui: &mut egui::Ui,
+        modal: &SetupModal,
+        settings: &Settings,
+        devices: &crate::core::wasapi::AudioDeviceList,
+        telemetry: &HashMap<SourceKey, crate::core::engine::SourceTelemetry>,
+        t: f32,
+    ) -> (Option<u8>, bool) {
+        let hint = meter_hint(self.ctrl.lock().status());
+        let mut audio_sources_available = settings.listen_mic ||
+            connected_outputs(settings.outputs.as_deref().unwrap_or_default(), &devices.speakers) > 0;
+        let startup_enabled = winutil::startup_enabled();
+        let mut edit_step = None;
+        match modal.step {
+            0 => {
+                onboarding::clip_preview(ui, settings.audio_clip_length, settings.audio_clip_forward, t);
+                ui.add_space(8.);
+                let mut back_len=settings.audio_clip_length;
+                let mut forward_len=settings.audio_clip_forward;
+                setting_row(ui,"Before the moment",None,false,false,|ui|{
+                    if clip_length_control(ui,&mut back_len,5..=MAX_LOOKBACK_SECS,30){self.ctrl.lock().mutate_settings(|s|s.audio_clip_length=back_len);}
+                });
+                setting_row(ui,"After the moment",Some(&format!("Up to {} per clip",clip_length_label(setup_total_clip_duration(back_len,forward_len)))),false,false,|ui|{
+                    if clip_length_control(ui,&mut forward_len,0..=60,10){self.ctrl.lock().mutate_settings(|s|s.audio_clip_forward=forward_len);}
+                });
+                self.cleanup_setting(ui,settings);
+
+                if settings.use_video_mode() {
+                    let mut quality = quality_preset(settings.video_bitrate_mbps);
+                    let options = setup_quality_options(quality);
+                    if version::LOCAL_TEST {
+                        static FIRST_VIEW: std::sync::Once = std::sync::Once::new();
+                        FIRST_VIEW.call_once(|| log::info!("Setup guide opened on Clips with video quality options: {options:?}"));
+                    }
+                    setting_row(ui, "Video quality", Some("Higher quality uses more storage."), false, false, |ui| {
+                        if choice(ui, "setup_quality", &mut quality, options) {
+                            self.ctrl.lock().mutate_settings(|s| s.video_bitrate_mbps = quality);
+                        }
+                    });
+
+                    let monitors = winutil::enumerate_monitors();
+                    let refresh_hz = monitors
+                        .iter()
+                        .find(|m| m.matches_capture(settings.video_monitor, &settings.video_display_id))
+                        .or_else(|| monitors.first())
+                        .map_or(60, |m| m.refresh_hz);
+                    let (mut fps_now, fps_options, fps_hint) =
+                        frame_rate_choices(settings.video_fps, refresh_hz);
+                    setting_row(ui,"Frame rate",Some(&fps_hint),false,false,|ui|{
+                        if choice(ui,"setup_fps",&mut fps_now,&fps_options){self.ctrl.lock().mutate_settings(|s|s.video_fps=fps_now);}
+                    });
+
+                }
+            }
+            1 => {
+                let mut mic_enabled = settings.listen_mic;
+                setting_row(
+                    ui,
+                    "Your microphone",
+                    Some("Records your voice."),
+                    false,
+                    true,
+                    |ui| {
+                        if toggle_switch(ui, &mut mic_enabled).changed() {
+                            self.ctrl.lock().mutate_settings(|s| {
+                                s.listen_mic = mic_enabled;
+                            });
+                        }
+                    },
+                );
+                if mic_enabled {
+                    let mic_label = if settings.mic_device.is_empty() {
+                        "Windows default".to_string()
+                    } else {
+                        settings.mic_device.clone()
+                    };
+                    setting_row(
+                        ui,
+                        "Microphone device",
+                        None,
+                        true,
+                        true,
+                        |ui| {
+                            combo_box(
+                                ui,
+                                "setup_mic_device",
+                                SETUP_DEVICE_WIDTH,
+                                &mic_label,
+                                |ui| {
+                                    if ui
+                                        .selectable_label(
+                                            settings.mic_device.is_empty(),
+                                            "Windows default",
+                                        )
+                                        .clicked()
+                                    {
+                                        self.ctrl
+                                            .lock()
+                                            .mutate_settings(|s| s.mic_device.clear());
+                                    }
+                                    for mic in &devices.mics {
+                                        if ui
+                                            .selectable_label(
+                                                settings.mic_device == *mic,
+                                                mic,
+                                            )
+                                            .clicked()
+                                        {
+                                            let name = mic.clone();
+                                            self.ctrl.lock().mutate_settings(|s| {
+                                                s.mic_device = name;
+                                            });
+                                        }
+                                    }
+                                },
+                            );
+                        },
+                    );
+                    let mic_level = telemetry
+                        .get(&SourceKey::mic(settings.mic_device.clone()))
+                        .map(|source| loudness_meter(source.volume))
+                        .unwrap_or(0.0);
+                    setting_row(
+                        ui,
+                        "Mic level",
+                        if modal.first_run { Some("Microphone starts after setup.") } else { hint.or(Some("Speak to check your microphone.")) },
+                        true,
+                        true,
+                        |ui| mini_level_meter(ui, mic_level, 130.0),
+                    );
+                }
+
+                let mut selected_outputs = settings.outputs.clone().unwrap_or_default();
+                let outputs = output_choices(&devices.speakers, &selected_outputs);
+                let label = match selected_outputs.as_slice() {
+                    [] => "Off".to_owned(),
+                    [one] => one.clone(),
+                    many => format!("{} devices", many.len()),
+                };
+                setting_row(ui, "PC / game audio", Some("Where you hear games and voice chat."), false, true, |ui| {
+                    let opened = multi_combo_box(ui, "setup_outputs", SETUP_DEVICE_WIDTH, &label, |ui| {
+                        if outputs.is_empty() {
+                            ui.label(RichText::new("No output devices found.").color(col_t3()));
+                        }
+                        for name in &outputs {
+                            let on = selected_outputs.contains(name);
+                            let shown = if devices.speakers.contains(name) { name.clone() } else { format!("Disconnected · {name}") };
+                            if tick_item(ui, &shown, on) {
+                                if on {
+                                    selected_outputs.retain(|item| item != name);
+                                } else {
+                                    selected_outputs.push(name.clone());
+                                }
+                                self.ctrl.lock().mutate_settings(|s| s.outputs = Some(selected_outputs.clone()));
+                            }
+                        }
+                    });
+                    if opened {
+                        // Picks up headphones plugged in while the guide is open.
+                        self.ctrl.lock().engine.refresh_devices();
+                    }
+                });
+                if connected_outputs(&selected_outputs, &devices.speakers) > 0 {
+                    let level = selected_outputs.iter()
+                        .filter_map(|name| telemetry.get(&SourceKey::out(name.clone())))
+                        .map(|source| loudness_meter(source.volume))
+                        .fold(0., f32::max);
+                    let note = if modal.first_run { "PC audio starts after setup." } else { hint.unwrap_or("Play something to check your PC audio.") };
+                    setting_row(ui, "PC level", Some(note), true, true, |ui| mini_level_meter(ui, level, 130.));
+                }
+                audio_sources_available =
+                    mic_enabled || connected_outputs(&selected_outputs, &devices.speakers) > 0;
+                if !audio_sources_available {
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(
+                            "Choose a microphone or a connected output to record audio.",
+                        )
+                        .size(11.5)
+                        .color(col_warn()),
+                    );
+                }
+            }
+            2 => {
+                ui.spacing_mut().item_spacing.y = 7.;
+                for (index, sound) in SOUNDS.iter().enumerate() {
+                    let enabled = settings.defaults.sound_detection_enabled
+                        && settings.defaults.triggers.iter().any(|trigger| trigger == sound.key);
+                    if onboarding::sound_card(ui, sound.name, sound.hint, enabled, index, t) {
+                        let key = sound.key.to_string();
+                        self.ctrl.lock().mutate_settings(|s| {
+                            if !s.defaults.sound_detection_enabled {
+                                s.defaults.triggers.clear();
+                            }
+                            if enabled {
+                                s.defaults.triggers.retain(|item| item != &key);
+                            } else if !s.defaults.triggers.contains(&key) {
+                                s.defaults.triggers.push(key);
+                            }
+                            s.defaults.sound_detection_enabled = !s.defaults.triggers.is_empty();
+                        });
+                    }
+                }
+                ui.label(
+                    RichText::new(
+                        "You can adjust sensitivity or customize these per game later in Detection.",
+                    )
+                    .size(11.5)
+                    .color(col_t3()),
+                );
+
+            }
+            3 => {
+                onboarding::phrases(ui, &["“Clip that”", "“Clip it”", "“Save a clip”"], t);
+                ui.label(RichText::new("Works offline on this PC. You can customize phrases in Voice commands.").color(col_t2()));
+                ui.add_space(14.);
+
+                let voice_available = voice::available();
+                let voice_enabled = settings.listen_mic && voice_available;
+                let mut clip_phrases = settings.hype_phrases;
+                setting_row(
+                    ui,
+                    "Listen for clip phrases",
+                    Some("Say a selected phrase to save hands-free."),
+                    false,
+                    true,
+                    |ui| {
+                        let changed = ui
+                            .add_enabled_ui(voice_enabled, |ui| {
+                                toggle_switch(ui, &mut clip_phrases).changed()
+                            })
+                            .inner;
+                        if changed {
+                            self.ctrl.lock().mutate_settings(|s| {
+                                s.hype_phrases = clip_phrases;
+                            });
+                        }
+                    },
+                );
+                let mut voice_cancel = settings.voice_cancel;
+                setting_row(
+                    ui,
+                    "Say “don’t clip” to cancel",
+                    Some("Cancel a sound-triggered clip during its countdown."),
+                    false,
+                    false,
+                    |ui| {
+                        let changed = ui
+                            .add_enabled_ui(voice_enabled, |ui| {
+                                toggle_switch(ui, &mut voice_cancel).changed()
+                            })
+                            .inner;
+                        if changed {
+                            self.ctrl.lock().mutate_settings(|s| {
+                                s.voice_cancel = voice_cancel;
+                            });
+                        }
+                    },
+                );
+                if !settings.listen_mic {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("Voice commands need your microphone.")
+                                .size(11.5)
+                                .color(col_t3()),
+                        );
+                        if secondary_button(ui, None, "Turn mic on", 26.0)
+                            .clicked()
+                        {
+                            self.ctrl
+                                .lock()
+                                .mutate_settings(|s| s.listen_mic = true);
+                        }
+                    });
+                }
+                if !voice_available {
+                    ui.label(
+                        RichText::new("Speech model unavailable on this device.")
+                            .size(11.5)
+                            .color(col_t3()),
+                    );
+                }
+            }
+            4 => {
+                let card_width = (ui.available_width() - 8.0) * 0.5;
+                let mut auto_save = settings.auto_clip;
+                ui.horizontal(|ui| {
+                    if setup_choice_card(
+                        ui,
+                        card_width,
+                        "Ask me first",
+                        "Show a popup for sound triggers",
+                        !auto_save,
+                    ) {
+                        auto_save = false;
+                        self.ctrl
+                            .lock()
+                            .mutate_settings(|s| s.auto_clip = false);
+                    }
+                    if setup_choice_card(
+                        ui,
+                        card_width,
+                        "Auto-save",
+                        "Save sound triggers automatically",
+                        auto_save,
+                    ) {
+                        auto_save = true;
+                        self.ctrl
+                            .lock()
+                            .mutate_settings(|s| s.auto_clip = true);
+                    }
+                });
+                if settings.hype_phrases {
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new(
+                            "Voice clip phrases save immediately. “Ask me first” only applies to sound triggers.",
+                        )
+                        .size(11.5)
+                        .color(col_acc2()),
+                    );
+                }
+
+                ui.add_space(14.0);
+                let mut game_only = settings.game_only;
+                ui.horizontal(|ui| {
+                    if setup_choice_card(
+                        ui,
+                        card_width,
+                        "Games and desktop",
+                        "Listen in games and outside them",
+                        !game_only,
+                    ) {
+                        game_only = false;
+                        self.ctrl
+                            .lock()
+                            .mutate_settings(|s| s.game_only = false);
+                    }
+                    if setup_choice_card(
+                        ui,
+                        card_width,
+                        "Game in front only",
+                        "Pause when you switch away",
+                        game_only,
+                    ) {
+                        game_only = true;
+                        self.ctrl
+                            .lock()
+                            .mutate_settings(|s| s.game_only = true);
+                    }
+                });
+                ui.add_space(14.0);
+                let mut starts_with_windows = startup_enabled;
+                setting_row(
+                    ui,
+                    "Start with Windows",
+                    Some("Open quietly in the background when you sign in."),
+                    false,
+                    false,
+                    |ui| {
+                        if toggle_switch(ui, &mut starts_with_windows).changed() {
+                            winutil::set_startup(starts_with_windows);
+                        }
+                    },
+                );
+                self.appearance_picker(ui,settings);
+            }
+            _ => {
+                let recording = if settings.use_video_mode() {
+                    match VideoCodec::from_setting(&settings.video_format) {
+                        VideoCodec::H264 => "Screen video (.mp4)",
+                        VideoCodec::Av1 => "Screen video (AV1 · .mp4)",
+                        VideoCodec::Hevc => "Screen video (HEVC · .mp4)",
+                    }
+                } else {
+                    match AudioFormat::from_setting(&settings.audio_format) {
+                        AudioFormat::M4a => "Audio only (.m4a)",
+                        AudioFormat::Flac => "Audio only (.flac)",
+                        AudioFormat::Wav => "Audio only (.wav)",
+                    }
+                };
+                let monitor_summary = if settings.use_video_mode() {
+                    let monitors = winutil::enumerate_monitors();
+                    let selected = monitors
+                        .iter()
+                        .find(|monitor| monitor.matches_capture(settings.video_monitor, &settings.video_display_id));
+                    let display = selected
+                        .filter(|_| monitors.len() > 1)
+                        .map(|monitor| format!(" · {}", monitor.display_label()))
+                        .unwrap_or_else(|| if selected.is_none() { " · Display disconnected".to_string() } else { String::new() });
+                    let fps = config::capture_fps(
+                        settings.video_fps,
+                        selected.or_else(|| monitors.first()).map_or(60, |m| m.refresh_hz),
+                    );
+                    format!("{display} · {fps} fps")
+                } else {
+                    String::new()
+                };
+                let recording_summary = format!(
+                    "{}{} · {} before + {}s after",
+                    recording,
+                    monitor_summary,
+                    clip_length_label(settings.audio_clip_length),
+                    settings.audio_clip_forward
+                );
+                setting_row(
+                    ui,
+                    "Recording",
+                    Some(&recording_summary),
+                    false,
+                    true,
+                    |ui| {
+                        if secondary_button(ui, None, "Edit", 28.0).clicked() {
+                            edit_step = Some(0);
+                        }
+                    },
+                );
+
+                let mic_summary = if settings.listen_mic {
+                    if settings.mic_device.is_empty() {
+                        "Microphone (Windows default)".to_string()
+                    } else {
+                        format!("Microphone ({})", settings.mic_device)
+                    }
+                } else {
+                    "Microphone off".to_string()
+                };
+                let output_count = connected_outputs(settings.outputs.as_deref().unwrap_or_default(), &devices.speakers);
+
+                let audio_summary = format!(
+                    "{} · {} PC output{}",
+                    mic_summary,
+                    output_count,
+                    if output_count == 1 { "" } else { "s" }
+                );
+                setting_row(
+                    ui,
+                    "Audio",
+                    Some(&audio_summary),
+                    false,
+                    true,
+                    |ui| {
+                        if secondary_button(ui, None, "Edit", 28.0).clicked() {
+                            edit_step = Some(1);
+                        }
+                    },
+                );
+
+                let mut trigger_names: Vec<String> = Vec::new();
+                if settings.defaults.sound_detection_enabled {
+                    for sound in SOUNDS {
+                        if settings
+                            .defaults
+                            .triggers
+                            .iter()
+                            .any(|trigger| trigger == sound.key)
+                        {
+                            trigger_names.push(sound.name.to_string());
+                        }
+                    }
+                }
+
+                let trigger_summary = if trigger_names.is_empty() {
+                    "No sound triggers".to_string()
+                } else {
+                    trigger_names.join(" · ")
+                };
+                setting_row(
+                    ui,
+                    "Triggers",
+                    Some(&trigger_summary),
+                    false,
+                    true,
+                    |ui| {
+                        if secondary_button(ui, None, "Edit", 28.0).clicked() {
+                            edit_step = Some(2);
+                        }
+                    },
+                );
+                let voice_summary = voice_summary(settings, voice::available());
+
+
+                setting_row(ui,"Voice commands",Some(voice_summary),false,false,|ui|{
+                    if secondary_button(ui,None,"Edit",28.).clicked(){edit_step=Some(3);}
+                });
+                let behavior_summary = format!(
+                    "{} · {} · {}",
+                    if settings.auto_clip {
+                        "Auto-save"
+                    } else {
+                        "Ask first"
+                    },
+                    if settings.game_only {
+                        "Game in front only"
+                    } else {
+                        "Games and desktop"
+                    },
+                    if startup_enabled {
+                        "Starts with Windows"
+                    } else {
+                        "Doesn’t start with Windows"
+                    }
+                );
+                setting_row(
+                    ui,
+                    "Behavior",
+                    Some(&behavior_summary),
+                    false,
+                    true,
+                    |ui| {
+                        if secondary_button(ui, None, "Edit", 28.0).clicked() {
+                        edit_step = Some(4);
+                        }
+                    },
+                );
+
+                ui.add_space(6.);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 10.;
+                    onboarding::keycap(ui, &hotkey_label(&settings.hotkey));
+                    ui.label(RichText::new("saves a clip anytime.").size(13.5).color(col_t1()));
+                });
+                ui.label(
+                    RichText::new(
+                        "Clip it! keeps running in the system tray when you close this window. Run this guide again from General settings anytime.",
+                    )
+                    .size(11.5)
+                    .color(col_t3()),
+                );
+            }
+        }
+        (edit_step, audio_sources_available)
     }
 
     fn ui_call_calibration(&mut self, ui: &mut egui::Ui, settings: &Settings, key: Option<&str>) {
@@ -8079,6 +8118,25 @@ impl ClipItApp {
     }
 }
 
+/// Headings start with `#`. Every other line is a bullet.
+fn show_note_lines(ui: &mut egui::Ui, lines: &[String]) {
+    for line in lines {
+        if let Some(heading) = line.strip_prefix('#') {
+            ui.add(
+                egui::Label::new(RichText::new(heading).strong().color(col_t1())).wrap(),
+            );
+        } else {
+            ui.horizontal_top(|ui| {
+                ui.label(RichText::new("•").size(14.0).color(col_acc()));
+                ui.add(
+                    egui::Label::new(RichText::new(line).size(14.0).color(col_t2()))
+                        .wrap(),
+                );
+            });
+        }
+    }
+}
+
 fn show_release_notes(ui: &mut egui::Ui, releases: &[whatsnew::ReleaseEntry]) {
     if releases.is_empty() {
         ui.label(RichText::new("No release notes are available.").color(col_t2()));
@@ -8105,21 +8163,7 @@ fn show_release_notes(ui: &mut egui::Ui, releases: &[whatsnew::ReleaseEntry]) {
                         }
                     });
                     ui.add_space(3.0);
-                    for line in &release.lines {
-                        if let Some(heading) = line.strip_prefix('#') {
-                            ui.add(
-                                egui::Label::new(RichText::new(heading).strong().color(col_t1())).wrap(),
-                            );
-                        } else {
-                            ui.horizontal_top(|ui| {
-                                ui.label(RichText::new("•").size(14.0).color(col_acc()));
-                                ui.add(
-                                    egui::Label::new(RichText::new(line).size(14.0).color(col_t2()))
-                                        .wrap(),
-                                );
-                            });
-                        }
-                    }
+                    show_note_lines(ui, &release.lines);
                 });
         }
     });

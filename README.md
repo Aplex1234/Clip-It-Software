@@ -182,6 +182,8 @@ Voice recognition and sound detection run 100% locally on your PC. Clips and scr
 
 The built-in updater connects to GitHub Releases to check for and download new versions. By default, verified updates install the next time Clip it! starts. You can turn off automatic updates or check manually in **Settings > General**.
 
+Read the full [privacy policy](Clip%20it!/PRIVACY.md).
+
 ## Troubleshooting
 
 - **F9 did nothing?** Check Home for recording warnings, then check the shortcut. In Game-Only mode, make sure a configured game is in focus on the selected display.

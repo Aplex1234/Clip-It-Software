@@ -254,7 +254,9 @@ mkdir -p "$BUILD_DIR/ffmpeg"
     --enable-indev=lavfi \
     --enable-demuxer=mov,matroska,wav,flac,mp3,ogg \
     --enable-muxer=mp4,ipod,wav,flac,pcm_s16le,image2pipe,null \
-    --enable-decoder=h264,hevc,libdav1d,vp8,vp9,mpeg4,mjpeg,png,rawvideo,wrapped_avframe,aac,aac_latm,alac,flac,mp3,mp3float,opus,vorbis,ac3,eac3,adpcm_ms,adpcm_ima_wav,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f32be,pcm_f64le,pcm_u8,pcm_s8,pcm_alaw,pcm_mulaw \
+    --enable-d3d11va \
+    --enable-hwaccel=av1_d3d11va,av1_d3d11va2 \
+    --enable-decoder=h264,hevc,libdav1d,av1,vp8,vp9,mpeg4,mjpeg,png,rawvideo,wrapped_avframe,aac,aac_latm,alac,flac,mp3,mp3float,opus,vorbis,ac3,eac3,adpcm_ms,adpcm_ima_wav,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f32be,pcm_f64le,pcm_u8,pcm_s8,pcm_alaw,pcm_mulaw \
     --enable-mediafoundation \
     --enable-encoder=libx264,h264_mf,aac,flac,pcm_s16le,png,wrapped_avframe \
     --enable-parser=h264,hevc,av1,vp8,vp9,mpeg4video,mjpeg,png,aac,flac,mpegaudio,opus,vorbis,ac3 \

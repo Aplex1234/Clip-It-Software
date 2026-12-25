@@ -43,7 +43,11 @@ try {
             if (-not [IO.File]::Exists((Join-Path $backup ([IO.Path]::GetFileName($env:CLIP_TARGET))))) { throw 'Could not back up Clip it!' }
             $changed = $true
             $options = '/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCLOSEAPPLICATIONS /CLIPSTARTUP=1 /DIR=' + [char]34 + $folder + [char]34
-            $setup = Start-Process -FilePath $env:CLIP_SETUP -ArgumentList $options -PassThru -Wait
+            $setup = Start-Process -FilePath $env:CLIP_SETUP -ArgumentList $options -PassThru
+            # Wait on Setup itself. -Wait also tracks its child processes and can hang after Setup exits.
+            # Reading the handle keeps the exit code available.
+            [void]$setup.Handle
+            $setup.WaitForExit()
             if ($setup.ExitCode -ne 0) { throw ('Setup exited with code ' + $setup.ExitCode) }
         } finally { $file.Dispose() }
         $installed = [Diagnostics.FileVersionInfo]::GetVersionInfo($env:CLIP_TARGET)

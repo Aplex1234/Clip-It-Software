@@ -1375,7 +1375,7 @@ impl Player {
                 }
                 "close" => return Action::Close,
                 "delete" if self.active_export.is_none() => return Action::Delete,
-                "open" => winutil::open_file(&self.entry.file),
+                "open" => if !winutil::open_file(&self.entry.file) { self.notify("Couldn't open this file.") },
                 "folder" => winutil::reveal(&self.entry.file),
                 "favorite" => match ctrl.lock().toggle_favorite(self.entry.runtime_id) {
                     Ok(value) => {

@@ -145,6 +145,17 @@ fn install_fonts(ctx: &egui::Context) {
         );
     }
 
+    for (family, name, bytes) in [
+        ("brand", "manrope_bold", include_bytes!("../../assets/onboarding/Manrope-ExtraBold.ttf").as_slice()),
+        ("brand_semibold", "manrope_semibold", include_bytes!("../../assets/onboarding/Manrope-SemiBold.ttf").as_slice()),
+    ] {
+        fonts.font_data.insert(name.into(), FontData::from_static(bytes).into());
+        // The brand font only has English letters. Windows fills in the rest.
+        let mut faces = vec![name.to_owned()];
+        faces.extend(fonts.families[&FontFamily::Proportional].iter().cloned());
+        fonts.families.insert(FontFamily::Name(family.into()), faces);
+    }
+
     let mono_candidates = [
         r"C:\Windows\Fonts\CascadiaMono.ttf",
         r"C:\Windows\Fonts\CascadiaCode.ttf",
@@ -1382,6 +1393,51 @@ pub fn combo_box(
     selected_text: &str,
     add_contents: impl FnOnce(&mut Ui),
 ) {
+    combo_popup(ui, id_salt, width, selected_text, egui::PopupCloseBehavior::CloseOnClick, add_contents);
+}
+
+/// A dropdown that stays open while several items are ticked. Returns true when it is opened.
+pub fn multi_combo_box(
+    ui: &mut Ui,
+    id_salt: impl std::hash::Hash,
+    width: f32,
+    selected_text: &str,
+    add_contents: impl FnOnce(&mut Ui),
+) -> bool {
+    combo_popup(ui, id_salt, width, selected_text, egui::PopupCloseBehavior::CloseOnClickOutside, add_contents)
+}
+
+/// One item of a `multi_combo_box`, with a tick when it is on.
+pub fn tick_item(ui: &mut Ui, label: &str, on: bool) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 32.), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), on, label));
+    let p = ui.painter();
+    if on || resp.hovered() || resp.has_focus() {
+        p.rect_filled(rect, CornerRadius::same(RADIUS_SM), if on { col_acc_dim() } else { col_hover() });
+    }
+    let mut job = egui::text::LayoutJob::simple(label.into(), FontId::proportional(13.), col_t1(), rect.width() - 42.);
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    let text = p.layout_job(job);
+    p.galley(rect.left_center() + Vec2::new(8., -text.size().y * 0.5), text, col_t1());
+    if on {
+        let c = rect.right_center() - Vec2::new(16., 0.);
+        p.add(egui::Shape::line(
+            vec![c + Vec2::new(-4.5, 0.), c + Vec2::new(-1.3, 3.4), c + Vec2::new(4.7, -3.4)],
+            Stroke::new(2.0_f32, col_acc()),
+        ));
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label).clicked()
+}
+
+fn combo_popup(
+    ui: &mut Ui,
+    id_salt: impl std::hash::Hash,
+    width: f32,
+    selected_text: &str,
+    close: egui::PopupCloseBehavior,
+    add_contents: impl FnOnce(&mut Ui),
+) -> bool {
     let height = 32.0;
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
     let popup_id = ui.make_persistent_id(id_salt);
@@ -1445,7 +1501,7 @@ pub fn combo_box(
         } else {
             egui::AboveOrBelow::Below
         },
-        egui::PopupCloseBehavior::CloseOnClick,
+        close,
         |ui| {
             ui.spacing_mut().item_spacing.y = 2.;
             ui.spacing_mut().interact_size.y = 30.;
@@ -1461,6 +1517,7 @@ pub fn combo_box(
                 });
         },
     );
+    resp.clicked() && !is_open
 }
 
 pub fn mini_level_meter(ui: &mut Ui, level: f32, width: f32) {

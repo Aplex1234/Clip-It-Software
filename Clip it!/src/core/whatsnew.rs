@@ -54,6 +54,12 @@ pub fn preview_notes() -> Vec<ReleaseEntry> {
     vec![ReleaseEntry { version: title, lines }]
 }
 
+/// The privacy policy, built into the app so it can always be read.
+pub fn privacy_policy() -> Vec<String> {
+    let text = include_str!("../../PRIVACY.md");
+    parse_note_lines(text.split_once('\n').map_or(text, |(_title, rest)| rest))
+}
+
 /// Load all bundled `release-notes/v*.md` files sorted newest version first.
 pub fn all_releases() -> Vec<ReleaseEntry> {
     let dir = version::resource("release-notes");
@@ -88,4 +94,17 @@ pub fn all_releases() -> Vec<ReleaseEntry> {
     }
     entries.sort_by(|a, b| parse_version(&b.version).cmp(&parse_version(&a.version)));
     entries
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_privacy_policy_is_built_in_and_readable() {
+        let lines = privacy_policy();
+        assert!(lines[0].starts_with("Last updated: "));
+        assert!(lines.iter().filter(|l| l.starts_with('#')).count() >= 5);
+        assert!(lines.iter().all(|l| !l.contains("**") && !l.starts_with("# ")));
+    }
 }

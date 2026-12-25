@@ -16,7 +16,7 @@ use std::{
     fs,
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Output},
     time::{Duration, Instant},
 };
 
@@ -609,6 +609,62 @@ fn hardware_refused(size: (u32, u32)) -> bool {
     refused.iter().any(|(s, _)| *s == size)
 }
 
+/// When the graphics card last failed to read a clip that the CPU could read.
+static READ_REFUSED: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// AV1 is slow to read on the CPU, so let the graphics card do it.
+fn can_read_on_gpu(probe: &ProbeInfo) -> bool {
+    probe.video_codec.as_deref() == Some("av1")
+        && probe.video_profile.as_deref() == Some("main")
+        && probe.video_pix_fmt.as_deref() == Some("yuv420p")
+        && READ_REFUSED.lock().is_none_or(|at| at.elapsed() >= RETRY_HARDWARE)
+}
+
+/// While the CPU also encodes, copying pictures back from the card only pays off on
+/// clips that are slow to read. With hardware encoding it helps on all of them.
+fn worth_reading_on_gpu(probe: &ProbeInfo, duration: f64) -> bool {
+    duration >= 6.0 && probe.video_bitrate_kbps.is_some_and(|kbps| kbps >= 8_000)
+}
+
+/// The same export, with every input read by the graphics card.
+fn read_on_gpu(cmd: &Command) -> Command {
+    let mut gpu = Command::new(cmd.get_program());
+    gpu.creation_flags(0x08000000);
+    if let Some(dir) = cmd.get_current_dir() {
+        gpu.current_dir(dir);
+    }
+    // Stop at the first error instead of saving a clip with missing frames.
+    gpu.arg("-xerror");
+    for arg in cmd.get_args() {
+        // `push_input` starts every input with this option.
+        if arg == "-protocol_whitelist" {
+            gpu.args(["-hwaccel", "d3d11va"]);
+        }
+        gpu.arg(arg);
+    }
+    gpu
+}
+
+/// Run an export, reading on the graphics card first when `gpu_read` is set.
+/// Any problem there repeats the same export with the CPU reading.
+fn run_export(cmd: &mut Command, gpu_read: bool, complete: impl Fn() -> bool) -> std::io::Result<Output> {
+    if !gpu_read {
+        return run_child(cmd);
+    }
+    let first = run_child(&mut read_on_gpu(cmd))?;
+    if first.status.success() && complete() {
+        log::info!("Exported using hardware AV1 reading");
+        return Ok(first);
+    }
+    log::info!("Hardware AV1 reading unavailable; retrying on CPU: {}", String::from_utf8_lossy(&first.stderr));
+    let second = run_child(cmd)?;
+    // Only blame reading once the same job works without it.
+    if second.status.success() && complete() {
+        *READ_REFUSED.lock() = Some(Instant::now());
+    }
+    Ok(second)
+}
+
 // Small jobs finish on the CPU before many drivers have opened an encoder.
 fn hardware_bitrate(probe: &ProbeInfo, height: u32, duration: f64, cap: Option<u32>) -> Option<u32> {
     let (w, h) = probe.display_dims()?;
@@ -708,6 +764,7 @@ fn export_reencode(
     cmd.current_dir(scratch.path())
         .args(["-loglevel", "error", "-y"]);
 
+    let gpu_read = !audio_only && can_read_on_gpu(probe);
     let has_visible_caption = !audio_only && !e.overlays.texts.is_empty();
     let cap = if audio_only { None } else { reencode_maxrate_kbps(src, probe) };
     // Text is drawn on the CPU. For short captions the hardware startup,
@@ -762,6 +819,21 @@ fn export_reencode(
         Vec::new()
     };
 
+    // One range of the picture: trimmed, resized and with covers and text drawn on.
+    let picture = |n: usize, start: f64, end: f64| {
+        let mut filters = vec![format!("trim=start=0:end={:.6}", (end - start).max(1e-3))];
+        if gpu_read {
+            // The card returns the same picture in another layout. Later filters expect this one.
+            filters.push("format=yuv420p".into());
+        }
+        filters.extend(resize_filter.clone());
+        if need_pad {
+            filters.push("pad=ceil(iw/2)*2:ceil(ih/2)*2".into());
+        }
+        layers.append(&mut filters, n, start, end);
+        format!("[{n}:v:{}]{}", probe.video_index, filters.join(","))
+    };
+
     let mut graph = Vec::new();
     let mut video_map: Option<String>;
     let audio_map: Option<String>;
@@ -769,19 +841,10 @@ fn export_reencode(
     if ranges.len() == 1 {
         let [r_start, r_end] = ranges[0];
         let seg_dur = (r_end - r_start).max(1e-3);
-        let v_in = format!("0:v:{}", probe.video_index);
         let a_in = format!("0:a:{}", probe.audio_index);
 
         if !audio_only {
-            let mut vfilters = vec![format!("trim=start=0:end={seg_dur:.6}")];
-            if let Some(ref scale) = resize_filter {
-                vfilters.push(scale.clone());
-            }
-            if need_pad {
-                vfilters.push("pad=ceil(iw/2)*2:ceil(ih/2)*2".into());
-            }
-            layers.append(&mut vfilters, 0, r_start, r_end);
-            graph.push(format!("[{v_in}]{}[video]", vfilters.join(",")));
+            graph.push(picture(0, r_start, r_end) + "[video]");
             video_map = Some("[video]".into());
         } else {
             video_map = None;
@@ -810,17 +873,7 @@ fn export_reencode(
         for (n, &[r_start, r_end]) in ranges.iter().enumerate() {
             let seg_dur = (r_end - r_start).max(1e-3);
             if !audio_only {
-                let v_in = format!("{n}:v:{}", probe.video_index);
-                let mut vfilters = vec![format!("trim=start=0:end={seg_dur:.6}")];
-                if let Some(ref scale) = resize_filter {
-                    vfilters.push(scale.clone());
-                }
-                if need_pad {
-                    vfilters.push("pad=ceil(iw/2)*2:ceil(ih/2)*2".into());
-                }
-                layers.append(&mut vfilters, n, r_start, r_end);
-                vfilters.push("setpts=PTS-STARTPTS".into());
-                graph.push(format!("[{v_in}]{}[v{n}]", vfilters.join(",")));
+                graph.push(picture(n, r_start, r_end) + &format!(",setpts=PTS-STARTPTS[v{n}]"));
             }
             if audio {
                 let a_in = format!("{n}:a:{}", probe.audio_index);
@@ -909,6 +962,7 @@ fn export_reencode(
             cmd.args(["-movflags", "+faststart"]);
         }
     }
+    let complete = || trim::complete_video(output, duration);
     if video_map.is_some() {
         if let Some(kbps) = gpu_rate {
             // Reuse the exact same seeks, captions, audio and filter graph on retry.
@@ -924,8 +978,8 @@ fn export_reencode(
                        "-b:v", &format!("{kbps}k"), "-abort_on", "empty_output_stream",
                        "-f", muxer])
                 .arg(output);
-            match run_child(&mut gpu) {
-                Ok(out) if out.status.success() && trim::complete_video(output, duration) => {
+            match run_export(&mut gpu, gpu_read, complete) {
+                Ok(out) if out.status.success() && complete() => {
                     log::info!("Exported H.264 using hardware encoding");
                     return Ok(());
                 }
@@ -946,7 +1000,8 @@ fn export_reencode(
             cmd.args(["-maxrate", &format!("{cap}k"), "-bufsize", &format!("{}k", cap * 2)]);
         }
     }
-    let result = run_child(cmd.args(["-f", muxer]).arg(output))?;
+    let gpu_read = gpu_read && worth_reading_on_gpu(probe, duration);
+    let result = run_export(cmd.args(["-f", muxer]).arg(output), gpu_read, complete)?;
     if !result.status.success() {
         log::warn!("Clip export: {}", String::from_utf8_lossy(&result.stderr));
         anyhow::bail!("Could not encode this clip. The original is unchanged.")
@@ -954,7 +1009,7 @@ fn export_reencode(
     ensure!(fs::metadata(output)?.len() > 44, "Empty export");
     // Only blame the hardware once the same job works without it.
     // A source whose video ends early fails the length check on both.
-    if let Some(size) = export_dims.filter(|_| gpu_rate.is_some() && trim::complete_video(output, duration)) {
+    if let Some(size) = export_dims.filter(|_| gpu_rate.is_some() && complete()) {
         let mut refused = REFUSED.lock();
         refused.retain(|(s, _)| *s != size);
         refused.push((size, Instant::now()));
@@ -1128,6 +1183,91 @@ mod tests {
             REFUSED.lock().iter_mut().for_each(|(size, at)| if *size == (1234, 700) { *at = past });
             assert!(!hardware_refused((1234, 700)));
         }
+    }
+
+    #[test]
+    fn only_regular_av1_is_read_on_the_graphics_card() {
+        let av1 = ProbeInfo {
+            video_codec: Some("av1".into()), video_profile: Some("main".into()),
+            video_pix_fmt: Some("yuv420p".into()), ..Default::default()
+        };
+        assert!(can_read_on_gpu(&av1));
+        assert!(!can_read_on_gpu(&ProbeInfo { video_codec: Some("h264".into()), ..av1.clone() }));
+        assert!(!can_read_on_gpu(&ProbeInfo { video_pix_fmt: Some("yuv420p10le".into()), ..av1.clone() }));
+        assert!(!can_read_on_gpu(&ProbeInfo { video_profile: Some("high".into()), ..av1.clone() }));
+
+        let at = |kbps| ProbeInfo { video_bitrate_kbps: kbps, ..av1.clone() };
+        assert!(worth_reading_on_gpu(&at(Some(14_000)), 10.));
+        assert!(!worth_reading_on_gpu(&at(Some(14_000)), 4.));
+        assert!(!worth_reading_on_gpu(&at(Some(4_400)), 10.) && !worth_reading_on_gpu(&at(None), 10.));
+
+        let mut cmd = Command::new("ffmpeg.exe");
+        cmd.current_dir("scratch").arg("-y");
+        push_input(&mut cmd, Path::new("a.mp4"), Some(1.0));
+        push_input(&mut cmd, Path::new("a.mp4"), Some(5.0));
+        let gpu = read_on_gpu(&cmd);
+        assert_eq!(gpu.get_current_dir(), Some(Path::new("scratch")));
+        let args: Vec<_> = gpu.get_args().map(|a| a.to_str().unwrap()).collect();
+        let input = |at| ["-hwaccel", "d3d11va", "-protocol_whitelist", "file,pipe", "-ss", at, "-i", "a.mp4"];
+        assert_eq!(args, [&["-xerror", "-y"][..], &input("1.000000"), &input("5.000000")].concat());
+    }
+
+    /// Point CLIP_IT_AV1_SAMPLE at an AV1 clip of 20 seconds or more. Works on a copy.
+    /// Beside an FFmpeg without hardware reading, set CLIP_IT_EXPECT_FALLBACK to check the retry.
+    #[test]
+    #[ignore = "needs an AV1 clip, a graphics card that reads AV1 and the bundled ffmpeg.exe"]
+    fn hardware_av1_reading_matches_the_cpu() {
+        let dir = tempfile::tempdir().unwrap();
+        let clip = dir.path().join("clip.mp4");
+        fs::copy(std::env::var("CLIP_IT_AV1_SAMPLE").unwrap(), &clip).unwrap();
+        let mut entry: HistoryEntry = serde_json::from_str(r#"{"time":"2026-01-01T00:00:00"}"#).unwrap();
+        entry.file = clip.to_string_lossy().into_owned();
+        let cover = || serde_json::from_value(serde_json::json!({
+            "covers":[{"rect":[0.1,0.1,0.4,0.4],"from":0.5,"to":18.0,"color":"#000000","blur":true}]
+        })).unwrap();
+        // Every decoded frame, shrunk.
+        let frames = |file: &str| {
+            let mut cmd = ffmpeg().unwrap();
+            let out = run_child(cmd.args(["-loglevel", "error", "-i", file, "-an", "-vf", "scale=320:180,format=yuv420p",
+                "-c:v", "png", "-f", "image2pipe", "pipe:1"])).unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
+            let mut at: Vec<_> = out.stdout.windows(8).enumerate().filter(|(_, w)| *w == PNG).map(|(i, _)| i).collect();
+            at.push(out.stdout.len());
+            at.windows(2).map(|w| image::load_from_memory(&out.stdout[w[0]..w[1]]).unwrap().to_rgb8().into_raw())
+                .collect::<Vec<_>>()
+        };
+        let expect_fallback = std::env::var_os("CLIP_IT_EXPECT_FALLBACK").is_some();
+        // Each is long enough to use the card, including the ones the CPU encodes.
+        let jobs: [(&str, fn(&mut Edit)); 6] = [
+            ("cover", |_| ()),
+            ("off-key start", |e| (e.start, e.end) = (3.37, 10.0)),
+            ("cut", |e| e.cut = Some([6.2, 11.7])),
+            ("720p", |e| e.height = 720),
+            ("speed", |e| e.speed = 1.5),
+            ("size limit", |e| e.max_mb = 8),
+        ];
+        for (name, change) in jobs {
+            let run = |cpu: bool| {
+                *READ_REFUSED.lock() = cpu.then(Instant::now);
+                let mut e = Edit { end: 18.0, overlays: cover(), ..base_edit() };
+                change(&mut e);
+                let at = Instant::now();
+                let saved = export(entry.clone(), e).unwrap();
+                (at.elapsed(), frames(&saved.file), READ_REFUSED.lock().is_some())
+            };
+            let (card_time, card, refused) = run(false);
+            assert_eq!(refused, expect_fallback, "{name}");
+            let (cpu_time, cpu, _) = run(true);
+            println!("{name}: card {card_time:.1?}, CPU {cpu_time:.1?}, {} frames", card.len());
+            assert!(!card.is_empty() && card.len() == cpu.len(), "{name}: {} and {} frames", card.len(), cpu.len());
+            // Encoders can round differently between runs, so allow a small average difference per frame.
+            for (n, (a, b)) in card.iter().zip(&cpu).enumerate() {
+                let off: u64 = a.iter().zip(b).map(|(a, b)| u64::from(a.abs_diff(*b))).sum();
+                assert!((off as f64) < a.len() as f64 * 2., "{name}: frame {n} differs by {}", off as f64 / a.len() as f64);
+            }
+        }
+        *READ_REFUSED.lock() = None;
     }
 
     #[test]

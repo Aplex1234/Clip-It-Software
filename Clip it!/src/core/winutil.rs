@@ -60,7 +60,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, BringWindowToTop, EnumChildWindows, EnumWindows,
     GetClassNameW, GetForegroundWindow, GetWindow, GetWindowDisplayAffinity, GetWindowLongW,
     GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
-    IsWindow, IsWindowVisible, PostMessageW, SetForegroundWindow, SetWindowPos, ShowWindow, ASFW_ANY,
+    IsWindow, IsWindowVisible, PostMessageW, SetForegroundWindow, SetWindowPos, ShowWindow,
     GWL_EXSTYLE, GW_OWNER, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
     SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL, WDA_EXCLUDEFROMCAPTURE, WDA_MONITOR, WDA_NONE,
     WM_CLOSE, WM_PAINT, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
@@ -1435,23 +1435,58 @@ pub fn exe_description(path: &str) -> String {
     name
 }
 
-pub fn open_file(path: &str) {
+/// Open a video, sound or picture in the default app. Anything else is refused,
+/// because Windows would run a program or script instead.
+pub fn open_file(path: &str) -> bool {
+    let file = Path::new(path);
+    let media = super::clips::is_clip_media_file(file) || super::clips::is_image(file);
+    if !media || !file.is_file() {
+        log::warn!("Didn't open a file that isn't a clip or screenshot");
+        return false;
+    }
+    shell_open(path)
+}
+
+/// Open a folder in File Explorer.
+pub fn open_folder(path: &Path) -> bool {
+    // The trailing slash stops Windows from picking `Clips.exe` over a folder named `Clips`.
+    path.is_dir() && shell_open(&path.join("").to_string_lossy())
+}
+
+fn shell_open(path: &str) -> bool {
     let w = to_wide(path);
     let verb = to_wide("open");
-    unsafe {
-        let _ = ShellExecuteW(
+    let result = unsafe {
+        ShellExecuteW(
             None,
             PCWSTR(verb.as_ptr()),
             PCWSTR(w.as_ptr()),
             PCWSTR::null(),
             PCWSTR::null(),
             SW_SHOWNORMAL,
-        );
+        )
+    };
+    result.0 as isize > 32
+}
+
+/// The Windows folder, so its programs are started by full path and never found by name.
+fn windows_dir() -> PathBuf {
+    let mut buf = [0u16; 260];
+    let len = unsafe { windows::Win32::System::SystemInformation::GetSystemWindowsDirectoryW(Some(&mut buf)) } as usize;
+    if len == 0 || len >= buf.len() {
+        return PathBuf::from(r"C:\Windows");
     }
+    PathBuf::from(String::from_utf16_lossy(&buf[..len]))
+}
+
+pub(crate) fn powershell() -> Command {
+    let mut cmd = Command::new(windows_dir().join(r"System32\WindowsPowerShell\v1.0\powershell.exe"));
+    cmd.env_remove("PSModulePath");
+    cmd
 }
 
 pub fn reveal(path: &str) {
-    let _ = Command::new("explorer")
+    let _ = Command::new(windows_dir().join("explorer.exe"))
         .arg("/select,")
         .arg(Path::new(path))
         .spawn();
@@ -1656,7 +1691,7 @@ pub fn show_and_focus_window(raw_hwnd: isize) {
         if !IsWindow(Some(hwnd)).as_bool() {
             return;
         }
-        let _ = AllowSetForegroundWindow(ASFW_ANY);
+        let _ = AllowSetForegroundWindow(std::process::id());
         if IsIconic(hwnd).as_bool() {
             let _ = ShowWindow(hwnd, SW_RESTORE);
         } else {
@@ -2445,8 +2480,53 @@ fn child_job() -> Option<HANDLE> {
     JOB.map(|raw| HANDLE(raw as *mut _))
 }
 
+/// False when "Animation effects" is off in Windows settings.
+pub fn animations_enabled() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS};
+    let mut on = windows::core::BOOL(1);
+    let _ = unsafe {
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut on as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0))
+    };
+    on.as_bool()
+}
+
 /// `Command::output`, but the process can be stopped by `cancel_children`.
 pub fn run_child(cmd: &mut std::process::Command) -> std::io::Result<std::process::Output> {
+    spawn_child(cmd)?.wait_with_output()
+}
+
+/// `run_child`, but the process is ended if it takes longer than `limit`.
+pub fn run_child_within(
+    cmd: &mut std::process::Command,
+    limit: std::time::Duration,
+) -> std::io::Result<std::process::Output> {
+    fn drain(mut pipe: impl std::io::Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut data = Vec::new();
+            let _ = pipe.read_to_end(&mut data);
+            data
+        })
+    }
+    let mut child = spawn_child(cmd)?;
+    let stdout = child.stdout.take().map(drain);
+    let stderr = child.stderr.take().map(drain);
+    let started = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if started.elapsed() >= limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "took too long"));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    let read = |t: Option<std::thread::JoinHandle<Vec<u8>>>| t.and_then(|t| t.join().ok()).unwrap_or_default();
+    Ok(std::process::Output { status, stdout: read(stdout), stderr: read(stderr) })
+}
+
+fn spawn_child(cmd: &mut std::process::Command) -> std::io::Result<std::process::Child> {
     use std::process::Stdio;
     let cancelled = || std::io::Error::new(std::io::ErrorKind::Interrupted, "Clip it! is closing");
     if CHILDREN_CANCELLED.load(Ordering::Acquire) {
@@ -2462,7 +2542,7 @@ pub fn run_child(cmd: &mut std::process::Command) -> std::io::Result<std::proces
     if CHILDREN_CANCELLED.load(Ordering::Acquire) {
         cancel_children();
     }
-    child.wait_with_output()
+    Ok(child)
 }
 
 /// Stop every running export. Used only when the user chooses to close without waiting.
@@ -2783,6 +2863,39 @@ mod tests {
         drop(_lock);
         assert!(file.is_file());
         assert_eq!(std::fs::read(&file).unwrap(), payload);
+    }
+
+    #[test]
+    fn only_clips_and_folders_are_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["run.exe", "run.bat", "page.html", "clip.mp4.lnk", "noextension"] {
+            let file = dir.path().join(name);
+            std::fs::write(&file, b"").unwrap();
+            assert!(!open_file(&file.to_string_lossy()), "{name}");
+            assert!(!open_folder(&file), "{name}");
+        }
+        assert!(!open_file(&dir.path().to_string_lossy()));
+        assert!(!open_file(&dir.path().join("missing.mp4").to_string_lossy()));
+    }
+
+    #[test]
+    fn windows_programs_are_started_by_full_path() {
+        assert!(Path::new(powershell().get_program()).is_file());
+        assert!(windows_dir().join("explorer.exe").is_file());
+    }
+
+    #[test]
+    fn a_stuck_child_is_ended_after_the_limit() {
+        let run = |script: &str, secs| {
+            run_child_within(powershell().args(["-NoProfile", "-Command", script]), std::time::Duration::from_secs(secs))
+        };
+        let started = std::time::Instant::now();
+        assert_eq!(run("Start-Sleep 60", 1).unwrap_err().kind(), std::io::ErrorKind::TimedOut);
+        assert!(started.elapsed() < std::time::Duration::from_secs(15));
+        // More output than a pipe holds must not block the process.
+        let out = run("[Console]::Out.Write('x' * 300000)", 60).unwrap();
+        assert!(out.status.success());
+        assert_eq!(out.stdout.len(), 300_000);
     }
 
     #[test]
