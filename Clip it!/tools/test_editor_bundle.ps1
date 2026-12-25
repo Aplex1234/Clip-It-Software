@@ -8,7 +8,7 @@ if (!(Test-Path -LiteralPath (Join-Path $Bundle 'clip-it.exe') -PathType Leaf)) 
 & (Join-Path $PSScriptRoot 'bundle_ffmpeg.ps1') -Destination $Bundle -VerifyOnly
 Push-Location (Split-Path -Parent $PSScriptRoot)
 try {
-    $build = & cargo test --test editor --no-run --message-format=json-render-diagnostics
+    $build = & cargo test --locked --test editor --no-run --message-format=json-render-diagnostics
     if ($LASTEXITCODE -ne 0) { throw 'Could not build editor export tests.' }
     $test = $build | ForEach-Object { ConvertFrom-Json $_ } |
         Where-Object { $_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'editor' -and $_.executable } |

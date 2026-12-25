@@ -59,7 +59,7 @@ try {
         if ($SignerThumbprint) { $env:CLIP_IT_SIGNER_THUMBPRINT = $SignerThumbprint }
 
         Write-Host "Building Clip it! v$Version (release)..."
-        & cargo build --release
+        & cargo build --locked --release
         if ($LASTEXITCODE -ne 0) {
             throw "cargo build --release failed with exit code $LASTEXITCODE"
         }

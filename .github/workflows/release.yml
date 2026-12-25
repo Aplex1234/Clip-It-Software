@@ -11,21 +11,25 @@ on:
         required: false
         default: ""
 
-permissions:
-  contents: write
-  id-token: write
-  attestations: write
-
-defaults:
-  run:
-    working-directory: "Clip it!"
+# Every action is pinned to an exact commit, and each job gets only the access it needs.
+# The job that runs code from this repository and its libraries can't publish anything.
+permissions: {}
 
 jobs:
-  windows-release:
+  build:
     if: github.repository == 'Aplex1234/Clip-It-Software' && github.actor == 'Aplex1234' && github.triggering_actor == 'Aplex1234' && (github.ref_type == 'tag' || github.ref == 'refs/heads/main')
-    runs-on: windows-latest
+    runs-on: windows-2025
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: "Clip it!"
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -35,13 +39,17 @@ jobs:
           git merge-base --is-ancestor HEAD origin/main
           if ($LASTEXITCODE) { throw 'Release must come from main.' }
 
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: "Clip it!"
+      # No build cache here, so every release is compiled from scratch.
+      - name: Install Rust
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal --no-self-update
+          if ($LASTEXITCODE) { throw 'Could not install Rust.' }
+          rustup default 1.101.0
+          if ($LASTEXITCODE) { throw 'Could not select Rust.' }
 
       - name: Determine version and tag
+        id: version
         shell: pwsh
         env:
           REQUESTED_VERSION: ${{ inputs.version }}
@@ -61,6 +69,8 @@ jobs:
             throw "Releases require a three-part version (e.g. v2.17.1)."
           }
 
+          "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "APP_VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "CLIP_IT_VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
@@ -72,19 +82,19 @@ jobs:
         run: '& .\tools\check_ffmpeg_sources.ps1 -Folder "$env:RUNNER_TEMP\ffmpeg-source"'
 
       - name: Run unit tests
-        run: cargo test --lib -- --test-threads=1
+        run: cargo test --locked --lib -- --test-threads=1
 
-      - name: Ensure Inno Setup is available
+      - name: Install Inno Setup
         shell: pwsh
         run: |
-          $iscc = @(
-            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
-            "${env:ProgramFiles}\Inno Setup 6\ISCC.exe",
-            "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
-          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
-          if (-not $iscc) {
-            choco install innosetup -y --no-progress
+          $setup = "$env:RUNNER_TEMP\innosetup.exe"
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' -OutFile $setup
+          if ((Get-FileHash $setup -Algorithm SHA256).Hash -ne 'A549929319F9120716677C685535CA4671E4B937B5FDC87E2585F32D8EB30E8C') {
+            throw 'Inno Setup does not match the expected download.'
           }
+          $dir = "${env:ProgramFiles(x86)}\Inno Setup 6"
+          $run = Start-Process $setup -Wait -PassThru -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/ALLUSERS', "/DIR=`"$dir`""
+          if ($run.ExitCode -or -not (Test-Path "$dir\ISCC.exe")) { throw 'Inno Setup was not installed.' }
 
       - name: Build and package Clip it!
         shell: pwsh
@@ -115,20 +125,14 @@ jobs:
             throw "update-feed.json does not reference this repository ($env:GITHUB_REPOSITORY)."
           }
 
-      - name: Attest that this repository built the installer
-        uses: actions/attest-build-provenance@v4
-        with:
-          subject-path: Clip it!/dist/ClipIt-Setup-*.exe
-
-      - name: Upload workflow artifacts
-        uses: actions/upload-artifact@v4
+      - name: Upload the installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ClipIt-${{ env.APP_VERSION }}
-          path: |
-            Clip it!/dist/ClipIt-Setup-*.exe
+          path: Clip it!/dist/ClipIt-Setup-*.exe
+          if-no-files-found: error
 
       - name: Prepare release notes
-        if: github.ref_type == 'tag'
         shell: pwsh
         run: |
           $notes = "release-notes/v$env:APP_VERSION.md"
@@ -153,14 +157,53 @@ jobs:
             '</details>'
           )
 
-      - name: Publish GitHub Release
-        if: github.ref_type == 'tag'
-        uses: softprops/action-gh-release@v2
+      - name: Upload the release notes
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          tag_name: ${{ env.RELEASE_TAG }}
-          target_commitish: main
-          name: Clip it! ${{ env.RELEASE_TAG }}
-          body_path: Clip it!/release-notes/v${{ env.APP_VERSION }}.md
-          generate_release_notes: false
-          files: |
-            Clip it!/dist/ClipIt-Setup-*.exe
+          name: release-notes
+          path: Clip it!/release-notes/v${{ env.APP_VERSION }}.md
+          if-no-files-found: error
+
+  attest:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ClipIt-${{ needs.build.outputs.version }}
+          path: dist
+      - name: Attest that this repository built the installer
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/ClipIt-Setup-*.exe
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [build, attest]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ClipIt-${{ needs.build.outputs.version }}
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes
+          path: notes
+      # GitHub locks a release once it is published, so the installer is added first, in one step.
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          gh release create "$TAG" "dist/ClipIt-Setup-$VERSION.exe" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
+            --title "Clip it! $TAG" --notes-file "notes/v$VERSION.md"
