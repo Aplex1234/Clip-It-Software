@@ -28,7 +28,7 @@ Save the **last 30 seconds** (or any custom duration) of your game or desktop af
 
 ## Clip it! in 60 seconds
 
-https://github.com/user-attachments/assets/c85c1835-e0d9-40d1-aad2-95af659ad609
+https://github.com/user-attachments/assets/1f8c4f50-d0e9-4f6b-869d-27b31e310528
 
 ## Why Clip it?
 
