@@ -6,7 +6,7 @@
 
 **Lightweight instant replay and voice clipper for Windows**
 
-<a href="https://github.com/Aplex1234/Clip-It-Software/releases/download/v2.36.0/ClipIt-Setup-2.36.0.exe"><img width="320" alt="Download Clip it! for Windows" src="https://img.shields.io/badge/Download%20for%20Windows-ffb787?style=for-the-badge&amp;logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0iIzE4MTgxYiI%2BPHBhdGggZD0iTTIgMmg5LjV2OS41SDJ6TTEyLjUgMkgyMnY5LjVoLTkuNXpNMiAxMi41aDkuNVYyMkgyek0xMi41IDEyLjVIMjJWMjJoLTkuNXoiLz48L3N2Zz4%3D"></a>
+<a href="https://github.com/Aplex1234/Clip-It-Software/releases/download/v2.36.1/ClipIt-Setup-2.36.1.exe"><img width="320" alt="Download Clip it! for Windows" src="https://img.shields.io/badge/Download%20for%20Windows-ffb787?style=for-the-badge&amp;logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0iIzE4MTgxYiI%2BPHBhdGggZD0iTTIgMmg5LjV2OS41SDJ6TTEyLjUgMkgyMnY5LjVoLTkuNXpNMiAxMi41aDkuNVYyMkgyek0xMi41IDEyLjVIMjJWMjJoLTkuNXoiLz48L3N2Zz4%3D"></a>
 
 <p><sub>Free, no account needed · <a href="https://github.com/Aplex1234/Clip-It-Software/releases/latest">Release notes and older versions</a></sub></p>
 

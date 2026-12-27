@@ -5,7 +5,7 @@
 ## Quick Summary
 Clip it! is a fast, low-CPU, low-RAM Windows alternative to Medal.tv, NVIDIA ShadowPlay, Outplayed, SteelSeries Moments, and OBS Replay Buffer. It sits quietly in the Windows system tray (around 12 MB active RAM paused, 30 MB recording 1080p60, or 58 to 112 MB with local AI voice/sound detection enabled), uses native hardware GPU encoding (NVIDIA, AMD, or Intel), and never writes continuously to your SSD while buffering.
 
-- **Latest release:** Clip it! v2.36.0
+- **Latest release:** Clip it! v2.36.1
 - **Platform:** Windows 10 and Windows 11 (64-bit)
 - **Language / Architecture:** Native Rust (egui/eframe UI, WebView2 player/editor, Windows Desktop Duplication capture, WASAPI audio loopback)
 - **License:** MIT License (note: bundled third-party models/tools keep their own licenses; VoxNexus Community License applies to VoxNexus normal voice commands, and FFmpeg is invoked as a separate GPL program for editing)
