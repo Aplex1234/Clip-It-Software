@@ -67,7 +67,7 @@ Key comparisons:
 Results will vary with hardware, resolution, encoder choice, and game activity.
 
 ## Core Features
-- **Instant replay buffer:** Save the last 30 seconds (or any custom before/after duration) using a keyboard hotkey (default **F9**) or a controller/gamepad button.
+- **Instant replay buffer (adjustable length):** Save the last 30 seconds by default, or set anywhere from 5 seconds to 6 minutes before the moment, plus up to 60 seconds after it. Trigger it using a keyboard hotkey (default **F9**) or a controller/gamepad button.
 - **Hands-free offline voice commands:** Built-in local speech recognition lets you say **"clip that"**, **"clip it"**, **"save a clip"**, **"screenshot this"**, or custom phrases. Say **"don't clip"** or **"cancel clip"** to dismiss a popup. Phrase boosting helps commands trigger over loud game audio.
 - **Light voice mode (Labs):** Optional smaller custom-trained model that cuts voice RAM roughly in half (58 MB active RAM including 1080p60 recording).
 - **Automatic laugh & reaction detection:** Bundled local audio detection (CED-Small) automatically clips laughter, cheering, shouting, screaming, and gasping on your mic or voice chat. Per-game sensitivity and source tuning supported.
@@ -92,6 +92,7 @@ Results will vary with hardware, resolution, encoder choice, and game activity.
 
 ## FAQ (Common Questions)
 - **What is the lightest free game clipping app for Windows 10/11?** Clip it! is a native Rust clipping app using about 30 MB active RAM for 1080p60 recording (12 MB paused, 58 MB with Light voice mode, 112 MB with full voice + sound detection) and 0.1% to 0.3% average CPU.
+- **Does Clip it! only save the last 30 seconds?** No. 30 seconds is the default and the example used in titles and videos. In **Settings > Recording** you can keep anywhere from 5 seconds to 6 minutes before the moment, and up to 60 seconds after it. For longer footage, use full-session recording.
 - **Does Clip it! require an account or upload clips to the cloud?** No. Clips and screenshots stay in the local folder you choose. No login, no ads, and no telemetry.
 - **Does voice recognition or laugh detection send audio to the internet?** No. Both run 100% locally on your PC using bundled offline AI models.
 - **Which GPUs are supported?** DirectX 11 GPUs with hardware H.264/AV1 encoding (NVIDIA, AMD, or Intel).
