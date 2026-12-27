@@ -74,7 +74,7 @@ Results will vary with hardware, resolution, encoder choice, and game activity.
 - **Full-session recording:** Start and stop full-length recordings anytime while still clipping highlights. Supports desktop-only or Game-Only capture modes.
 - **Multi-source audio:** Captures mic, game audio, and Discord/voice chat via WASAPI loopback. Optional setting to exclude your own mic from saved clips while still listening for triggers.
 - **Screenshots with annotation:** Capture screenshots hands-free or by hotkey, then draw and annotate directly on them.
-- **Built-in library and clip editor:** Search by game, favorite clips, trim, cut out middle sections, crop, add timed text, blur names/HUD regions, fade/boost audio, or shrink clips to 10 MB for Discord.
+- **Built-in library and clip editor:** Search by game, favorite clips, trim, cut out middle sections, crop, add timed text, blur names/HUD regions, fade/boost audio, or shrink clips to 20 MB for Discord.
 - **One-click sharing:** Click **Copy clip** and press **Ctrl+V** to paste directly into Discord, chat, or a folder.
 - **System tray efficiency options (Labs):** Skip unchanged frames on still screens, light tray startup (skips loading the UI window until opened), and tray status colors.
 
@@ -87,7 +87,7 @@ Results will vary with hardware, resolution, encoder choice, and game activity.
 | Typical active RAM | 30 to 112 MB | ~1.3 GB (measured) | Varies by scene | Higher background suite |
 | Offline voice commands ("clip that") | Yes (built-in) | No | Plugin required | No |
 | Auto laugh/cheer clipping | Yes (built-in) | No | Plugin required | No |
-| Built-in clip editor + Discord 10 MB shrink | Yes | Yes | No | Basic |
+| Built-in clip editor + Discord 20 MB shrink | Yes | Yes | No | Basic |
 | Works on NVIDIA, AMD, and Intel GPUs | Yes | Yes | Yes | NVIDIA only |
 
 ## FAQ (Common Questions)
@@ -104,7 +104,7 @@ Results will vary with hardware, resolution, encoder choice, and game activity.
 - Players who want zero accounts, zero ads, and zero cloud uploads.
 - Friends and squads who want hands-free clipping when someone laughs, cheers, gasps, or says "Clip that."
 - Lower-RAM or mid-range PCs where background Electron apps hurt performance.
-- Users who want simple built-in editing (trim, text, blur, audio boost, 10 MB Discord shrink) without opening a separate video editor.
+- Users who want simple built-in editing (trim, text, blur, audio boost, 20 MB Discord shrink) without opening a separate video editor.
 
 ## Documentation & Links
 - [README](https://github.com/Aplex1234/Clip-It-Software#readme): Full overview, 60-second launch video, screenshots, benchmarks, and build instructions
