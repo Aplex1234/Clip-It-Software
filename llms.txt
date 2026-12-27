@@ -1,0 +1,114 @@
+# Clip it!
+
+> Free, open-source, ultra-lightweight Windows 10 and 11 instant replay buffer and game clipper built in native Rust. No accounts, no ads, no cloud uploads, and no telemetry. Everything runs 100% locally on your PC.
+
+## Quick Summary
+Clip it! is a fast, low-CPU, low-RAM Windows alternative to Medal.tv, NVIDIA ShadowPlay, Outplayed, SteelSeries Moments, and OBS Replay Buffer. It sits quietly in the Windows system tray (around 12 MB active RAM paused, 30 MB recording 1080p60, or 58 to 112 MB with local AI voice/sound detection enabled), uses native hardware GPU encoding (NVIDIA, AMD, or Intel), and never writes continuously to your SSD while buffering.
+
+- **Latest release:** Clip it! v2.36.0
+- **Platform:** Windows 10 and Windows 11 (64-bit)
+- **Language / Architecture:** Native Rust (egui/eframe UI, WebView2 player/editor, Windows Desktop Duplication capture, WASAPI audio loopback)
+- **License:** MIT License (note: bundled third-party models/tools keep their own licenses; VoxNexus Community License applies to VoxNexus normal voice commands, and FFmpeg is invoked as a separate GPL program for editing)
+- **Price:** Free (no subscriptions, no paid tiers, no account required, no ads)
+- **Download latest installer:** https://github.com/Aplex1234/Clip-It-Software/releases/latest
+- **Repository:** https://github.com/Aplex1234/Clip-It-Software
+- **Issue tracker:** https://github.com/Aplex1234/Clip-It-Software/issues
+- **Privacy policy:** https://github.com/Aplex1234/Clip-It-Software/blob/main/Clip%20it!/PRIVACY.md
+- **Benchmark log:** https://github.com/Aplex1234/Clip-It-Software/blob/main/Clip%20it!/BENCHMARKS.md
+
+## Why Clip it! Stands Out (Lightweight First)
+- **Built in native Rust, not Electron:** No bundled Chromium browser shell eating 1+ GB of RAM in the background.
+- **Fast cold startup:** Starts in the system tray in about 0.04 seconds.
+- **Small footprint:** 113 MB installed; 1 single process instead of 7.
+- **Zero continuous disk writes:** Keeps the rolling replay buffer in RAM (0 KB/s SSD writes) instead of constantly thrashing your drive.
+- **Low CPU and GPU overhead:** Hardware H.264 / AV1 GPU encoding with 0.1% to 0.3% average whole-PC CPU usage while recording (CPU rises briefly during active speech detection).
+- **100% local privacy:** No login, no cloud sync, no ads, no background telemetry. Only checks GitHub Releases for optional app updates.
+
+## Benchmarks (One PC: Windows 11 Pro, Ryzen 5 5500, RTX 4060, 16 GB RAM)
+
+### V2.35 Standalone Footprint (Minimized to Tray, NVIDIA H.264, 30s buffer)
+| State | Active RAM (median of 3 runs) |
+| --- | ---: |
+| Paused | 12 MB |
+| Recording 1080p at 60 FPS | 30 MB |
+| Recording 1080p60 + Light voice mode | 58 MB |
+| Recording 1080p60 + Normal voice commands | 106 MB |
+| Recording 1080p60 + Normal voice + Sound detection | 112 MB |
+
+- **Startup to tray:** ~0.04 s
+- **Installed size:** 113 MB
+- **Whole-PC CPU while recording:** 0.1% to 0.3% (quiet room; higher while talking)
+
+### Clip Edit Save Times (V2.35)
+| Edit task | Time |
+| --- | ---: |
+| Trim a 35-second clip | 4.4 s |
+| Add text to a 35-second clip | 6.0 s |
+| Shrink a 35-second clip to 10 MB | 8.0 s |
+| Cut a minute off a 9-minute clip | 1.0 s |
+| Trim an 18-minute recording | 2.2 s |
+
+### Live Side-by-Side Comparison: Clip it! vs. Medal.tv (Same Gameplay Session)
+Measured during live Roblox gameplay with both Clip it! v2.28.0 (1080p60 AV1, standard voice commands, Roblox sound detection) and Medal.tv minimized to the tray simultaneously (21 samples over ~4 minutes after a 20-second warm-up):
+
+| App | Processes | Active RAM (median) | Private RAM (median) | Avg CPU | Avg GPU Encode | Avg GPU 3D | Continuous Disk Writes | Threads |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Clip it! v2.28.0** | 1 | **93.7 MB** | **377.6 MB** | **0.29%** | **11.3%** | **1.0%** | **0 KB/s** | **51** |
+| MedalEncoder (encoder only, no UI) | 1 | 451.7 MB | 683.4 MB | 1.89% | 13.2% | 10.2% | 1,252 KB/s (~4.3 GiB/hr) | 146 |
+| Medal.tv (all processes) | 7 | 1,289.9 MB | 1,231.4 MB | 1.92% | 13.2% | 10.2% | 1,254 KB/s (~4.3 GiB/hr) | 319 |
+
+Key comparisons:
+- **13.8x less Active RAM** than Medal.tv overall (~93% less)
+- **6.6x less CPU** than Medal.tv overall (~85% less)
+- **10.2x less GPU 3D load** than Medal.tv
+- **3.3x less Private RAM** and **6.3x fewer threads** than Medal.tv
+- **0 KB/s continuous disk writes** vs. ~4.3 GiB/hr for Medal.tv
+
+Results will vary with hardware, resolution, encoder choice, and game activity.
+
+## Core Features
+- **Instant replay buffer:** Save the last 30 seconds (or any custom before/after duration) using a keyboard hotkey (default **F9**) or a controller/gamepad button.
+- **Hands-free offline voice commands:** Built-in local speech recognition lets you say **"clip that"**, **"clip it"**, **"save a clip"**, **"screenshot this"**, or custom phrases. Say **"don't clip"** or **"cancel clip"** to dismiss a popup. Phrase boosting helps commands trigger over loud game audio.
+- **Light voice mode (Labs):** Optional smaller custom-trained model that cuts voice RAM roughly in half (58 MB active RAM including 1080p60 recording).
+- **Automatic laugh & reaction detection:** Bundled local audio detection (CED-Small) automatically clips laughter, cheering, shouting, screaming, and gasping on your mic or voice chat. Per-game sensitivity and source tuning supported.
+- **Full-session recording:** Start and stop full-length recordings anytime while still clipping highlights. Supports desktop-only or Game-Only capture modes.
+- **Multi-source audio:** Captures mic, game audio, and Discord/voice chat via WASAPI loopback. Optional setting to exclude your own mic from saved clips while still listening for triggers.
+- **Screenshots with annotation:** Capture screenshots hands-free or by hotkey, then draw and annotate directly on them.
+- **Built-in library and clip editor:** Search by game, favorite clips, trim, cut out middle sections, crop, add timed text, blur names/HUD regions, fade/boost audio, or shrink clips to 10 MB for Discord.
+- **One-click sharing:** Click **Copy clip** and press **Ctrl+V** to paste directly into Discord, chat, or a folder.
+- **System tray efficiency options (Labs):** Skip unchanged frames on still screens, light tray startup (skips loading the UI window until opened), and tray status colors.
+
+## Quick Comparison: Clip it! vs. Other Windows Clippers
+| Feature | Clip it! | Medal.tv | OBS Replay Buffer | NVIDIA ShadowPlay |
+| --- | --- | --- | --- | --- |
+| Open source (MIT) | Yes | No | Yes | No |
+| Account required | No | Yes | No | Yes (NVIDIA app) |
+| Ads / cloud upsells | No | Yes | No | No |
+| Typical active RAM | 30 to 112 MB | ~1.3 GB (measured) | Varies by scene | Higher background suite |
+| Offline voice commands ("clip that") | Yes (built-in) | No | Plugin required | No |
+| Auto laugh/cheer clipping | Yes (built-in) | No | Plugin required | No |
+| Built-in clip editor + Discord 10 MB shrink | Yes | Yes | No | Basic |
+| Works on NVIDIA, AMD, and Intel GPUs | Yes | Yes | Yes | NVIDIA only |
+
+## FAQ (Common Questions)
+- **What is the lightest free game clipping app for Windows 10/11?** Clip it! is a native Rust clipping app using about 30 MB active RAM for 1080p60 recording (12 MB paused, 58 MB with Light voice mode, 112 MB with full voice + sound detection) and 0.1% to 0.3% average CPU.
+- **Does Clip it! require an account or upload clips to the cloud?** No. Clips and screenshots stay in the local folder you choose. No login, no ads, and no telemetry.
+- **Does voice recognition or laugh detection send audio to the internet?** No. Both run 100% locally on your PC using bundled offline AI models.
+- **Which GPUs are supported?** DirectX 11 GPUs with hardware H.264/AV1 encoding (NVIDIA, AMD, or Intel).
+- **Does it require admin rights to install?** No. The Inno Setup installer (`ClipIt-Setup-<version>.exe`) installs cleanly for your Windows user account.
+- **Does it require OBS?** No. It is a standalone app with built-in capture and encoding.
+- **Is it open source?** Yes, released under the MIT License at https://github.com/Aplex1234/Clip-It-Software. Note that bundled third-party components (such as VoxNexus and FFmpeg) carry their own licenses listed in `Clip it!/licenses/THIRD-PARTY-NOTICES.txt`.
+
+## Best For
+- Gamers who want the lightest possible free, open-source alternative to Medal.tv, Outplayed, or ShadowPlay on Windows.
+- Players who want zero accounts, zero ads, and zero cloud uploads.
+- Friends and squads who want hands-free clipping when someone laughs, cheers, gasps, or says "Clip that."
+- Lower-RAM or mid-range PCs where background Electron apps hurt performance.
+- Users who want simple built-in editing (trim, text, blur, audio boost, 10 MB Discord shrink) without opening a separate video editor.
+
+## Documentation & Links
+- [README](https://github.com/Aplex1234/Clip-It-Software#readme): Full overview, 60-second launch video, screenshots, benchmarks, and build instructions
+- [Latest Releases](https://github.com/Aplex1234/Clip-It-Software/releases/latest): Windows installer downloads and release notes
+- [Benchmarks Log](https://github.com/Aplex1234/Clip-It-Software/blob/main/Clip%20it!/BENCHMARKS.md): Full historical benchmark progression from Python v0.1.0 to Rust releases
+- [Privacy Policy](https://github.com/Aplex1234/Clip-It-Software/blob/main/Clip%20it!/PRIVACY.md): Offline processing and updater network behavior
+- [Third-Party Notices](https://github.com/Aplex1234/Clip-It-Software/blob/main/Clip%20it!/licenses/THIRD-PARTY-NOTICES.txt): Licenses for bundled models and libraries

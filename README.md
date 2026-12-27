@@ -4,7 +4,7 @@
 
 Save the **last 30 seconds** (or any custom duration) of your game or desktop after a moment happens: press **F9**, say **"clip that"** with built-in **offline voice commands**, or let Clip it! **automatically clip laughs and hype reactions**. Review, trim, and paste clips straight into Discord or chat without leaving the app.
 
-**[Download Clip it! for Windows](https://github.com/Aplex1234/Clip-It-Software/releases/latest)** · [Features](#why-clip-it) · [Performance tests](#performance-tests-low-cpu--low-ram) · [Troubleshooting](#troubleshooting) · [Build from source](#build-from-source) · [Report a bug](https://github.com/Aplex1234/Clip-It-Software/issues)
+**[Download Clip it! for Windows](https://github.com/Aplex1234/Clip-It-Software/releases/latest)** · [Features](#why-clip-it) · [Performance tests](#performance-tests-low-cpu--low-ram) · [Troubleshooting](#troubleshooting) · [Build from source](#build-from-source) · [Report a bug](https://github.com/Aplex1234/Clip-It-Software/issues) · [llms.txt](llms.txt)
 
 Windows 10 and 11 (64-bit) · Native Rust · 100% Offline Voice & Sound Detection · Hardware GPU Encoding · MIT License · Video, Audio & Screenshots
 
