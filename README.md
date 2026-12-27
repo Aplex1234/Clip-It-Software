@@ -1,14 +1,30 @@
-# Clip it! — Lightweight Instant Replay & Voice Clipper for Windows
+<div align="center">
 
-[![Total GitHub downloads](https://img.shields.io/github/downloads/Aplex1234/Clip-It-Software/total?style=flat-square&label=Downloads&labelColor=18181b&color=ffb787)](https://github.com/Aplex1234/Clip-It-Software/releases/latest)
+<img src="Clip%20it!/assets/icon.png" width="80" height="80" alt="Clip it! app icon">
 
-**Clip it!** is a free, open-source, lightweight **Windows instant replay buffer and game clipper** built in native **Rust** — a fast, low-CPU, low-RAM alternative to NVIDIA ShadowPlay, Medal.tv, and OBS Replay Buffer with **no OBS, no account, and no cloud uploads**.
+# Clip it!
+
+**Lightweight instant replay and voice clipper for Windows**
+
+<a href="https://github.com/Aplex1234/Clip-It-Software/releases/download/v2.36.0/ClipIt-Setup-2.36.0.exe"><img width="320" alt="Download Clip it! for Windows" src="https://img.shields.io/badge/Download%20for%20Windows-ffb787?style=for-the-badge&amp;logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0iIzE4MTgxYiI%2BPHBhdGggZD0iTTIgMmg5LjV2OS41SDJ6TTEyLjUgMkgyMnY5LjVoLTkuNXpNMiAxMi41aDkuNVYyMkgyek0xMi41IDEyLjVIMjJWMjJoLTkuNXoiLz48L3N2Zz4%3D"></a>
+
+<p><sub>Free, no account needed · <a href="https://github.com/Aplex1234/Clip-It-Software/releases/latest">Release notes and older versions</a></sub></p>
+
+<p>
+  <a href="https://github.com/Aplex1234/Clip-It-Software/releases"><img alt="Total downloads" src="https://img.shields.io/github/downloads/Aplex1234/Clip-It-Software/total?style=flat-square&amp;labelColor=18181b&amp;color=ffb787&amp;label=Downloads"></a>
+  <a href="https://github.com/Aplex1234/Clip-It-Software/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Aplex1234/Clip-It-Software?style=flat-square&amp;labelColor=18181b&amp;color=ffb787&amp;label=Release"></a>
+  <a href="https://github.com/Aplex1234/Clip-It-Software/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/Aplex1234/Clip-It-Software?style=flat-square&amp;labelColor=18181b&amp;color=ffb787&amp;label=Stars"></a>
+  <a href="https://github.com/Aplex1234/Clip-It-Software/releases/latest"><img alt="Platform: Windows 10 and 11" src="https://img.shields.io/badge/Platform-Windows%2010%20%26%2011-52525b?style=flat-square&amp;labelColor=18181b&amp;color=52525b&amp;label=Platform"></a>
+  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/github/license/Aplex1234/Clip-It-Software?style=flat-square&amp;labelColor=18181b&amp;color=52525b&amp;label=License"></a>
+</p>
+
+[Features](#why-clip-it) · [Performance tests](#performance-tests-low-cpu--low-ram) · [Troubleshooting](#troubleshooting) · [Build from source](#build-from-source) · [Report a bug](https://github.com/Aplex1234/Clip-It-Software/issues) · [llms.txt](llms.txt)
+
+</div>
+
+**Clip it!** is a free, open-source **Windows instant replay buffer and game clipper** built in native **Rust**. It is a fast, low-CPU, low-RAM alternative to NVIDIA ShadowPlay, Medal.tv, and OBS Replay Buffer, with **no OBS, no account, and no cloud uploads**.
 
 Save the **last 30 seconds** (or any custom duration) of your game or desktop after a moment happens: press **F9**, say **"clip that"** with built-in **offline voice commands**, or let Clip it! **automatically clip laughs and hype reactions**. Review, trim, and paste clips straight into Discord or chat without leaving the app.
-
-**[Download Clip it! for Windows](https://github.com/Aplex1234/Clip-It-Software/releases/latest)** · [Features](#why-clip-it) · [Performance tests](#performance-tests-low-cpu--low-ram) · [Troubleshooting](#troubleshooting) · [Build from source](#build-from-source) · [Report a bug](https://github.com/Aplex1234/Clip-It-Software/issues) · [llms.txt](llms.txt)
-
-Windows 10 and 11 (64-bit) · Native Rust · 100% Offline Voice & Sound Detection · Hardware GPU Encoding · MIT License · Video, Audio & Screenshots
 
 ## Clip it! in 60 seconds
 
