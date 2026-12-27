@@ -1,5 +1,7 @@
 # Clip it! — Lightweight Instant Replay & Voice Clipper for Windows
 
+[![Total GitHub downloads](https://img.shields.io/github/downloads/Aplex1234/Clip-It-Software/total?style=flat-square&label=Downloads&labelColor=18181b&color=ffb787)](https://github.com/Aplex1234/Clip-It-Software/releases/latest)
+
 **Clip it!** is a free, open-source, lightweight **Windows instant replay buffer and game clipper** built in native **Rust** — a fast, low-CPU, low-RAM alternative to NVIDIA ShadowPlay, Medal.tv, and OBS Replay Buffer with **no OBS, no account, and no cloud uploads**.
 
 Save the **last 30 seconds** (or any custom duration) of your game or desktop after a moment happens: press **F9**, say **"clip that"** with built-in **offline voice commands**, or let Clip it! **automatically clip laughs and hype reactions**. Review, trim, and paste clips straight into Discord or chat without leaving the app.
