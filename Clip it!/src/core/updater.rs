@@ -1168,6 +1168,9 @@ impl Updater {
     }
 
     pub fn unsupported_reason() -> String {
+        if version::STORE {
+            return "The Microsoft Store keeps Clip it! up to date.".to_string();
+        }
         if version::design_preview() || !version::ALLOW_RELEASE_UPDATES {
             return "Release updates are disabled for this build.".to_string();
         }

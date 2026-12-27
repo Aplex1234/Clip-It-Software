@@ -42,7 +42,7 @@ use super::theme::{
     danger_button, ghost_button, hotkey_button, icon_square_button,
     mini_level_meter, multi_combo_box, paint_brand_logo, paint_clip_thumbnail, paint_hairline, paint_icon,
     panel_card, primary_button, secondary_button, setting_row,
-    snapping_slider_u32, tick_item, toggle_switch, Icon, col_acc, col_acc2, col_acc_dim, col_acc_line,
+    snapping_slider_u32, tick_item, text_button_row, toggle_switch, Icon, col_acc, col_acc2, col_acc_dim, col_acc_line,
     col_danger, col_bg, col_card, col_hover, col_line, col_line2, col_line3, RADIUS_SM, col_raise, col_side, col_sub_bg, col_t1, col_t2, col_t3, col_t4,
     col_warn, col_warn_bg,
 };
@@ -2487,7 +2487,9 @@ impl eframe::App for ClipItApp {
             self.workspace = self.page;
         }
         if let Some(destination) = sidebar(ctx, self.workspace, visible.len(), |ui| {
-            self.ui_sidebar_updates(ui, &update_state, settings.install_on_startup());
+            if !version::STORE {
+                self.ui_sidebar_updates(ui, &update_state, settings.install_on_startup());
+            }
         }) {
             let page = if destination.is_setting() {
                 self.last_setting
@@ -4577,7 +4579,7 @@ impl ClipItApp {
             ui.add_space(12.);
             ui.label(RichText::new("Video only").strong().size(15.));
             if !settings.use_video_mode() {
-                ui.horizontal(|ui| {
+                text_button_row(ui, 28., |ui| {
                     ui.label(RichText::new("Audio-only mode is on.").color(col_t2()));
                     if secondary_button(ui, None, "Enable video", 28.).clicked() {
                         self.ctrl.lock().mutate_settings(|s| s.clip_mode = "video".into());
@@ -5419,7 +5421,7 @@ impl ClipItApp {
             },
         );
         ui.add_space(12.);
-        ui.horizontal_wrapped(|ui| {
+        text_button_row(ui, 28., |ui| {
             ui.label(RichText::new("Find your screenshots in Library under Screenshots.").color(col_t2()));
             if ghost_button(ui, Some(Icon::Folder), "Open folder", 28., false).clicked() {
                 self.open_capture_folder(settings, true);
@@ -6431,7 +6433,7 @@ impl ClipItApp {
                     } else {
                         setting_row(
                             ui,
-                            "Update feed",
+                            if version::STORE { "Automatic updates" } else { "Update feed" },
                             Some(&Updater::unsupported_reason()),
                             false,
                             true,
@@ -6514,7 +6516,8 @@ impl ClipItApp {
                             {
                                 let dir = version::data_dir();
                                 let _ = std::fs::create_dir_all(&dir);
-                                winutil::open_folder(&dir);
+                                let store = version::STORE.then(crate::core::store::private_data_dir).flatten();
+                                winutil::open_folder(&store.unwrap_or(dir));
                             }
                             if secondary_button(ui, None, "Copy Diagnostics", 28.0).clicked() {
                                 let diag = self.ctrl.lock().diagnostics();
@@ -7696,7 +7699,7 @@ impl ClipItApp {
                     },
                 );
                 if !settings.listen_mic {
-                    ui.horizontal(|ui| {
+                    text_button_row(ui, 26., |ui| {
                         ui.label(
                             RichText::new("Voice commands need your microphone.")
                                 .size(11.5)
@@ -7960,7 +7963,11 @@ impl ClipItApp {
                 });
                 ui.label(
                     RichText::new(
-                        "Clip it! keeps running in the system tray when you close this window. Run this guide again from General settings anytime.",
+                        if settings.use_video_mode() {
+                            "After you click Start clipping, Clip it! keeps recording your screen and the audio you chose in memory, until you pause or quit. Only clips you save are kept. It stays in the system tray when you close this window. Run this guide again from General settings anytime."
+                        } else {
+                            "After you click Start clipping, Clip it! keeps recording the audio you chose in memory, until you pause or quit. Only clips you save are kept. It stays in the system tray when you close this window. Run this guide again from General settings anytime."
+                        },
                     )
                     .size(11.5)
                     .color(col_t3()),

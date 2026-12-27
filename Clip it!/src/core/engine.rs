@@ -871,6 +871,11 @@ impl Engine {
                         continue;
                     }
                 };
+            // Opening can wait on the Windows microphone prompt. A newer listener may have
+            // taken over by then, and starting here would cut off its voice commands.
+            if stop.load(Ordering::Relaxed) {
+                break;
+            }
             if let Some(t) = self.telemetry.write().get_mut(&key) {
                 t.mix_format = stream.mix_format;
                 t.device_name = stream.device.name.clone();

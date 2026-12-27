@@ -246,7 +246,10 @@ fn main() {
     if version::design_preview() {
         return preview();
     }
-    winutil::set_app_id(version::APP_ID);
+    // The Store package has its own ID. Replacing it would split the taskbar icon.
+    if !version::STORE {
+        winutil::set_app_id(version::APP_ID);
+    }
 
     // Claim single-instance ownership atomically via named mutex before starting.
     // If another instance already owns it, retry IPC briefly so concurrent launches wake it cleanly.
@@ -280,7 +283,8 @@ fn main() {
 
     let show_setup = first_run || !settings.setup_done
         || (version::LOCAL_TEST && std::env::args_os().any(|a| a == "--show-setup"));
-    let start_minimized_arg = std::env::args_os().any(|a| a == "--minimized");
+    let start_minimized_arg = std::env::args_os().any(|a| a == "--minimized")
+        || (version::STORE && core::store::launched_at_sign_in());
     let timed_test = version::LOCAL_TEST && std::env::args_os().any(|a| a == "--five-minute-test");
     let start_hidden = !timed_test && !show_setup && file.is_none() && (start_minimized_arg || settings.start_minimized);
 
@@ -482,6 +486,7 @@ fn main() {
         winutil::trim_working_set();
         bridge.wait_until_window_or_quit()
     };
+    let mut open_failed = false;
     if open_window {
         let mut viewport = egui::ViewportBuilder::default()
             .with_title(version::APP_NAME)
@@ -497,7 +502,9 @@ fn main() {
         };
 
         let bridge_ui = Arc::clone(&bridge);
-        let _ = eframe::run_native(
+        let window_ready = Arc::new(AtomicBool::new(false));
+        let ready = Arc::clone(&window_ready);
+        let result = eframe::run_native(
             version::APP_NAME,
             options,
             Box::new(move |cc| {
@@ -505,9 +512,14 @@ fn main() {
                 bridge_ui.set_egui_ctx(cc.egui_ctx.clone());
                 let app = ClipItApp::new(bridge_ui, start_hidden && !tray_only, show_setup);
                 core::updater::startup::signal_healthy_startup();
+                ready.store(true, Ordering::SeqCst);
                 Ok(Box::new(app))
             }),
         );
+        if let Err(e) = result {
+            open_failed = !window_ready.load(Ordering::SeqCst);
+            log::error!("The window {}: {e}", if open_failed { "couldn't open" } else { "stopped" });
+        }
     }
 
     // Fallback clean shutdown if run_native returns normally, or no window was ever opened
@@ -515,5 +527,15 @@ fn main() {
     bridge.perform_shutdown();
     if let Some(h) = bg_handle {
         let _ = h.join();
+    }
+
+    // Without this the app would close without a word, for example on a PC with no graphics driver.
+    // Recording has stopped by now. An update that can't open exits quietly so the old version returns.
+    if open_failed && !core::updater::startup::update_unconfirmed() {
+        rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Error)
+            .set_title(version::APP_NAME)
+            .set_description("Clip it! couldn't open its window. It needs a graphics driver with OpenGL 2.0 or newer. Update your graphics driver and try again.")
+            .show();
     }
 }

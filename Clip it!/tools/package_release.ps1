@@ -5,6 +5,8 @@
     Builds (unless -SkipBuild is set), stages the Clip it! bundle under
     dist-rust\ClipIt, and builds the Inno Setup installer
     dist\ClipIt-Setup-<ver>.exe.
+    With -Store it builds dist\ClipIt-Store-<ver>.msix for the Microsoft Store instead.
+    That package is unsigned. Microsoft signs it after review.
 #>
 [CmdletBinding()]
 param(
@@ -13,6 +15,7 @@ param(
     [string]$FeedUrl = "",
     [string]$TagName = "",
     [string]$SignerThumbprint = "",
+    [switch]$Store,
     [switch]$SkipBuild
 )
 
@@ -59,7 +62,11 @@ try {
         if ($SignerThumbprint) { $env:CLIP_IT_SIGNER_THUMBPRINT = $SignerThumbprint }
 
         Write-Host "Building Clip it! v$Version (release)..."
-        & cargo build --locked --release
+        $features = if ($Store) { @("--features", "store-build") } else { @() }
+        # Build the Microsoft C++ runtime into the app. A clean PC may not have it installed.
+        $oldFlags = $env:RUSTFLAGS
+        $env:RUSTFLAGS = "$oldFlags -C target-feature=+crt-static".Trim()
+        try { & cargo build --locked --release @features } finally { $env:RUSTFLAGS = $oldFlags }
         if ($LASTEXITCODE -ne 0) {
             throw "cargo build --release failed with exit code $LASTEXITCODE"
         }
@@ -73,7 +80,17 @@ try {
         throw "The built binary does not match release version $Version."
     }
 
-    $stageDir = Join-Path $Root "dist-rust\ClipIt"
+    if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exeSrc)) -match '(?i)vcruntime140\w*\.dll') {
+        throw "clip-it.exe needs the Microsoft C++ runtime, which a clean PC may not have. Run again without -SkipBuild."
+    }
+
+    # Never put the self-updating build in the Store package, or the Store build in the installer.
+    $isStoreBuild = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exeSrc)).Contains("The Microsoft Store keeps Clip it! up to date.")
+    if ($isStoreBuild -ne [bool]$Store) {
+        throw "target\release holds the wrong build for this package. Run again without -SkipBuild."
+    }
+
+    $stageDir = Join-Path $Root $(if ($Store) { "dist-rust\ClipItStore" } else { "dist-rust\ClipIt" })
     if (Test-Path -LiteralPath $stageDir) {
         $stage = Get-Item -LiteralPath $stageDir
         $stageParent = $stage.Parent
@@ -132,12 +149,51 @@ try {
     if (-not (Test-Path -LiteralPath (Join-Path $stageDir "models\kws\tokens.txt") -PathType Leaf)) {
         throw "Required Light voice mode model (models\kws) was not staged."
     }
-    if (Test-Path -LiteralPath (Join-Path $Root "release-notes")) {
+    if ($Store) {
+        # Older notes talk about the installer and self-updates, which the Store version does not have.
+        Copy-Item -LiteralPath (Join-Path $Root "release-notes\v$Version.md") -Destination (Join-Path $stageDir "release-notes") -ErrorAction Stop
+    } elseif (Test-Path -LiteralPath (Join-Path $Root "release-notes")) {
         Copy-Item -Path (Join-Path $Root "release-notes\*") -Destination (Join-Path $stageDir "release-notes") -Force -ErrorAction SilentlyContinue
     }
 
     $probe = Start-Process -FilePath (Join-Path $stageDir "clip-it.exe") -WorkingDirectory $stageDir -ArgumentList "--check-package" -PassThru -Wait -ErrorAction Stop
     if ($probe.ExitCode -ne 0) { throw "Packaged AI runtime check failed: $($probe.ExitCode)" }
+
+    if ($Store) {
+        $sdk = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\makeappx.exe" -ErrorAction SilentlyContinue |
+            Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1
+        if (-not $sdk) { throw "makeappx.exe not found; install the Windows SDK to build the Store package." }
+        $makepri = Join-Path $sdk.DirectoryName "makepri.exe"
+        $storeSrc = Join-Path $Root "installer\store"
+
+        $manifest = [IO.File]::ReadAllText((Join-Path $storeSrc "AppxManifest.xml")).Replace("{VERSION}", $Version)
+        $manifestPath = Join-Path $stageDir "AppxManifest.xml"
+        [IO.File]::WriteAllText($manifestPath, $manifest, [Text.UTF8Encoding]::new($false))
+
+        # Index only the icons, so Windows can pick the right size for each place.
+        $priRoot = Join-Path $Root "dist-rust\store-icons"
+        if (Test-Path -LiteralPath $priRoot) { Remove-Item -LiteralPath $priRoot -Recurse -Force }
+        New-Item -ItemType Directory -Path (Join-Path $priRoot "store") -Force | Out-Null
+        Copy-Item -Path (Join-Path $storeSrc "images\*.png") -Destination (Join-Path $priRoot "store")
+        Copy-Item -LiteralPath (Join-Path $priRoot "store") -Destination $stageDir -Recurse
+        $priConfig = Join-Path $Root "dist-rust\store-priconfig.xml"
+        & $makepri createconfig /cf $priConfig /dq en-US /o | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "makepri createconfig failed with exit code $LASTEXITCODE" }
+        # Without this, larger icons go to a separate file that a single package never loads.
+        $pri = [xml](Get-Content -LiteralPath $priConfig -Raw)
+        $split = $pri.SelectSingleNode("/resources/packaging")
+        if ($split) { [void]$split.ParentNode.RemoveChild($split); $pri.Save($priConfig) }
+        & $makepri new /pr $priRoot /cf $priConfig /mn $manifestPath /of (Join-Path $stageDir "resources.pri") /o | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "makepri new failed with exit code $LASTEXITCODE" }
+
+        $distDir = Join-Path $Root "dist"
+        New-Item -ItemType Directory -Force -Path $distDir | Out-Null
+        $msix = Join-Path $distDir "ClipIt-Store-$Version.msix"
+        & $sdk.FullName pack /d $stageDir /p $msix /o | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "makeappx failed with exit code $LASTEXITCODE" }
+        Write-Host "Packaged Clip it! v$Version for the Microsoft Store: $msix"
+        return
+    }
 
     if ($Repo -or $FeedUrl) {
         $feedObj = [ordered]@{

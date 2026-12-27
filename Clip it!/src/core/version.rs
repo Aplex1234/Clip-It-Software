@@ -8,13 +8,15 @@ pub const LOCAL_TEST: bool = cfg!(feature = "local-test");
 pub const BRAND_NAME: &str = "Clip it!";
 pub const PREVIEW: bool = cfg!(feature = "preview-build");
 pub const DEV_BUILD: bool = cfg!(feature = "dev-build");
+/// The Microsoft Store installs updates itself and rejects apps that do it another way.
+pub const STORE: bool = cfg!(feature = "store-build");
 pub const APP_NAME: &str = if PREVIEW { "Clip it! Preview" } else if DEV_BUILD { "Clip it! Dev" } else if LOCAL_TEST { "Clip it! V2.21 Test" } else { BRAND_NAME };
 pub const APP_ID: &str = if PREVIEW { "ClipIt.Preview" } else if DEV_BUILD { "ClipIt.Dev" } else if LOCAL_TEST { "ClipIt.Test.V221" } else { "ClipIt.App" };
 pub const UPDATE_CHANNEL: &str = "clip-it";
 pub const ORIGINAL_REPO: &str = "Bryson-he/laugh-clipper";
 pub const PRODUCT_INTERNAL_NAME: &str = "ClipIt";
 pub const PRODUCT_ORIGINAL_FILENAME: &str = "clip-it.exe";
-pub const ALLOW_RELEASE_UPDATES: bool = !LOCAL_TEST && !DEV_BUILD && !PREVIEW;
+pub const ALLOW_RELEASE_UPDATES: bool = !LOCAL_TEST && !DEV_BUILD && !PREVIEW && !STORE;
 
 pub const VERSION: &str = match option_env!("CLIP_IT_VERSION") {
     Some(v) => v,

@@ -11,13 +11,19 @@ const ATTEMPT: &str = "startup-attempt.dat";
 const FAILURE: &str = "last-failure.txt";
 const LOCK: &str = "startup-install.lock";
 const STARTUP_HEALTH_ENV: &str = "CLIP_STARTUP_HEALTH";
+static SENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The update helper is still waiting to hear that this version started.
+pub fn update_unconfirmed() -> bool {
+    std::env::var_os(STARTUP_HEALTH_ENV).is_some_and(|p| !p.is_empty())
+        && !SENT.load(std::sync::atomic::Ordering::Acquire)
+}
 
 /// Notify a waiting startup-update helper that this process finished initializing
 /// and reached a healthy running state so its recovery backup can be cleaned up.
 /// Safe to call again: a tray start reports before the window exists, then the window
 /// opens after the helper has already cleaned up.
 pub fn signal_healthy_startup() {
-    static SENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if SENT.load(std::sync::atomic::Ordering::Acquire) {
         return;
     }

@@ -13,6 +13,7 @@ pub(crate) mod screenshot;
 pub mod sherpa;
 pub mod sound_alikes;
 pub mod sounds;
+pub mod store;
 mod thumbnail_disk;
 pub mod updater;
 pub mod version;

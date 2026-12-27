@@ -1071,6 +1071,14 @@ pub fn panel_card(
     });
 }
 
+/// Text followed by a button, both centered on the button's height.
+pub fn text_button_row(ui: &mut Ui, button_height: f32, add: impl FnOnce(&mut Ui)) {
+    ui.scope(|ui| {
+        ui.spacing_mut().interact_size.y = button_height;
+        ui.horizontal_wrapped(add);
+    });
+}
+
 pub fn setting_row(
     ui: &mut Ui,
     title: &str,
@@ -1737,6 +1745,25 @@ mod tests {
 
     use super::*;
     use std::collections::HashSet;
+
+    #[test]
+    fn text_beside_a_button_is_centered_on_it() {
+        let ctx = egui::Context::default();
+        super::apply_theme(&ctx);
+        let (mut text, mut button) = (Rect::NOTHING, Rect::NOTHING);
+        for _ in 0..2 {
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    text_button_row(ui, 28.0, |ui| {
+                        text = ui.label("Find your screenshots").rect;
+                        button = ghost_button(ui, Some(Icon::Folder), "Open folder", 28.0, false).rect;
+                    });
+                });
+            });
+        }
+        let gap = (text.center().y - button.center().y).abs();
+        assert!(gap <= 1.0, "text is {gap} px off the button's center");
+    }
 
     #[test]
     fn test_snap_slider_detents_and_full_coverage() {

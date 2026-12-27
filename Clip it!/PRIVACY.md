@@ -1,6 +1,6 @@
 # Clip it! Privacy Policy
 
-Last updated: December 25, 2026
+Last updated: December 27, 2026
 
 ## The short version
 - Your clips, recordings and voice stay on your PC. Clip it! never uploads them.
@@ -18,14 +18,14 @@ Last updated: December 25, 2026
 - Log files that help fix problems. If you turn on Detailed logs, they also include folder, device and game names, and the voice commands it heard.
 
 ## When Clip it! goes online
-- **Updates:** Clip it! contacts GitHub to check for and download new versions. You can turn off automatic checks in General settings.
+- **Updates:** Clip it! contacts GitHub to check for and download new versions. You can turn off automatic checks in General settings. The Microsoft Store version gets its updates from the Store instead.
 - **Sound model:** if the sound detection file is missing or damaged, Clip it! downloads it again from GitHub.
 - GitHub can see your IP address and basic connection details when this happens. GitHub's privacy policy covers how it uses them.
 - The clip player uses Microsoft Edge WebView2, which is part of Windows. Microsoft's privacy policy covers it.
 
 ## Your choices
 - You can delete clips, clear logs and change what Clip it! records at any time.
-- When you uninstall, you can choose to remove your settings and Library details. Your clips and screenshots stay until you delete them.
+- When you uninstall, you can choose to remove your settings and Library details. The Microsoft Store version removes them for you. Your clips and screenshots stay until you delete them.
 - Copy Diagnostics only copies text to your clipboard. Nothing is sent unless you share it yourself.
 
 ## Recording other people

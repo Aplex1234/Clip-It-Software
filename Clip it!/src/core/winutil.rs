@@ -479,6 +479,9 @@ pub fn launch_command() -> String {
 }
 
 pub fn startup_enabled() -> bool {
+    if super::version::STORE {
+        return super::store::startup_enabled();
+    }
     let key_w = to_wide(RUN_KEY);
     let val_w = to_wide(RUN_VALUE);
     unsafe {
@@ -503,6 +506,9 @@ pub fn startup_enabled() -> bool {
 pub fn set_startup(on: bool) {
     if super::version::PREVIEW || super::version::design_preview() {
         return;
+    }
+    if super::version::STORE {
+        return super::store::set_startup(on);
     }
     let key_w = to_wide(RUN_KEY);
     let val_w = to_wide(RUN_VALUE);
@@ -587,10 +593,11 @@ pub fn migrate_startup() {
 const OPEN_WITH_ID: &str = if super::version::DEV_BUILD { "ClipIt.Dev.Media" } else { "ClipIt.Media" };
 
 /// Offer the app in Explorer's "Open with" list. This never changes a default app.
+/// The Store package lists its file types in its manifest instead.
 /// Dev builds move between file names, so the stored command is checked on every start.
 pub fn register_open_with() {
     use super::version;
-    if cfg!(debug_assertions) || version::LOCAL_TEST || version::PREVIEW || !version::is_packaged() {
+    if cfg!(debug_assertions) || version::LOCAL_TEST || version::PREVIEW || version::STORE || !version::is_packaged() {
         return;
     }
     let Ok(exe) = std::env::current_exe() else { return };
@@ -1453,7 +1460,7 @@ pub fn open_folder(path: &Path) -> bool {
     path.is_dir() && shell_open(&path.join("").to_string_lossy())
 }
 
-fn shell_open(path: &str) -> bool {
+pub(crate) fn shell_open(path: &str) -> bool {
     let w = to_wide(path);
     let verb = to_wide("open");
     let result = unsafe {

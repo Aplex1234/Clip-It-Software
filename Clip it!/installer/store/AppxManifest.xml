@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Built by tools/package_release.ps1 -Store, which fills in the version.
+     The identity values come from Partner Center > Product identity and must match it exactly. -->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap desktop rescap">
+  <Identity Name="ClipIt.Clipit" Publisher="CN=A970E65C-22D1-4405-A764-B285C33660E5" Version="{VERSION}.0" ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>Clip it!</DisplayName>
+    <PublisherDisplayName>Clip It!</PublisherDisplayName>
+    <Logo>store\StoreLogo.png</Logo>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+  <Applications>
+    <Application Id="ClipIt" Executable="clip-it.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="Clip it!" Description="Save the last moments of your game with a key or your voice." BackgroundColor="transparent" Square150x150Logo="store\Square150x150Logo.png" Square44x44Logo="store\Square44x44Logo.png" />
+      <Extensions>
+        <!-- The ID matches STARTUP_TASK in src/core/store.rs. Off until the person turns it on. -->
+        <desktop:Extension Category="windows.startupTask" Executable="clip-it.exe" EntryPoint="Windows.FullTrustApplication">
+          <desktop:StartupTask TaskId="ClipItStartup" Enabled="false" DisplayName="Clip it!" />
+        </desktop:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="clipitmedia">
+            <uap:DisplayName>Clip it! media</uap:DisplayName>
+            <uap:SupportedFileTypes>
+              <uap:FileType>.mp4</uap:FileType>
+              <uap:FileType>.mkv</uap:FileType>
+              <uap:FileType>.mov</uap:FileType>
+              <uap:FileType>.webm</uap:FileType>
+              <uap:FileType>.wav</uap:FileType>
+              <uap:FileType>.m4a</uap:FileType>
+              <uap:FileType>.flac</uap:FileType>
+              <uap:FileType>.mp3</uap:FileType>
+              <uap:FileType>.ogg</uap:FileType>
+              <uap:FileType>.opus</uap:FileType>
+              <uap:FileType>.jpg</uap:FileType>
+              <uap:FileType>.jpeg</uap:FileType>
+              <uap:FileType>.png</uap:FileType>
+            </uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+    <DeviceCapability Name="microphone" />
+  </Capabilities>
+</Package>

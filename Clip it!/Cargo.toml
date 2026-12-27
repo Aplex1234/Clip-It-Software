@@ -1,6 +1,6 @@
 [package]
 name = "clip-it"
-version = "2.36.0"
+version = "2.36.1"
 edition = "2021"
 description = "Clip it! — Automatic highlight and laugh clipper for Windows"
 
@@ -12,6 +12,8 @@ path = "src/main.rs"
 local-test = []
 dev-build = []
 preview-build = []
+# Microsoft Store package. Built by tools/package_release.ps1 -Store.
+store-build = []
 
 [dependencies]
 libjpeg-turbo-rs = { version = "0.10.2", default-features = false, features = ["std"] }
@@ -52,6 +54,10 @@ tar = "0.4"
 # Windows Native APIs (WASAPI, WinMM, User32, Kernel32, Shell32, DWM, GDI, Registry, Security)
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = [
+    "ApplicationModel",
+    "ApplicationModel_Activation",
+    "Foundation",
+    "Win32_Storage_Packaging_Appx",
     "Win32_Foundation",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",

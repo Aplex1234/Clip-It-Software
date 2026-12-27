@@ -165,7 +165,11 @@ impl Monitor {
         if self.audio.repeating(now) {
             warn(
                 "audio_restarts",
-                "Audio recording has restarted several times. Check your audio devices.",
+                if super::version::STORE {
+                    "Audio recording has restarted several times. Check your audio devices and allow the microphone for Clip it! in Windows Settings."
+                } else {
+                    "Audio recording has restarted several times. Check your audio devices."
+                },
             );
         }
         if self
