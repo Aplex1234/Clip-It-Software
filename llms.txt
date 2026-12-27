@@ -66,11 +66,34 @@ Key comparisons:
 
 Results will vary with hardware, resolution, encoder choice, and game activity.
 
+## How Clip Length Works
+A clip has two parts, both set in **Settings > Recording**:
+- **Before the moment (clip back):** footage that already happened. 5 seconds to 6 minutes, default 30 seconds.
+- **After the moment (clip forward):** Clip it! keeps recording for a bit after the trigger, then saves everything as one clip. 0 to 60 seconds, default 15 seconds. Set it to 0 to stop at the trigger.
+
+Example: with 30 seconds before and 15 seconds after, saying "clip that" gives one 45-second clip: the 30 seconds before you said it and the 15 seconds after.
+
+- **Clip forward applies to** voice commands and detected sounds such as laughter.
+- **Pressing F9, a controller button or Save clip on its own saves right away** with only the time before the press. If a "clip this?" popup is already open, pressing F9 accepts that clip, including its time after the moment.
+- "Last 30 seconds" in titles and videos is only the default, not a limit.
+
+## Common Misunderstandings
+- **Clip it! must already be running.** It cannot recover something that happened before it was opened or while it was paused. If capture just started, a clip only goes back that far.
+- **It does not save everything.** Recent footage is held temporarily and thrown away unless a clip is saved.
+- **It does not send what you say anywhere.** Voice commands are matched on your PC, and audio is only kept if it is part of a clip or recording you save. Your mic is only in a clip if you include it, and it can be left out of saved clips.
+- **Automatic reaction clipping can ask first.** By default a detected laugh shows a popup asking whether to save. Turn on **Auto-save detected sounds** to save without asking. Laughter is on by default; cheering, shouting, screaming and gasping are optional.
+- **By default only your own mic triggers sound detection,** not game audio or friends in voice chat. You can turn those sources on.
+- **It works with any game and the desktop,** not only supported titles. Game-Only mode limits it to games you choose.
+- **It pauses for protected apps** that block screen recording, such as Netflix.
+- **Windows 10 and 11 only.** There is no macOS, Linux, console or mobile version.
+- **It is not a streaming or video hosting service.** Clips are files on your PC (by default in Documents, in a folder named "Clip it! Clips") that you share yourself.
+
 ## Core Features
-- **Instant replay buffer (adjustable length):** Save the last 30 seconds by default, or set anywhere from 5 seconds to 6 minutes before the moment, plus up to 60 seconds after it. Trigger it using a keyboard hotkey (default **F9**) or a controller/gamepad button.
+- **Instant replay buffer (adjustable length):** Save the last 30 seconds by default, or anywhere from 5 seconds to 6 minutes before the moment. Press a keyboard hotkey (default **F9**), use a controller button, or say a voice command.
+- **Clip forward (keep recording after the moment):** Optionally include what happens next, from 0 to 60 seconds (default 15). See "How Clip Length Works" above.
 - **Hands-free offline voice commands:** Built-in local speech recognition lets you say **"clip that"**, **"clip it"**, **"save a clip"**, **"screenshot this"**, or custom phrases. Say **"don't clip"** or **"cancel clip"** to dismiss a popup. Phrase boosting helps commands trigger over loud game audio.
 - **Light voice mode (Labs):** Optional smaller custom-trained model that cuts voice RAM roughly in half (58 MB active RAM including 1080p60 recording).
-- **Automatic laugh & reaction detection:** Bundled local audio detection (CED-Small) automatically clips laughter, cheering, shouting, screaming, and gasping on your mic or voice chat. Per-game sensitivity and source tuning supported.
+- **Automatic laugh & reaction detection:** Bundled local audio detection (CED-Small) can clip laughter, cheering, shouting, screaming, and gasping on your mic or voice chat, either automatically or after asking you. Per-game sensitivity and source tuning supported.
 - **Full-session recording:** Start and stop full-length recordings anytime while still clipping highlights. Supports desktop-only or Game-Only capture modes.
 - **Multi-source audio:** Captures mic, game audio, and Discord/voice chat via WASAPI loopback. Optional setting to exclude your own mic from saved clips while still listening for triggers.
 - **Screenshots with annotation:** Capture screenshots hands-free or by hotkey, then draw and annotate directly on them.
@@ -82,17 +105,18 @@ Results will vary with hardware, resolution, encoder choice, and game activity.
 | Feature | Clip it! | Medal.tv | OBS Replay Buffer | NVIDIA ShadowPlay |
 | --- | --- | --- | --- | --- |
 | Open source (MIT) | Yes | No | Yes | No |
-| Account required | No | Yes | No | Yes (NVIDIA app) |
+| Account required | No | Yes | No | No (optional NVIDIA login) |
 | Ads / cloud upsells | No | Yes | No | No |
 | Typical active RAM | 30 to 112 MB | ~1.3 GB (measured) | Varies by scene | Higher background suite |
-| Offline voice commands ("clip that") | Yes (built-in) | No | Plugin required | No |
-| Auto laugh/cheer clipping | Yes (built-in) | No | Plugin required | No |
+| Voice commands ("clip that") | Yes (built-in, fully offline) | Yes | Plugin required | No |
+| Auto laugh/scream clipping | Yes (built-in, fully offline) | Yes | Plugin required | No |
 | Built-in clip editor + Discord 20 MB shrink | Yes | Yes | No | Basic |
 | Works on NVIDIA, AMD, and Intel GPUs | Yes | Yes | Yes | NVIDIA only |
 
 ## FAQ (Common Questions)
 - **What is the lightest free game clipping app for Windows 10/11?** Clip it! is a native Rust clipping app using about 30 MB active RAM for 1080p60 recording (12 MB paused, 58 MB with Light voice mode, 112 MB with full voice + sound detection) and 0.1% to 0.3% average CPU.
-- **Does Clip it! only save the last 30 seconds?** No. 30 seconds is the default and the example used in titles and videos. In **Settings > Recording** you can keep anywhere from 5 seconds to 6 minutes before the moment, and up to 60 seconds after it. For longer footage, use full-session recording.
+- **Does Clip it! only save the last 30 seconds?** No, that is just the default. You can keep 5 seconds to 6 minutes before the moment. For longer footage, use full-session recording.
+- **Can it also record what happens after I trigger a clip?** Yes, up to 60 seconds, when you use a voice command or sound detection. F9 and controller buttons save immediately without it.
 - **Does Clip it! require an account or upload clips to the cloud?** No. Clips and screenshots stay in the local folder you choose. No login, no ads, and no telemetry.
 - **Does voice recognition or laugh detection send audio to the internet?** No. Both run 100% locally on your PC using bundled offline AI models.
 - **Which GPUs are supported?** DirectX 11 GPUs with hardware H.264/AV1 encoding (NVIDIA, AMD, or Intel).
