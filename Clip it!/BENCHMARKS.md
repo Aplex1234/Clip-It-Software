@@ -156,7 +156,7 @@
 | 2026-12-14 | **Clip it! v2.21.0** | **139.55 MiB** *(7.78 MiB exe, +19.6 MiB FFmpeg)* | — | — | **446.5 MiB** *(live 1080p AV1+AI)* | **0.521%** *(live all-in)* | **16.70 ms** | Pre-overhaul baseline: bundled FFmpeg editor, 6-min lookback, high-FPS capture, multi-format video |
 | 2026-12-14 | **Clip it! v2.23.0** | — | — | **21–26 MiB** *(paused)* / **70–107 MiB** *(1080p30)* / **93–99 MiB** *(1080p60)* | — | **0.44%–0.75%** *(1080p60 tray)* | — | Major performance overhaul: silence-gated voice AI, shared `Arc<Settings>`, GPU capture optimizations, cached Library & storage worker |
 | 2026-12-16 | **Clip it! v2.26.0 (Dev)** | — | — | **72.3 MB** *(Light voice, laughs off)* / **~110 MB** *(Light voice + laughs on)* | — | **0%** *(Task Manager, 6.0% GPU)* | — | Labs **Light voice mode** (3.3M Keyword Spotter vs 65.7M full ASR): **-84% RAM vs v2.21**, inside NVIDIA ShadowPlay's range while keeping live voice clipping |
-| 2026-12-27 | **Clip it! v2.37.0** | — | **38 ms** | **41 MiB** *(1080p60, 30 s)* / **452 MiB** *(busy 6 min)* | **53 MiB** *(recording)* / **74 MiB** *(new look)* | — | — | Lossless sound packing in the replay buffer: -22% RAM at 6 minutes, -23% in the tray vs v2.35. Excluded mic no longer buffered. New look is a Labs option |
+| 2026-12-27 | **Clip it! v2.40.0** | — | **38 ms** | **41 MiB** *(1080p60, 30 s)* / **452 MiB** *(busy 6 min)* | **53 MiB** *(recording)* / **74 MiB** *(new look)* | — | — | Lossless sound packing in the replay buffer: -22% RAM at 6 minutes, -23% in the tray vs v2.35. Excluded mic no longer buffered. New look is a Labs option |
 
 ---
 
@@ -233,7 +233,7 @@
 
 ---
 
-## 8. v2.35 vs v2.37, and the 6-minute buffer (2026-12-27)
+## 8. v2.35 vs v2.40, and the 6-minute buffer (2026-12-27)
 
 > **Build:** `--release` with the isolated test profile. 1080p60 H.264 at 8 Mbps, mic plus PC audio, sound and voice detection off, NVIDIA encoder. Memory is private working set (active) and private bytes (reserved), in MiB.
 
@@ -294,7 +294,7 @@ Default 8 Mbps, `dev-fast` build. Someone may have been talking during these run
 
 ## 9. Clip it! vs Medal (2026-12-27)
 
-> **Setup:** same PC (Windows 11, Ryzen 5 5500, RTX 4060, 16 GB), one after the other, one run each. Both in the tray, set to 1080p60 H.264 at 10 Mbps with mic and PC audio, same constantly moving test picture, almost no sound playing, voice and sound detection off. Clip it! is a v2.37 build from before release. Medal is all 8 of its processes added together.
+> **Setup:** same PC (Windows 11, Ryzen 5 5500, RTX 4060, 16 GB), one after the other, one run each. Both in the tray, set to 1080p60 H.264 at 10 Mbps with mic and PC audio, same constantly moving test picture, almost no sound playing, voice and sound detection off. Clip it! is a v2.40 build from before release. Medal is all 8 of its processes added together.
 
 | Metric | Clip it!, 30 s | Medal, 30 s | Clip it!, 6 min | Medal, 6 min |
 | :--- | ---: | ---: | ---: | ---: |

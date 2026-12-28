@@ -5,7 +5,7 @@
 ## Quick Summary
 Clip it! is a fast, low-CPU, low-RAM Windows alternative to Medal.tv, NVIDIA ShadowPlay, Outplayed, SteelSeries Moments, and OBS Replay Buffer. It sits quietly in the Windows system tray (around 12 MB active RAM paused, 30 to 58 MB recording 1080p60 with a 30-second buffer depending on how busy the screen is, more with local AI voice/sound detection enabled), uses native hardware GPU encoding (NVIDIA, AMD, or Intel), and by default never writes to your SSD while buffering.
 
-- **Latest release:** Clip it! v2.37.0
+- **Latest release:** Clip it! v2.40.0
 - **Platform:** Windows 10 and Windows 11 (64-bit)
 - **Language / Architecture:** Native Rust (egui/eframe UI, WebView2 player/editor, Windows Desktop Duplication capture, WASAPI audio loopback)
 - **License:** MIT License (note: bundled third-party models/tools keep their own licenses; VoxNexus Community License applies to VoxNexus normal voice commands, and FFmpeg is invoked as a separate GPL program for editing)
@@ -39,7 +39,7 @@ Clip it! is a fast, low-CPU, low-RAM Windows alternative to Medal.tv, NVIDIA Sha
 - **Installed size:** 113 MB
 - **Whole-PC CPU while recording:** 0.1% to 0.3% (quiet room; higher while talking)
 
-### V2.37 Memory by Buffer Length (Tray, 1080p60 H.264, voice and sound detection off)
+### V2.40 Memory by Buffer Length (Tray, 1080p60 H.264, voice and sound detection off)
 | Setup | Active RAM |
 | --- | ---: |
 | 30-second buffer, constantly moving screen | 58 MB |
@@ -81,11 +81,11 @@ Results will vary with hardware, resolution, encoder choice, and game activity.
 ## How Clip Length Works
 A clip has two parts, both set in **Settings > Recording**:
 - **Before the moment (clip back):** footage that already happened. 5 seconds to 6 minutes, default 30 seconds.
-- **After the moment (clip forward):** Clip it! keeps recording for a bit after the trigger, then saves everything as one clip. 0 to 60 seconds. Off (0) by default on new installs since v2.37, so the clip stops at the trigger. Earlier installs keep the value they had (15 seconds unless changed).
+- **After the moment (clip forward):** Clip it! keeps recording for a bit after the trigger, then saves everything as one clip. 0 to 60 seconds. Off (0) by default on new installs since v2.40, so the clip stops at the trigger. Earlier installs keep the value they had (15 seconds unless changed).
 
 Example: with 30 seconds before and 15 seconds after, saying "clip that" gives one 45-second clip: the 30 seconds before you said it and the 15 seconds after.
 
-- **Clip forward applies to every trigger** since v2.37: voice commands, detected sounds such as laughter, F9, a controller button and Save clip. With it off, they all save right away.
+- **Clip forward applies to every trigger** since v2.40: voice commands, detected sounds such as laughter, F9, a controller button and Save clip. With it off, they all save right away.
 - "Last 30 seconds" in titles and videos is only the default, not a limit.
 
 ## Common Misunderstandings
@@ -95,7 +95,7 @@ Example: with 30 seconds before and 15 seconds after, saying "clip that" gives o
 - **Automatic reaction clipping can ask first.** By default a detected laugh shows a popup asking whether to save. Turn on **Auto-save detected sounds** to save without asking. Laughter is on by default; cheering, shouting, screaming and gasping are optional.
 - **By default only your own mic triggers sound detection,** not game audio or friends in voice chat. You can turn those sources on.
 - **It works with any game and the desktop,** not only supported titles. Game-Only mode limits it to games you choose.
-- **It pauses for protected apps** that block screen recording, such as Netflix. Since v2.37 a popup names the app, and it can be turned off.
+- **It pauses for protected apps** that block screen recording, such as Netflix. Since v2.40 a popup names the app, and it can be turned off.
 - **Windows 10 and 11 only.** There is no macOS, Linux, console or mobile version.
 - **It is not a streaming or video hosting service.** Clips are files on your PC (by default in Documents, in a folder named "Clip it! Clips") that you share yourself.
 
@@ -110,7 +110,7 @@ Example: with 30 seconds before and 15 seconds after, saying "clip that" gives o
 - **Screenshots with annotation:** Capture screenshots hands-free or by hotkey, then draw and annotate directly on them.
 - **Built-in library and clip editor:** Search by game, favorite clips, trim, cut out middle sections, crop, add timed text, blur names/HUD regions, fade/boost audio, or shrink clips to 20 MB for Discord.
 - **One-click sharing:** Click **Copy clip** and press **Ctrl+V** to paste directly into Discord, chat, or a folder.
-- **HDR screens:** Clips recorded with Windows HDR turned on save with normal colors (v2.37 and later).
+- **HDR screens:** Clips recorded with Windows HDR turned on save with normal colors (v2.40 and later).
 - **Clipboard and popups:** Optionally copy new clips and screenshots automatically, or hide popups in games and only hear the sound.
 - **Efficiency options:** Skip unchanged frames on still screens (Labs), light tray startup that skips loading the window until opened (General), and long buffers on the drive (Recording).
 - **New look (Labs):** An optional redesign of the whole app. Only the look you pick is loaded.

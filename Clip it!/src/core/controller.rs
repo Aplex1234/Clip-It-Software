@@ -4839,6 +4839,7 @@ mod tests {
         _guard: parking_lot::MutexGuard<'static, ()>,
         _dir: tempfile::TempDir,
         prev: Option<std::ffi::OsString>,
+        feed: Vec<(&'static str, std::ffi::OsString)>,
     }
 
     impl ScopedAppData {
@@ -4847,10 +4848,20 @@ mod tests {
             let dir = tempdir().unwrap();
             let prev = std::env::var_os("APPDATA");
             std::env::set_var("APPDATA", dir.path());
+            // The release build sets CLIP_IT_REPO, which would win over a test's own update feed.
+            let feed = ["CLIP_IT_UPDATE_MANIFEST", "CLIP_IT_FEED_URL", "CLIP_IT_REPO"]
+                .into_iter()
+                .filter_map(|name| {
+                    let value = std::env::var_os(name)?;
+                    std::env::remove_var(name);
+                    Some((name, value))
+                })
+                .collect();
             Self {
                 _guard: guard,
                 _dir: dir,
                 prev,
+                feed,
             }
         }
     }
@@ -4860,6 +4871,9 @@ mod tests {
             match &self.prev {
                 Some(v) => std::env::set_var("APPDATA", v),
                 None => std::env::remove_var("APPDATA"),
+            }
+            for (name, value) in &self.feed {
+                std::env::set_var(name, value);
             }
         }
     }
