@@ -13,7 +13,6 @@
 <p>
   <a href="https://github.com/Aplex1234/Clip-It-Software/releases"><img alt="Total downloads" src="https://img.shields.io/github/downloads/Aplex1234/Clip-It-Software/total?style=flat-square&amp;labelColor=18181b&amp;color=ffb787&amp;label=Downloads"></a>
   <a href="https://github.com/Aplex1234/Clip-It-Software/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Aplex1234/Clip-It-Software?style=flat-square&amp;labelColor=18181b&amp;color=ffb787&amp;label=Release"></a>
-  <a href="https://github.com/Aplex1234/Clip-It-Software/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/Aplex1234/Clip-It-Software?style=flat-square&amp;labelColor=18181b&amp;color=ffb787&amp;label=Stars"></a>
   <a href="https://github.com/Aplex1234/Clip-It-Software/releases/latest"><img alt="Platform: Windows 10 and 11" src="https://img.shields.io/badge/Platform-Windows%2010%20%26%2011-52525b?style=flat-square&amp;labelColor=18181b&amp;color=52525b&amp;label=Platform"></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/github/license/Aplex1234/Clip-It-Software?style=flat-square&amp;labelColor=18181b&amp;color=52525b&amp;label=License"></a>
   <a href="https://rustyard.store/apps/clip-it/"><img alt="Listed on Rustyard" src="https://rustyard.store/badge.svg"></a>
