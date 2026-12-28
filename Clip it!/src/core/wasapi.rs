@@ -1,7 +1,6 @@
 //! Native Windows event-driven WASAPI audio capture (microphone + speaker loopback)
 //! and WASAPI playback (for notification chimes).
 //!
-//! Replaces Python's `soundcard` library and its 1,000 Hz polling / format monkey-patches.
 
 use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -218,7 +217,7 @@ impl Drop for OwnedEvent {
     }
 }
 
-/// Active event-driven WASAPI capture stream delivering interleaved f32 frames at 48 kHz.
+/// Whether Clip it!'s own sounds are kept out of the PC audio being recorded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LoopbackExclusionState {
     #[default]
@@ -366,7 +365,7 @@ impl WasapiCapture {
                             if let Ok(capture) = client.GetService::<IAudioCaptureClient>() {
                                 if client.Start().is_ok() {
                                     log::info!(
-                                        "loopback [{}]: process-exclusion active (Clip it! audio excluded)",
+                                        "[{}] process-exclusion active (Clip it! audio excluded)",
                                         info.name
                                     );
                                     return Ok(Self {

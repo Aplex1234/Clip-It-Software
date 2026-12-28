@@ -200,7 +200,7 @@ pub fn rms(samples: &[f32]) -> f32 {
     (sum_sq / samples.len() as f64).sqrt() as f32
 }
 
-/// Convert raw RMS (0..1) into a perceptual 0..1 meter bar value (matching Python `widgets.loudness`).
+/// Convert raw RMS (0..1) into a perceptual 0..1 meter bar value.
 pub fn loudness_meter(rms_val: f32) -> f32 {
     if rms_val <= 1e-6 {
         return 0.0;
@@ -443,6 +443,20 @@ impl Default for SourceTelemetry {
     }
 }
 
+impl SourceTelemetry {
+    /// A clean start that remembers an unsolved problem. A listener that keeps stalling would
+    /// otherwise look new after every restart and never be reported.
+    fn restarted(old: Option<&Self>) -> Self {
+        let Some(old) = old else { return Self::default() };
+        Self {
+            broken_since: old.broken_since,
+            stream_interruptions: old.stream_interruptions,
+            last_error: old.last_error.clone(),
+            ..Self::default()
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum EngineEvent {
     Laugh {
@@ -466,6 +480,7 @@ pub struct Engine {
     pub calibration: Mutex<Option<super::calibrate::CallSample>>,
     shared_tagger: Mutex<Option<Arc<Mutex<AudioTagger>>>>,
     loading_tagger: Mutex<()>,
+    tagger_failed: AtomicBool,
     tagger_generation: AtomicU64,
     gated: Arc<AtomicBool>,
     stalled_restarts: AtomicU64,
@@ -500,6 +515,7 @@ impl Engine {
             calibration: Mutex::new(None),
             shared_tagger: Mutex::new(None),
             loading_tagger: Mutex::new(()),
+            tagger_failed: AtomicBool::new(false),
             tagger_generation: AtomicU64::new(0),
             gated: Arc::new(AtomicBool::new(false)),
             stalled_restarts: AtomicU64::new(0),
@@ -533,6 +549,11 @@ impl Engine {
         self.stalled_restarts.load(Ordering::Relaxed)
     }
 
+    /// The last attempt to load the sound model failed, so no sound can be detected.
+    pub fn sound_model_failed(&self) -> bool {
+        self.tagger_failed.load(Ordering::Relaxed)
+    }
+
     /// Return the single shared CED AudioTagger instance, loading it once on demand.
     /// Sharing one instance across mic + speaker threads cuts model RAM usage in half.
     fn get_or_load_tagger(&self) -> Result<Option<Arc<Mutex<AudioTagger>>>> {
@@ -546,8 +567,9 @@ impl Engine {
         if let Some(existing) = self.shared_tagger.lock().as_ref() {
             return Ok(Some(Arc::clone(existing)));
         }
-        let (onnx, csv) = ced_model_paths()?;
-        let tagger = AudioTagger::new_ced(&onnx, &csv, 1, 527)?;
+        let loaded = ced_model_paths().and_then(|(onnx, csv)| AudioTagger::new_ced(&onnx, &csv, 1, 527));
+        self.tagger_failed.store(loaded.is_err(), Ordering::Relaxed);
+        let tagger = loaded?;
         let shared = Arc::new(Mutex::new(tagger));
         let mut slot = self.shared_tagger.lock();
         if self.is_gated() || generation != self.tagger_generation.load(Ordering::Acquire) {
@@ -638,9 +660,11 @@ impl Engine {
             if !threads.contains_key(&key) {
                 let stop = Arc::new(AtomicBool::new(false));
                 threads.insert(key.clone(), Arc::clone(&stop));
-                self.telemetry
-                    .write()
-                    .insert(key.clone(), SourceTelemetry::default());
+                {
+                    let mut map = self.telemetry.write();
+                    let fresh = SourceTelemetry::restarted(map.get(&key));
+                    map.insert(key.clone(), fresh);
+                }
                 let engine = Arc::clone(self);
                 static NEXT_LISTENER_ID: std::sync::atomic::AtomicUsize =
                     std::sync::atomic::AtomicUsize::new(1);
@@ -666,7 +690,7 @@ impl Engine {
         self.tagger_generation.fetch_add(1, Ordering::Release);
         let previous = self.shared_tagger.lock().take();
         if previous.is_some() {
-            log::info!("unloaded CED-Mini audio classifier");
+            log::info!("unloaded CED-Small audio classifier");
             super::winutil::trim_working_set();
         }
     }
@@ -833,12 +857,13 @@ impl Engine {
             if self.resting(&key) {
                 if let Some(t) = self.telemetry.write().get_mut(&key) {
                     t.alive = Instant::now();
+                    t.broken_since = None;
                     t.level = SourceLevel::Score(0.0);
                     t.heard = ("paused".to_string(), 0.0);
                     t.volume = 0.0;
                     t.scores.clear();
                 }
-                sleep_interruptible(&stop, Duration::from_millis(250));
+                super::winutil::sleep_interruptible(&stop, Duration::from_millis(250));
                 continue;
             }
             if let Some(t) = self.telemetry.write().get_mut(&key) {
@@ -867,7 +892,7 @@ impl Engine {
                                 t.exclusion_state = wasapi::LoopbackExclusionState::Standard;
                             }
                         }
-                        sleep_interruptible(&stop, Duration::from_secs(3));
+                        super::winutil::sleep_interruptible(&stop, Duration::from_secs(3));
                         continue;
                     }
                 };
@@ -1151,7 +1176,7 @@ impl Engine {
                                     t.last_error = Some(format!("{e:#}"));
                                 }
                             }
-                            sleep_interruptible(&stop, Duration::from_secs(2));
+                            super::winutil::sleep_interruptible(&stop, Duration::from_secs(2));
                             break;
                         }
                     };
@@ -1173,12 +1198,17 @@ impl Engine {
                         );
                         break;
                     }
-                    let (keep_secs, running) = {
+                    let (keep_secs, running, skip_mic) = {
                         let s = self.settings.read();
-                        (super::config::required_buffer_secs(&s), s.running)
+                        let skip_mic = !is_loopback && s.exclude_mic_from_clips;
+                        (super::config::required_buffer_secs(&s), s.running, skip_mic)
                     };
                     let gated = self.is_gated();
-                    if running && !gated {
+                    if skip_mic && !self.recorder.manual_mic.load(Ordering::Acquire) {
+                        // Clips will not contain the mic, so do not hold it in memory either.
+                        // Voice commands and sound detection use the live audio below.
+                        self.recorder.drop_excluded_mics();
+                    } else if running && !gated {
                         self.recorder
                             .feed(&key, &block, stream.channels, keep_secs, Some(stream.chunk_end(self.recorder.epoch())));
                     }
@@ -1242,16 +1272,6 @@ impl Engine {
                 self.voice.end_mic_session(session);
             }
         }
-    }
-}
-
-fn sleep_interruptible(stop: &AtomicBool, dur: Duration) {
-    let end = Instant::now() + dur;
-    while Instant::now() < end {
-        if stop.load(Ordering::Relaxed) {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -1412,6 +1432,40 @@ mod tests {
         assert_eq!(judge(&scores, "out:Headphones", &s).0, None);
         s.select_game(Some("Other"));
         assert_eq!(judge(&scores, "mic", &s).0.as_deref(), Some("laughter"));
+    }
+
+    #[test]
+    fn a_device_that_keeps_stalling_is_still_reported_after_a_restart() {
+        // This device doesn't exist, so the restarted listener can't recover.
+        let key = SourceKey::mic("Clip it! missing test microphone");
+        let settings = Settings {
+            running: true,
+            listen_mic: true,
+            mic_device: key.name.clone(),
+            outputs: None,
+            ..Settings::default()
+        };
+        let engine = Engine::new(
+            Arc::new(RwLock::new(settings.clone())),
+            Arc::new(RwLock::new(Arc::new(settings))),
+            crossbeam_channel::unbounded().0,
+            VoiceCommands::new(crossbeam_channel::unbounded().0),
+        );
+        engine.threads.lock().insert(key.clone(), Arc::new(AtomicBool::new(false)));
+        let since = now_unix() - 11.0;
+        engine.telemetry.write().insert(key.clone(), SourceTelemetry {
+            alive: Instant::now() - Duration::from_secs(9),
+            broken_since: Some(since),
+            stream_interruptions: 2,
+            ..Default::default()
+        });
+        assert_eq!(engine.restart_stalled(), vec![key.clone()]);
+        assert_eq!(engine.telemetry.read()[&key].broken_since, Some(since));
+        assert_eq!(engine.telemetry.read()[&key].stream_interruptions, 2);
+        assert_eq!(engine.problems(10.0), vec![key.clone()]);
+        // Turning everything off forgets the problem.
+        engine.stop_all();
+        assert!(SourceTelemetry::restarted(engine.telemetry.read().get(&key)).broken_since.is_none());
     }
 
     #[test]

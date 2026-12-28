@@ -21,12 +21,55 @@ use super::gamepad::{self, GamepadWatcher};
 use super::hotkey::{HotkeyEvent, HotkeyManager};
 use super::recorder::SourceKey;
 use super::sounds;
-use super::updater::{UpdateState, Updater};
+use super::updater::{ReleaseInfo, UpdateState, Updater, VerifiedStagedUpdate};
 use super::version;
 use super::video_recorder::VideoRecorder;
 use super::voice::{screenshot_enabled, wanted_phrases, VoiceCommands, VoiceHeard, VoiceKind};
 use super::wasapi::AudioDeviceList;
 use super::winutil::{self, AppWindow};
+
+/// A downloaded update the user chose to restart into. Its methods can take seconds
+/// (network, checksum, signature), so never call them while holding the controller lock.
+pub struct UpdateRestart {
+    path: String,
+    version: String,
+    staged: VerifiedStagedUpdate,
+    feed: version::UpdateFeedConfig,
+}
+
+pub enum UpdateCheck {
+    Ready,
+    Newer(ReleaseInfo),
+    Missing,
+    Invalid(String),
+}
+
+impl UpdateRestart {
+    /// Look for a newer release, then re-verify the downloaded package.
+    pub fn check(&self) -> UpdateCheck {
+        let info = &self.staged.info;
+        if let Some(newer) = super::updater::replacement_for(&self.feed, &self.version, info.is_installer, true) {
+            return UpdateCheck::Newer(newer);
+        }
+        let path = Path::new(&self.path);
+        if !path.is_file() {
+            return UpdateCheck::Missing;
+        }
+        match super::updater::verify_download(path, info) {
+            Ok(()) => UpdateCheck::Ready,
+            Err(e) => UpdateCheck::Invalid(e.to_string()),
+        }
+    }
+
+    /// Verify once more and hand over to the updater, which waits for this process to exit.
+    pub fn launch(&self) -> anyhow::Result<()> {
+        super::updater::spawn_verified_update_and_restart(
+            &self.path,
+            &self.staged.info,
+            self.staged.required_signer_thumbprint.as_deref(),
+        )
+    }
+}
 
 fn detects_moment(settings: &Settings, sound: &str) -> bool {
     if sound == "hype" {
@@ -129,7 +172,9 @@ impl AppStatus {
 /// How long a protected app must be gone before capture starts again.
 const BLOCK_RELEASE: Duration = Duration::from_secs(2);
 /// Minimum time between "Clipping paused" popups about the same app.
-const BLOCK_NOTICE_GAP: Duration = Duration::from_secs(300);
+const BLOCK_NOTICE_GAP: Duration = Duration::from_secs(600);
+/// An app that is only open for a moment gets no popup.
+const BLOCK_NOTICE_DELAY: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone)]
 struct ProtectedBlockState {
@@ -138,7 +183,6 @@ struct ProtectedBlockState {
     /// Last check that still found the app, so a page change can't flap capture.
     last_seen: Instant,
     foreground_at_block: Option<(u32, String)>,
-    notified: bool,
 }
 
 pub(crate) fn protected_warning_message(app_name: Option<&str>) -> String {
@@ -198,7 +242,16 @@ pub struct ToastState {
     pub laughing: bool,
     pub level: f32,
     pub is_test: bool,
+    /// Raised over a game while popups are off there.
+    pub quiet: bool,
     pub expires_at: Option<Instant>,
+}
+
+impl ToastState {
+    /// Problems and messages have no sound of their own, so they always show.
+    fn on_screen(&self) -> bool {
+        !self.quiet || matches!(self.mode, ToastMode::Failed | ToastMode::Info)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -221,11 +274,26 @@ struct VideoSaveResult {
     result: Result<Option<(String, u32)>, String>,
 }
 
+const SETTINGS_RETRY: Duration = Duration::from_secs(5);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ClipFailureKind {
     NoBuffer { is_video: bool },
     WriteError { is_video: bool },
     QueueFull,
+}
+
+impl ClipFailureKind {
+    /// Popup title and subtitle.
+    fn text(self) -> (&'static str, &'static str) {
+        match self {
+            Self::NoBuffer { is_video: true } => ("Clip didn't save", "No buffered video yet"),
+            Self::NoBuffer { is_video: false } => ("Clip didn't save", "No buffered audio yet"),
+            Self::WriteError { is_video: true } => ("Clip didn't save", "Couldn't write video file"),
+            Self::WriteError { is_video: false } => ("Clip didn't save", "Couldn't write audio file"),
+            Self::QueueFull => ("Clip couldn't be saved", "Too many clips waiting to finish. Check storage speed."),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -243,6 +311,10 @@ enum DeferredToast {
 
 fn detect_game_window(s: &Settings, window: &AppWindow) -> Option<GameEntry> {
     classify_window(s, window).0
+}
+
+fn over_game(s: &Settings, foreground: Option<&AppWindow>) -> bool {
+    foreground.is_some_and(|w| detect_game_window(s, w).is_some())
 }
 
 fn classify_window(s: &Settings, window: &AppWindow) -> (Option<GameEntry>, &'static str) {
@@ -510,6 +582,7 @@ pub struct Controller {
     pub toast: Option<ToastState>,
     deferred_toasts: VecDeque<DeferredToast>,
     clipped: Option<ClippedNotice>,
+    clip_copy: Option<std::thread::JoinHandle<bool>>,
     /// When a voice clip with nothing left to record was accepted. It has had no popup or sound yet.
     instant_clip: Option<Instant>,
     next_toast_id: u64,
@@ -518,14 +591,21 @@ pub struct Controller {
     forward_clips: Vec<PendingForwardClip>,
     moment: Option<Moment>,
     last_prompt_unix: f64,
+    /// Counts clip shortcut presses, so the key on Home can move with the real one.
+    pub hotkey_presses: u32,
     cancel_window: Option<CancelWindow>,
     cancelled_commits: HashSet<u64>,
+    /// A cancelled clip Windows wouldn't recycle, and when. It stays in the Library.
+    kept_clip: Option<(u64, String)>,
     next_commit: u64,
 
     pub game: Option<String>,
     protected_block: Option<ProtectedBlockState>,
     /// App named by the last "Clipping paused" popup, to avoid repeating it on every tab switch.
+    /// The last app a "Clipping paused" popup named, and when.
     block_notice: Option<(String, Instant)>,
+    /// When something began blocking capture, and how many popups that has had.
+    block_alert: Option<(Instant, u8)>,
     manual_blocked_app: Option<String>,
     last_clip_decision: Option<String>,
     last_gate_reason: Option<(String, &'static str)>,
@@ -533,6 +613,7 @@ pub struct Controller {
     pub pad_capture_until: Option<Instant>,
 
     settings_dirty_at: Option<Instant>,
+    settings_save_failed: bool,
     started_at: Instant,
     started_at_iso: String,
     last_game_check: Instant,
@@ -610,6 +691,10 @@ impl Controller {
             Arc::clone(&voice),
         );
         let video_recorder = VideoRecorder::new(engine.recorder.epoch(), &settings.read());
+        #[cfg(not(test))]
+        if let Some(folder) = super::video_recorder::spill::folder() {
+            super::video_recorder::spill::sweep(&folder);
+        }
         let hotkeys = HotkeyManager::start(hotkey_tx);
         let gamepad = GamepadWatcher::start(pad_tx);
         let updater = Updater::new(update_tx);
@@ -677,6 +762,7 @@ impl Controller {
             toast: None,
             deferred_toasts: VecDeque::new(),
             clipped: None,
+            clip_copy: None,
             instant_clip: None,
             next_toast_id: 1,
             next_history_id,
@@ -684,18 +770,22 @@ impl Controller {
             forward_clips: Vec::new(),
             moment: None,
             last_prompt_unix: 0.0,
+            hotkey_presses: 0,
             cancel_window: None,
             cancelled_commits: HashSet::new(),
+            kept_clip: None,
             next_commit: 1,
             game: None,
             protected_block: None,
             block_notice: None,
+            block_alert: None,
             manual_blocked_app: None,
             last_clip_decision: None,
             last_gate_reason: None,
             source_problems: Vec::new(),
             pad_capture_until: None,
             settings_dirty_at: None,
+            settings_save_failed: false,
             started_at: now,
             started_at_iso,
             last_game_check: now - Duration::from_secs(2),
@@ -955,6 +1045,7 @@ impl Controller {
             return;
         }
         let s = self.settings.read().clone();
+        self.video_recorder.set_drive_buffer(s.long_buffer_on_drive);
         let should_run = s.use_video_mode()
             && s.running
             && !self.engine.is_gated()
@@ -996,6 +1087,10 @@ impl Controller {
             consider(start_ts);
         }
         self.engine.recorder.set_retain_since(earliest);
+        // Also here, because an unplugged mic no longer delivers audio to the capture thread.
+        if self.settings.read().exclude_mic_from_clips {
+            self.engine.recorder.drop_excluded_mics();
+        }
         self.video_recorder.set_retain_since(earliest);
     }
 
@@ -1336,12 +1431,15 @@ impl Controller {
             || before.video_bitrate_mbps != after.video_bitrate_mbps
             || before.video_format != after.video_format
             || before.skip_unchanged_frames != after.skip_unchanged_frames
+            || before.long_buffer_on_drive != after.long_buffer_on_drive
             || before.video_capture_cursor != after.video_capture_cursor
             || before.audio_clip_length != after.audio_clip_length
         {
             self.sync_video_recorder();
         }
-        if before.audio_clip_length != after.audio_clip_length {
+        if before.audio_clip_length != after.audio_clip_length
+            || before.exclude_mic_from_clips != after.exclude_mic_from_clips
+        {
             self.sync_buffer_retention();
         }
         if before.tray_status_colors != after.tray_status_colors {
@@ -1530,6 +1628,7 @@ impl Controller {
         }
         self.deliver_deferred_toasts();
         self.deliver_clipped();
+        self.finish_clip_copy();
     }
 
     /// Wait outside the controller lock. Readiness leaves the event for tick().
@@ -1546,10 +1645,28 @@ impl Controller {
         }
     }
 
+    /// A full drive or a locked file must not lose the change. Keep trying and say so.
+    fn finish_settings_save(&mut self, result: std::io::Result<()>) {
+        match result {
+            Ok(()) => {
+                self.settings_dirty_at = None;
+                self.settings_save_failed = false;
+            }
+            Err(e) => {
+                if !self.settings_save_failed {
+                    log::warn!("Couldn't save settings, retrying: {e}");
+                }
+                self.settings_save_failed = true;
+                self.settings_dirty_at = Some(Instant::now() + SETTINGS_RETRY);
+            }
+        }
+    }
+
     pub fn can_idle_in_tray(&self) -> bool {
         !self.settings.read().running
             && self.toast.is_none()
             && self.clipped.is_none()
+            && self.clip_copy.is_none()
             && self.pad_capture_until.is_none()
             && self.settings_dirty_at.is_none()
             && self.history_writer.is_none()
@@ -1704,11 +1821,8 @@ impl Controller {
         // 12. Debounced settings save (400 ms)
         if let Some(dirty_at) = self.settings_dirty_at {
             if now.duration_since(dirty_at) >= Duration::from_millis(400) {
-                self.settings_dirty_at = None;
                 let s = self.settings.read().clone();
-                if let Err(e) = config::save(&s) {
-                    log::warn!("Couldn't save settings: {}", e);
-                }
+                self.finish_settings_save(config::save(&s));
             }
         }
 
@@ -1859,7 +1973,7 @@ impl Controller {
         }
         if need_save {
             let s = self.refresh_settings_snapshot();
-            let _ = config::save(&s);
+            self.finish_settings_save(config::save(&s));
         }
         self.devices = list;
         self.engine.sync();
@@ -1963,6 +2077,26 @@ impl Controller {
                     message: msg,
                 });
             }
+        }
+        if let Some((_, time)) = self.kept_clip.as_ref().filter(|(id, _)| self.history.iter().any(|e| e.runtime_id == *id)) {
+            checks.push(HealthCheck { key: "kept-clip", ok: Some(false),
+                message: format!("The clip you cancelled at {time} is still in your Library. Windows couldn't move it to the Recycle Bin.") });
+        }
+        if self.video_recorder.drive_buffer_failed() {
+            checks.push(HealthCheck { key: "drive-buffer", ok: Some(false),
+                message: "Couldn't keep the buffer on your drive, so it's back in RAM. Clips still save normally. Check that your Windows drive has more than 4 GB free.".into() });
+        }
+        if self.settings_save_failed {
+            checks.push(HealthCheck { key: "settings", ok: Some(false),
+                message: "Couldn't save your settings. Retrying automatically. Check that your drive isn't full.".into() });
+        }
+        if s.running && self.engine.sound_model_failed() {
+            checks.push(HealthCheck { key: "sound-model", ok: Some(false),
+                message: "Sound detection couldn't start, so laughter and other sounds won't be clipped. Restart Clip it!, or reinstall it if this keeps happening.".into() });
+        }
+        if s.running && self.voice.load_failed() {
+            checks.push(HealthCheck { key: "voice-model", ok: Some(false),
+                message: "Voice commands couldn't start. Restart Clip it!, or reinstall it if this keeps happening.".into() });
         }
         if self.recording_health.display_missing() && !checks.iter().any(|c| c.key == "video" && c.ok == Some(false)) {
             checks.push(HealthCheck { key: "display", ok: Some(false),
@@ -2076,6 +2210,9 @@ impl Controller {
             lines.extend(v.status.report(v.codec));
             lines.push(format!("  Buffer: {:.1} s, {:.1} MiB, {} packets, {} keyframes",
                 v.buffered_secs, v.buffer_mb, v.buffered_packets, v.buffered_keyframes));
+            if s.long_buffer_on_drive {
+                lines.push(format!("  On the drive: {:.1} MiB", v.drive_mb));
+            }
         }
 
         // Usage & session summary (computed on demand from clip history — zero background cost).
@@ -2087,9 +2224,8 @@ impl Controller {
         let mut sess_saved = 0usize;
         let mut sess_sound = 0usize;
         let mut sess_voice = 0usize;
-        let mut sess_manual = 0usize;
-        let mut sess_cancelled = 0usize;
-        let mut sess_dismissed = 0usize;
+        let mut sess_button = 0usize;
+        let mut sess_other = 0usize;
         let mut sess_failed = 0usize;
         for entry in &self.history {
             match entry.status.as_str() {
@@ -2112,16 +2248,15 @@ impl Controller {
                 match entry.status.as_str() {
                     "saved" => {
                         sess_saved += 1;
-                        if entry.source == "Voice" {
-                            sess_voice += 1;
-                        } else if entry.source == "Manual" || entry.source == "Edited copy" {
-                            sess_manual += 1;
-                        } else {
-                            sess_sound += 1;
+                        // "Your mic" is also the source of laughter, so go by what set it off.
+                        match entry.sound.as_str() {
+                            _ if entry.is_edited() || entry.is_imported() || entry.is_screenshot()
+                                || entry.is_manual_recording() => sess_other += 1,
+                            "hype" => sess_voice += 1,
+                            "button" => sess_button += 1,
+                            _ => sess_sound += 1,
                         }
                     }
-                    "cancelled" => sess_cancelled += 1,
-                    "dismissed" => sess_dismissed += 1,
                     "failed" => sess_failed += 1,
                     _ => {}
                 }
@@ -2138,8 +2273,8 @@ impl Controller {
             lib_saved, lib_favorites, lib_edited, lib_failed
         ));
         lines.push(format!(
-            "  This session: {} saved (sound={}, voice={}, manual={}), {} cancelled, {} dismissed, {} failed",
-            sess_saved, sess_sound, sess_voice, sess_manual, sess_cancelled, sess_dismissed, sess_failed
+            "  This session: {} saved (sound={}, voice={}, button={}, other={}), {} failed",
+            sess_saved, sess_sound, sess_voice, sess_button, sess_other, sess_failed
         ));
         if !top_games.is_empty() {
             let formatted: Vec<String> = top_games
@@ -2449,6 +2584,7 @@ impl Controller {
         let want_video = s.running && s.use_video_mode() && (!s.game_only || game.is_some());
         let check_protected = want_video || self.manual.is_some();
         let target_mon = check_protected.then(|| capture_monitor(&s)).flatten();
+        let mut block_seen = false;
         let next_block = if check_protected {
             let proactive = winutil::find_protected_app(target_mon);
             let runtime = self
@@ -2456,6 +2592,7 @@ impl Controller {
                 .as_ref()
                 .and_then(|m| m.video.take_capture_block())
                 .or_else(|| self.video_recorder.take_capture_block());
+            block_seen = proactive.is_some() || runtime.is_some();
             if let Some(app) = proactive {
                 let same_app = self
                     .protected_block
@@ -2469,7 +2606,6 @@ impl Controller {
                     foreground_at_block: prev
                         .and_then(|p| p.foreground_at_block.clone())
                         .or_else(|| foreground.as_ref().map(|f| (f.pid, f.exe.clone()))),
-                    notified: prev.is_some_and(|p| p.notified),
                     app: Some(app),
                 })
             } else if let Some(rt) = runtime {
@@ -2485,7 +2621,6 @@ impl Controller {
                     foreground_at_block: prev
                         .and_then(|p| p.foreground_at_block.clone())
                         .or_else(|| foreground.as_ref().map(|f| (f.pid, f.exe.clone()))),
-                    notified: prev.is_some_and(|p| p.notified),
                     app: rt.app,
                 })
             } else if let Some(existing) = self
@@ -2531,7 +2666,6 @@ impl Controller {
         let now_blocked = next_block.is_some();
         let block_changed = prev_blocked != now_blocked || prev_block_name != next_block_name;
 
-        let mut next_block = next_block;
         if now_blocked {
             if self.manual.is_some() {
                 let label = next_block_name
@@ -2541,31 +2675,15 @@ impl Controller {
                 self.stop_manual();
             }
             if !prev_blocked {
-                let label = next_block_name
-                    .as_deref()
-                    .unwrap_or("An open app");
-                // The label can be a window title, so the log only gets the program's file name.
+                // The app's name can be a window title, so the log only gets the program's file name.
                 let exe = next_block.as_ref().and_then(|b| b.app.as_ref()).map_or("an open app", |a| a.exe.as_str());
                 log::info!("Pausing clipping while {exe} prevents screen recording");
-                // Notify once if we were actively listening and not stopping a manual recording
-                // (manual stop shows its own notification).
-                if !self.engine.is_gated() && s.running && self.manual.is_none() {
-                    if let Some(b) = next_block.as_mut() {
-                        let repeated = self.block_notice.as_ref().is_some_and(|(name, at)| {
-                            name == label && at.elapsed() < BLOCK_NOTICE_GAP
-                        });
-                        if !b.notified && !repeated {
-                            b.notified = true;
-                            self.block_notice = Some((label.to_string(), Instant::now()));
-                            self.show_or_defer_info(
-                                "Clipping paused",
-                                &format!("{label} prevents screen recording."),
-                            );
-                        }
-                    }
-                }
+                // Only when this interrupted clipping. A stopped manual recording says so itself.
+                self.block_alert = (!self.engine.is_gated() && s.running && self.manual.is_none())
+                    .then(|| (Instant::now(), 0));
             }
         } else if prev_blocked {
+            self.block_alert = None;
             log::info!("Protected app cleared; resuming clipping");
             self.video_recorder.clear_block();
         }
@@ -2574,6 +2692,9 @@ impl Controller {
         if block_changed {
             self.tray_dirty = true;
         }
+        let leaving = !block_seen
+            && self.protected_block.as_ref().is_some_and(|b| b.last_seen.elapsed() < BLOCK_RELEASE);
+        self.notify_block(Instant::now(), leaving);
 
         let gated = s.running && ((s.game_only && game.is_none()) || now_blocked);
         let gated_changed = gated != self.engine.is_gated();
@@ -2607,6 +2728,43 @@ impl Controller {
                 self.sync_video_recorder();
                 self.sync_voice_model();
             }
+        }
+    }
+
+    fn blocking_app(&self) -> String {
+        self.protected_app_name().filter(|n| !n.is_empty()).unwrap_or("An open app").to_string()
+    }
+
+    /// One popup once a block has lasted a few seconds, and one reminder if it goes on.
+    /// `leaving` means the app is already gone and clipping is about to resume.
+    fn notify_block(&mut self, now: Instant, leaving: bool) {
+        let Some((since, shown)) = self.block_alert else { return };
+        if leaving || shown >= 2 || now.duration_since(since) < BLOCK_NOTICE_DELAY
+            || self.toast.is_some() || !self.settings.read().block_notice
+        {
+            return;
+        }
+        let app = self.blocking_app();
+        if self.block_notice.as_ref().is_some_and(|(name, at)| *name == app && now.duration_since(*at) < BLOCK_NOTICE_GAP) {
+            return;
+        }
+        self.show_info_for("Clipping paused", &format!("{app} is blocking Clip it! from recording."), Duration::from_secs(5));
+        self.block_notice = Some((app, now));
+        self.block_alert = Some((since, shown + 1));
+    }
+
+    /// Asking for a clip always gets an answer, even with the popups above turned off.
+    fn explain_blocked_clip(&mut self) {
+        if self.protected_block.is_none() || !self.settings.read().running || self.has_live_prompt() {
+            return;
+        }
+        let title = "Can't clip right now";
+        let shown = Duration::from_secs(4);
+        let subtitle = format!("{} is blocking Clip it! from recording.", self.blocking_app());
+        if let Some(t) = self.toast.as_mut().filter(|t| t.title == title && t.subtitle == subtitle) {
+            t.expires_at = Some(Instant::now() + shown);
+        } else {
+            self.show_info_for(title, &subtitle, shown);
         }
     }
 
@@ -2692,6 +2850,7 @@ impl Controller {
     }
 
     fn on_hotkey_pressed(&mut self) {
+        self.hotkey_presses = self.hotkey_presses.wrapping_add(1);
         let s = self.settings.read().clone();
         let has_popup = self
             .toast
@@ -2982,6 +3141,7 @@ impl Controller {
 
     pub fn clip_now(&mut self, label: &str, sound: &str, title: Option<&str>, force: bool) {
         if self.engine.is_gated() {
+            self.explain_blocked_clip();
             return;
         }
         let has_popup = self
@@ -3294,9 +3454,16 @@ impl Controller {
         if commit != 0 && self.cancelled_commits.remove(&commit) {
             self.instant_clip = None;
             // "Don't clip" arrived while this video was still being written.
-            if let Ok(Some((path, _))) = &result {
-                if let Err(e) = recycle_clip_file(path, winutil::move_to_recycle_bin) {
-                    log::warn!("Couldn't discard cancelled clip {path}: {e}");
+            if let Ok(Some((path, actual))) = &result {
+                if recycle_clip_file(path, winutil::move_to_recycle_bin).is_err() {
+                    if let Some(m) = moment.as_mut() {
+                        m.length = *actual;
+                    }
+                    self.record_history_for(moment, "saved", path);
+                    if let Some(id) = self.history.last().map(|e| e.runtime_id) {
+                        self.note_kept_clip(id);
+                    }
+                    self.show_or_defer_info("Clip was saved", "Couldn't move it to the Recycle Bin");
                 }
             }
             self.storage_cache.invalidate();
@@ -3318,6 +3485,9 @@ impl Controller {
                 let history_ok = self.record_history_for(moment, "saved", &path);
                 if !history_ok {
                     self.warn_history_save_failure(toast_id);
+                }
+                if self.settings.read().clip_clipboard {
+                    self.copy_new_clip(&path);
                 }
                 let saved_id = self.history.last().map(|e| e.runtime_id);
                 if !silent {
@@ -3362,6 +3532,31 @@ impl Controller {
                 }
                 self.apply_toast_failed(toast_id, ClipFailureKind::WriteError { is_video });
                 self.record_history_for(moment, "failed", "");
+            }
+        }
+    }
+
+    /// Another app can hold the clipboard, so never wait for it here. The newest clip always wins.
+    fn copy_new_clip(&mut self, path: &str) {
+        let earlier = self.clip_copy.take();
+        let path = std::path::PathBuf::from(path);
+        self.clip_copy = std::thread::Builder::new()
+            .name("clip-copy".into())
+            .spawn(move || {
+                if let Some(earlier) = earlier {
+                    let _ = earlier.join();
+                }
+                super::screenshot::copy_file(&path)
+                    .inspect_err(|e| log::warn!("Couldn't copy the new clip: {e:#}"))
+                    .is_ok()
+            })
+            .ok();
+    }
+
+    fn finish_clip_copy(&mut self) {
+        if let Some(copy) = self.clip_copy.take_if(|c| c.is_finished()) {
+            if !copy.join().unwrap_or(false) {
+                self.show_or_defer_info("Clip saved", "Couldn't copy it to the clipboard");
             }
         }
     }
@@ -3411,7 +3606,8 @@ impl Controller {
             .and_then(|m| m.game.clone())
             .unwrap_or_default();
 
-        let is_instant = matches!(sound_key.as_str(), "button" | "test");
+        // With capture off there is nothing left to record, so save what is buffered now.
+        let is_instant = sound_key == "test" || (sound_key == "button" && !s.running);
         let now_rec = self.engine.recorder.now_secs();
         let back = (s.audio_clip_length as f64).max(1.0);
         if !is_instant {
@@ -3703,6 +3899,55 @@ impl Controller {
         }
     }
 
+    /// The Library entry an edit may take over. None when it's gone or another entry uses the same file.
+    pub fn replaceable_clip(&self, id: u64) -> Option<HistoryEntry> {
+        let entry = self.history.iter().find(|e| e.runtime_id == id && e.is_kept() && !e.file.is_empty())?;
+        let shared = self.history.iter().any(|e| e.runtime_id != id && same_clip_path(&e.file, &entry.file));
+        (!shared).then(|| entry.clone())
+    }
+
+    /// Point the original's Library entry at its edited version. It keeps its place, title and heart.
+    pub fn register_replacement(&mut self, original: HistoryEntry, edited: &HistoryEntry, file: &Path) -> (HistoryEntry, bool) {
+        let id = original.runtime_id;
+        let path = file.to_string_lossy().into_owned();
+        let file_id = super::library_folder::file_id(file);
+        // A folder check during the swap may have listed the edited file as a new import.
+        self.history.retain(|e| {
+            e.runtime_id == id || !e.is_imported()
+                || !(same_clip_path(&e.file, &path) || same_clip_path(&e.file, &edited.file)
+                    || (file_id.is_some() && e.file_id == file_id))
+        });
+        self.thumb_cache.invalidate(&original.file);
+        self.wav_cache.invalidate(&original.file);
+        let pos = self.history.iter().position(|e| e.runtime_id == id).unwrap_or_else(|| {
+            let at = self.history.iter().position(|e| e.time > original.time).unwrap_or(self.history.len());
+            self.history.insert(at, original);
+            at
+        });
+        let entry = &mut self.history[pos];
+        if entry.is_imported() && entry.title.is_empty() {
+            entry.title = entry.display_title();
+        }
+        entry.file = path;
+        entry.file_id = file_id;
+        entry.length = edited.length;
+        entry.status = "saved".into();
+        // Edited clips are never cleaned up automatically.
+        entry.source = "Edited copy".into();
+        entry.cleanup = None;
+        let entry = entry.clone();
+        self.storage_cache.invalidate();
+        let saved = self.persist();
+        if saved {
+            self.mark_history_changed();
+        } else {
+            self.mark_history_save_failed(
+                "Original replaced, but clip history couldn't be updated. Retrying automatically.",
+            );
+        }
+        (entry, saved)
+    }
+
     pub fn assign_game(&mut self, ids: &[u64], name: &str) -> Result<(), String> {
         let name = name.trim();
         if name.chars().count() > 120 || name.chars().any(char::is_control) {
@@ -3926,6 +4171,16 @@ impl Controller {
         self.show_toast(ToastMode::Ask, "Test", &trig, true, None);
     }
 
+    /// What the popup window should show right now.
+    pub fn visible_toast(&self) -> Option<ToastState> {
+        self.toast.clone().filter(ToastState::on_screen)
+    }
+
+    fn quiet_now(&self) -> bool {
+        let s = self.settings.read();
+        s.quiet_in_games && over_game(&s, winutil::foreground_window().as_ref())
+    }
+
     fn show_toast(
         &mut self,
         mode: ToastMode,
@@ -3960,6 +4215,7 @@ impl Controller {
 
         let id = self.next_toast_id;
         self.next_toast_id += 1;
+        let quiet = !is_test && self.quiet_now();
         self.toast = Some(ToastState {
             entry_id: None,
             id,
@@ -3973,6 +4229,7 @@ impl Controller {
             laughing: false,
             level: 0.0,
             is_test,
+            quiet,
             expires_at,
         });
         self.toast_dirty = true;
@@ -4054,6 +4311,7 @@ impl Controller {
     }
 
     fn show_ack(&mut self, mode: ToastMode, title: &str, chime: bool) {
+        let quiet = self.quiet_now();
         let s = self.settings.read();
         let id = self.next_toast_id;
         self.next_toast_id += 1;
@@ -4070,6 +4328,7 @@ impl Controller {
             laughing: false,
             level: 0.0,
             is_test: false,
+            quiet,
             expires_at: Some(Instant::now() + Duration::from_secs(2)),
         });
         self.toast_dirty = true;
@@ -4098,9 +4357,15 @@ impl Controller {
             laughing: false,
             level: 0.0,
             is_test: true,
+            quiet: false,
             expires_at: Some(Instant::now() + shown),
         });
         self.toast_dirty = true;
+    }
+
+    /// The popup is easy to miss in a game, so the app also shows a warning until the clip is gone.
+    fn note_kept_clip(&mut self, id: u64) {
+        self.kept_clip = Some((id, Local::now().format("%-I:%M %p").to_string()));
     }
 
     fn show_or_defer_info(&mut self, title: &str, subtitle: &str) {
@@ -4124,24 +4389,7 @@ impl Controller {
 
     fn show_failed_toast(&mut self, kind: ClipFailureKind) {
         let secs = self.settings.read().popup_seconds.max(2) as u64;
-        let (title, subtitle) = match kind {
-            ClipFailureKind::NoBuffer { is_video: true } => {
-                ("Clip didn't save", "No buffered video yet")
-            }
-            ClipFailureKind::NoBuffer { is_video: false } => {
-                ("Clip didn't save", "No buffered audio yet")
-            }
-            ClipFailureKind::WriteError { is_video: true } => {
-                ("Clip didn't save", "Couldn't write video file")
-            }
-            ClipFailureKind::WriteError { is_video: false } => {
-                ("Clip didn't save", "Couldn't write audio file")
-            }
-            ClipFailureKind::QueueFull => (
-                "Clip couldn't be saved",
-                "Too many clips waiting to finish. Check storage speed.",
-            ),
-        };
+        let (title, subtitle) = kind.text();
         let expires_at = Some(Instant::now() + Duration::from_secs(secs));
         let id = self.next_toast_id;
         self.next_toast_id += 1;
@@ -4158,6 +4406,7 @@ impl Controller {
             laughing: false,
             level: 0.0,
             is_test: false,
+            quiet: false,
             expires_at,
         });
         self.toast_dirty = true;
@@ -4221,24 +4470,7 @@ impl Controller {
     fn apply_toast_failed(&mut self, toast_id: Option<u64>, kind: ClipFailureKind) {
         let instant = self.instant_clip.take().is_some();
         let secs = self.settings.read().popup_seconds.max(2) as u64;
-        let (title, subtitle) = match kind {
-            ClipFailureKind::NoBuffer { is_video: true } => {
-                ("Clip didn't save", "No buffered video yet")
-            }
-            ClipFailureKind::NoBuffer { is_video: false } => {
-                ("Clip didn't save", "No buffered audio yet")
-            }
-            ClipFailureKind::WriteError { is_video: true } => {
-                ("Clip didn't save", "Couldn't write video file")
-            }
-            ClipFailureKind::WriteError { is_video: false } => {
-                ("Clip didn't save", "Couldn't write audio file")
-            }
-            ClipFailureKind::QueueFull => (
-                "Clip couldn't be saved",
-                "Too many clips waiting to finish. Check storage speed.",
-            ),
-        };
+        let (title, subtitle) = kind.text();
         let expires_at = Some(Instant::now() + Duration::from_secs(secs));
 
         if let Some(t) = self.toast.as_mut() {
@@ -4326,6 +4558,7 @@ impl Controller {
                     } else {
                         log::warn!("Couldn't undo clip after voice command: {}", e);
                     }
+                    self.note_kept_clip(id);
                     self.show_info_for("Clip was saved", "Couldn't move it to the Recycle Bin", CANCEL_TOAST);
                     return;
                 }
@@ -4485,63 +4718,52 @@ impl Controller {
         self.restart_after_download.take().as_deref() == Some(ready)
     }
 
-    /// Apply a downloaded and verified (`ReadyToInstall`) update and request an immediate clean restart.
-    pub fn apply_update(&mut self) -> bool {
+    /// First step of restarting into a downloaded update. The slow steps belong to the returned
+    /// `UpdateRestart`, so the caller can run them without holding the controller lock.
+    pub fn begin_update_restart(&mut self) -> Option<UpdateRestart> {
         let UpdateState::ReadyToInstall { path, version, .. } = self.update_state.clone() else {
-            return false;
+            return None;
         };
-
         let Some(staged) = self.updater.verified_staged_for(&path) else {
             super::updater::startup::failure("manual install", &version, "Unverified staged package");
             log::warn!(
                 "Refusing to apply unverified update path {}; re-checking updates",
                 path
             );
-            self.update_state = UpdateState::Error {
-                manual: true,
-                message: "Staged update could not be verified. Please check for updates again."
-                    .to_string(),
-            };
-            self.tray_dirty = true;
-            return false;
+            self.update_failed("Staged update could not be verified. Please check for updates again.".into());
+            return None;
         };
+        Some(UpdateRestart { path, version, staged, feed: version::update_feed_config() })
+    }
 
-        let feed = version::update_feed_config();
-        if let Some(newer) = super::updater::replacement_for(
-            &feed, &version, staged.info.is_installer, true,
-        ) {
-            let next = newer.version.clone();
-            super::updater::startup::forget_pending(&version);
-            if self.updater.start_download(newer, feed) {
-                self.restart_after_download = Some(next.clone());
-                self.update_state = UpdateState::Downloading { version: next, progress: 0 };
-            } else {
-                self.update_state = UpdateState::Error {
-                    manual: true,
-                    message: "Couldn't start the newer update. Please check again.".into(),
-                };
+    /// Second step. True once everything is saved and the update may be launched.
+    pub fn approve_update_restart(&mut self, update: &UpdateRestart, check: UpdateCheck) -> bool {
+        match check {
+            UpdateCheck::Newer(newer) => {
+                let next = newer.version.clone();
+                super::updater::startup::forget_pending(&update.version);
+                if self.updater.start_download(newer, update.feed.clone()) {
+                    self.restart_after_download = Some(next.clone());
+                    self.update_state = UpdateState::Downloading { version: next, progress: 0 };
+                    self.tray_dirty = true;
+                } else {
+                    self.update_failed("Couldn't start the newer update. Please check again.".into());
+                }
+                return false;
             }
-            self.tray_dirty = true;
-            return false;
-        }
-
-        if !Path::new(&path).is_file() {
-            log::warn!("Downloaded update missing at {}; re-downloading", path);
-            self.updater.download_latest();
-            return false;
-        }
-
-        // Re-verify package integrity before flushing settings or releasing the mutex.
-        if let Err(e) = super::updater::verify_download(Path::new(&path), &staged.info) {
-            super::updater::startup::failure("manual verification", &version, &e.to_string());
-            log::warn!("Staged update failed pre-apply verification: {}", e);
-            let _ = std::fs::remove_file(&path);
-            self.update_state = UpdateState::Error {
-                manual: true,
-                message: format!("Update verification failed before restart: {}", e),
-            };
-            self.tray_dirty = true;
-            return false;
+            UpdateCheck::Missing => {
+                log::warn!("Downloaded update missing at {}; re-downloading", update.path);
+                self.updater.download_latest();
+                return false;
+            }
+            UpdateCheck::Invalid(e) => {
+                super::updater::startup::failure("manual verification", &update.version, &e);
+                log::warn!("Staged update failed pre-apply verification: {}", e);
+                let _ = std::fs::remove_file(&update.path);
+                self.update_failed(format!("Update verification failed before restart: {}", e));
+                return false;
+            }
+            UpdateCheck::Ready => {}
         }
 
         // Finish accepted forward saves and drain background video/history saves before restart.
@@ -4556,11 +4778,13 @@ impl Controller {
 
         // Release single-instance mutex so the updated instance can launch immediately.
         winutil::release_mutex();
-        match super::updater::spawn_verified_update_and_restart(
-            &path,
-            &staged.info,
-            staged.required_signer_thumbprint.as_deref(),
-        ) {
+        true
+    }
+
+    /// Last step. True when the updater has taken over and the app must quit.
+    pub fn finish_update_restart(&mut self, update: UpdateRestart, launched: anyhow::Result<()>) -> bool {
+        let version = update.version;
+        match launched {
             Ok(()) => {
                 super::updater::startup::record_install(&version);
                 log::info!("Applying update v{} and restarting", version);
@@ -4573,14 +4797,15 @@ impl Controller {
                 log::warn!("Couldn't start update apply: {}", e);
                 super::updater::startup::failure("manual install", &version, &e.to_string());
                 winutil::create_mutex(winutil::MUTEX_NAME);
-                self.update_state = UpdateState::Error {
-                    manual: true,
-                    message: e.to_string(),
-                };
-                self.tray_dirty = true;
+                self.update_failed(e.to_string());
                 false
             }
         }
+    }
+
+    fn update_failed(&mut self, message: String) {
+        self.update_state = UpdateState::Error { manual: true, message };
+        self.tray_dirty = true;
     }
 
     pub fn shutdown(&mut self) {
@@ -4743,6 +4968,43 @@ mod tests {
         ctrl.toast_action_tx.send(ToastAction::Close(id)).unwrap();
         ctrl.tick_preview_toast();
         assert!(ctrl.toast.is_none());
+    }
+
+    #[test]
+    fn replacement_keeps_the_library_entry_and_drops_a_stray_import() {
+        let _iso = ScopedAppData::new();
+        let tmp = tempdir().unwrap();
+        let file = tmp.path().join("clip.mp4");
+        std::fs::write(&file, b"original").unwrap();
+        let mut ctrl = Controller::new(Settings { running: false, ..Settings::default() });
+        ctrl.history.clear();
+        ctrl.record_history("saved", file.to_str().unwrap());
+        let id = ctrl.history[0].runtime_id;
+        ctrl.toggle_favorite(id).unwrap();
+        ctrl.rename_clip(id, "Best one").unwrap();
+        let original = ctrl.replaceable_clip(id).unwrap();
+        let old_id = original.file_id.clone();
+        std::fs::remove_file(&file).unwrap();
+        let made = tmp.path().join("clip - edited 1.mp4");
+        std::fs::write(&made, b"edited").unwrap();
+        let mut edited = original.clone();
+        edited.file = made.to_string_lossy().into_owned();
+        edited.length = 9;
+        let mut stray = edited.clone();
+        (stray.status, stray.runtime_id) = ("imported".into(), 900);
+        ctrl.history.push(stray);
+        std::fs::rename(&made, &file).unwrap();
+
+        // The entry survives even if a folder check dropped it during the swap.
+        ctrl.history.retain(|e| e.runtime_id != id);
+        let (entry, saved) = ctrl.register_replacement(original, &edited, &file);
+        assert!(saved && ctrl.history.len() == 1);
+        assert_eq!((entry.runtime_id, entry.length, entry.title.as_str()), (id, 9, "Best one"));
+        assert!(entry.favorite && entry.is_edited() && entry.cleanup.is_none());
+        assert!(entry.file_id.is_some() && entry.file_id != old_id);
+
+        ctrl.record_history("saved", file.to_str().unwrap());
+        assert!(ctrl.replaceable_clip(id).is_none(), "shared files are never replaced");
     }
 
     #[test]
@@ -4936,6 +5198,7 @@ mod tests {
                 .recorder
                 .feed(&mic, &block, 1, 30.0, Some(now - (19 - i) as f64 * 0.05));
         }
+        ctrl.mutate_settings(|s| s.audio_clip_forward = 0);
         ctrl.clip_now("Manual", "button", Some("Manual clip"), true);
         ctrl.drain_clip_queue();
         let saved = ctrl.history.last().expect("manual clip should be saved");
@@ -5149,6 +5412,23 @@ mod tests {
         ctrl.handle_save_outcome(true, "", m, true, None, Ok(Some((late.to_string_lossy().into(), 4))), false);
         assert!(ctrl.history.is_empty() && !late.exists() && ctrl.cancelled_commits.is_empty());
 
+        // 5. The same, but Windows won't recycle the file: it's listed, and the app says so.
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::write(&late, b"mp4").unwrap();
+        let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(&late).unwrap();
+        ctrl.cancelled_commits.insert(100);
+        prompt(&mut ctrl);
+        let mut m = ctrl.moment.take();
+        m.as_mut().unwrap().commit = 100;
+        ctrl.dismiss_toast();
+        ctrl.handle_save_outcome(true, "", m, true, None, Ok(Some((late.to_string_lossy().into(), 4))), false);
+        drop(lock);
+        assert_eq!(ctrl.toast.as_ref().unwrap().title, "Clip was saved");
+        assert!(late.exists() && ctrl.history.len() == 1 && ctrl.history[0].length == 4);
+        assert!(ctrl.health_checks().iter().any(|h| h.key == "kept-clip"));
+        ctrl.delete_clip(ctrl.history[0].runtime_id).unwrap();
+        assert!(!ctrl.health_checks().iter().any(|h| h.key == "kept-clip"));
+
         // Nothing left to undo: stop listening.
         ctrl.cancel_window = None;
         ctrl.sync_cancel_listening();
@@ -5219,9 +5499,90 @@ mod tests {
         ctrl.restart_after_download = Some("10.0.0".into());
         assert!(!ctrl.take_update_restart());
         // Injecting an arbitrary untracked ReadyToInstall path must be rejected without quitting
-        assert!(!ctrl.apply_update());
+        assert!(ctrl.begin_update_restart().is_none());
         assert!(!ctrl.quit_requested);
         assert!(matches!(ctrl.update_state, UpdateState::Error { .. }));
+    }
+
+    /// Answers one update check after `delay`, reporting `version` as the latest release.
+    fn slow_update_server(version: &str, delay: Duration) -> String {
+        use std::io::{Read, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/latest.json", server.local_addr().unwrap());
+        let body = serde_json::json!({
+            "channel": version::UPDATE_CHANNEL, "app_id": version::APP_ID, "version": version,
+            "assets": [{ "name": "ClipIt-Setup.exe", "kind": "installer", "size": 1, "sha256": "a".repeat(64),
+                "browser_download_url": url.replace("latest.json", "ClipIt-Setup.exe") }],
+        }).to_string();
+        std::thread::spawn(move || {
+            let (mut client, _) = server.accept().unwrap();
+            let _ = client.read(&mut [0; 4096]);
+            std::thread::sleep(delay);
+            let _ = write!(client, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        });
+        url
+    }
+
+    #[test]
+    fn restarting_to_update_never_holds_up_the_app() {
+        use crate::ui::{bridge::{AppBridge, ExitAction}, toast::ToastOverlay, tray::TrayController};
+        let _iso = ScopedAppData::new();
+        let updates = version::updates_dir();
+        std::fs::create_dir_all(&updates).unwrap();
+        let package = updates.join("ClipIt-Update-98.0.0.exe");
+
+        for (latest, quit) in [("98.0.0", false), ("99.0.0", false), ("98.0.0", true)] {
+            std::fs::write(&package, b"not the real update").unwrap();
+            let info = ReleaseInfo {
+                version: "98.0.0".into(), asset_name: "ClipIt-Setup.exe".into(), url: String::new(), size: 0,
+                page: String::new(), sha256: "b".repeat(64), is_installer: true, manual: true,
+            };
+            let mut ctrl = make_test_controller(Settings { running: false, ..Settings::default() });
+            ctrl.updater.stage_for_test(&package, info);
+            ctrl.update_state = UpdateState::ReadyToInstall {
+                startup_ready: false, path: package.display().to_string(), version: "98.0.0".into(),
+                page: String::new(), is_installer: true,
+            };
+            let feed = slow_update_server(latest, Duration::from_millis(1200));
+            std::fs::write(version::user_feed_config_path(), serde_json::json!({ "channel": version::UPDATE_CHANNEL, "feed_url": feed }).to_string()).unwrap();
+            assert!(matches!(version::update_feed_config(), version::UpdateFeedConfig::ManifestUrl { url, .. } if url == feed));
+
+            let toast = ToastOverlay::start(ctrl.toast_action_tx.clone());
+            let b = AppBridge::new(Arc::new(parking_lot::Mutex::new(ctrl)), toast, TrayController::preview(), true);
+            b.schedule_exit(ExitAction::Restart);
+            let worker = { let b = Arc::clone(&b); std::thread::spawn(move || b.exit_ready()) };
+
+            // The window asks for this lock on every frame, so a long wait here is a frozen app.
+            let started = Instant::now();
+            let mut longest = Duration::ZERO;
+            while !worker.is_finished() {
+                let asked = Instant::now();
+                drop(b.ctrl.lock());
+                longest = longest.max(asked.elapsed());
+                if quit && started.elapsed() > Duration::from_millis(300) && !b.is_quitting() {
+                    b.perform_shutdown();
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(started.elapsed() >= Duration::from_secs(1), "the slow check really ran");
+            assert!(longest < Duration::from_millis(500), "the app was stuck for {longest:?}");
+            assert!(!worker.join().unwrap(), "nothing to install, so the app stays open");
+
+            let c = b.ctrl.lock();
+            assert!(!c.quit_requested);
+            if quit {
+                assert!(package.is_file() && c.update_state.ready_version().is_some(), "quitting leaves the update for later");
+            } else if latest == "99.0.0" {
+                assert!(!b.exit_pending() && package.is_file());
+                assert_eq!(c.restart_after_download.as_deref(), Some("99.0.0"));
+                assert!(matches!(&c.update_state, UpdateState::Downloading { version, .. } if version == "99.0.0"));
+            } else {
+                assert!(!b.exit_pending() && !package.exists(), "a damaged download is removed");
+                assert!(matches!(&c.update_state, UpdateState::Error { message, .. } if message.contains("SHA-256")));
+            }
+            drop(c);
+            b.toast.stop();
+        }
     }
 
     #[test]
@@ -5234,6 +5595,30 @@ mod tests {
         assert!(ctrl.engine.wanted().is_empty());
         assert!(!ctrl.video_recorder.is_running());
         assert!(!ctrl.manual_active());
+    }
+
+    #[test]
+    fn excluding_an_unplugged_mic_frees_it_once_saves_finish() {
+        let _iso = ScopedAppData::new();
+        let mut ctrl = make_test_controller(Settings { running: false, ..Settings::default() });
+        let rec = Arc::clone(&ctrl.engine.recorder);
+        let mic = SourceKey::mic("Mic");
+        let buffered = || rec.buffered_range_for(0.0..1.0, true).is_some();
+        // The mic never delivers another block after this.
+        rec.feed(&mic, &vec![0.4; 2400], 1, 30.0, Some(1.0));
+        ctrl.mutate_settings(|s| s.exclude_mic_from_clips = true);
+        assert!(!buffered());
+
+        // While a save still needs it, it stays until that save is done.
+        ctrl.mutate_settings(|s| s.exclude_mic_from_clips = false);
+        rec.feed(&mic, &vec![0.4; 2400], 1, 30.0, Some(1.0));
+        ctrl.in_flight_save_pins.insert(7, 0.0);
+        ctrl.sync_buffer_retention();
+        ctrl.mutate_settings(|s| s.exclude_mic_from_clips = true);
+        assert!(buffered());
+        ctrl.in_flight_save_pins.remove(&7);
+        ctrl.sync_buffer_retention();
+        assert!(!buffered());
     }
 
     #[test]
@@ -5785,17 +6170,14 @@ mod tests {
 
         // Trigger a manual clip while first forward clip is waiting: must NOT drop it
         ctrl.clip_now("Hotkey", "button", Some("Audio clip"), false);
-        ctrl.drain_clip_queue();
-        assert_eq!(ctrl.forward_clips.len(), 1);
-        assert_eq!(ctrl.history.len(), 1);
-        assert_eq!(ctrl.history[0].status, "saved");
-
-        // Trigger a second forward voice clip: both forward clips remain queued
-        ctrl.clip_voice("Your mic", "hype");
         assert_eq!(ctrl.forward_clips.len(), 2);
+
+        // Trigger a second forward voice clip: every forward clip remains queued
+        ctrl.clip_voice("Your mic", "hype");
+        assert_eq!(ctrl.forward_clips.len(), 3);
         assert!(ctrl.has_unfinished_saves());
 
-        // Finalizing all saves persists both queued forward clips cleanly with unique files
+        // Finalizing all saves persists every queued forward clip cleanly with unique files
         ctrl.finish_saves();
         assert!(!ctrl.has_unfinished_saves());
         assert_eq!(ctrl.history.len(), 3);
@@ -6032,6 +6414,35 @@ mod tests {
     }
 
     #[test]
+    fn hotkey_controller_and_save_button_follow_the_after_setting() {
+        let _iso = ScopedAppData::new();
+        let dir = tempdir().unwrap();
+        for (label, force) in [("Hotkey", false), ("Controller", false), ("Manual", true)] {
+            let mut ctrl = voice_clip_controller(2, dir.path());
+            let pressed = ctrl.engine.recorder.now_secs();
+            ctrl.clip_now(label, "button", Some("Audio clip"), force);
+            ctrl.drain_clip_queue();
+            assert!(ctrl.history.is_empty(), "{label} must wait for the time after the press");
+            assert_eq!(pill(&ctrl), Some("Clipping"));
+            let fc = &ctrl.forward_clips[0];
+            assert!((fc.start_rec_ts - (pressed - 2.0)).abs() < 0.5);
+            assert!((fc.target_rec_ts - (pressed + 2.0)).abs() < 0.5);
+            save_next(&mut ctrl, saved("a.wav"));
+            assert_eq!(pill(&ctrl), Some("Clipped"));
+
+            // Zero seconds after, or capture turned off, still saves at once.
+            for (forward, running) in [(0, true), (2, false)] {
+                let mut ctrl = voice_clip_controller(forward, dir.path());
+                ctrl.settings.write().running = running;
+                ctrl.clip_now(label, "button", Some("Audio clip"), true);
+                assert!(ctrl.forward_clips.is_empty());
+                ctrl.drain_clip_queue();
+                assert_eq!(ctrl.history.len(), 1);
+            }
+        }
+    }
+
+    #[test]
     fn long_clip_hides_clipping_then_says_clipped() {
         let _iso = ScopedAppData::new();
         let dir = tempdir().unwrap();
@@ -6159,6 +6570,7 @@ mod tests {
         assert!(ctrl.toast.is_none());
 
         // The shortcut's larger popup opens too, but its close button only closes it.
+        ctrl.mutate_settings(|s| s.audio_clip_forward = 0);
         for (action, opens) in [(ToastAction::Open as fn(u64) -> ToastAction, true), (ToastAction::Close, false)] {
             ctrl.clip_now("Hotkey", "button", Some("Audio clip"), false);
             ctrl.drain_clip_queue();
@@ -6238,6 +6650,67 @@ mod tests {
             monitor,
             minimized: false,
         }
+    }
+
+    #[test]
+    fn popups_can_stay_off_over_games_only() {
+        let _iso = ScopedAppData::new();
+        let mut settings = Settings::default();
+        let game = app_window("game.exe", 1);
+        settings.track_game(GameEntry { exe: "game.exe".into(), name: "Game".into() });
+        assert!(over_game(&settings, Some(&game)));
+        assert!(!over_game(&settings, Some(&app_window("notes.exe", 1))));
+        assert!(!over_game(&settings, None));
+
+        let mut ctrl = make_test_controller(settings);
+        ctrl.show_toast(ToastMode::Ask, "Your mic", "laughter", false, None);
+        assert!(ctrl.visible_toast().is_some(), "off by default");
+        ctrl.toast.as_mut().unwrap().quiet = true;
+        assert!(ctrl.visible_toast().is_none());
+        assert!(ctrl.has_live_prompt(), "a hidden question can still be answered");
+        ctrl.toast.as_mut().unwrap().mode = ToastMode::Failed;
+        assert!(ctrl.visible_toast().is_some(), "a problem always shows");
+        ctrl.show_info("Recording started", "");
+        assert!(ctrl.visible_toast().is_some());
+    }
+
+    #[test]
+    fn a_clip_that_cannot_be_copied_says_so() {
+        let _iso = ScopedAppData::new();
+        let dir = tempdir().unwrap();
+        let mut ctrl = voice_clip_controller(2, dir.path());
+        ctrl.clip_voice("Your mic", "hype");
+        save_next(&mut ctrl, saved("a.wav"));
+        assert!(ctrl.clip_copy.is_none(), "off by default");
+        ctrl.dismiss_toast();
+
+        ctrl.clip_copy = Some(std::thread::spawn(|| false));
+        while !ctrl.clip_copy.as_ref().unwrap().is_finished() {
+            std::thread::yield_now();
+        }
+        ctrl.finish_clip_copy();
+        assert_eq!(pill(&ctrl), Some("Clip saved"));
+        assert!(ctrl.clip_copy.is_none());
+    }
+
+    #[test]
+    #[ignore = "replaces what is on the clipboard"]
+    fn new_clips_are_copied_as_files() {
+        let _iso = ScopedAppData::new();
+        let dir = tempdir().unwrap();
+        let mut ctrl = voice_clip_controller(2, dir.path());
+        ctrl.mutate_settings(|s| s.clip_clipboard = true);
+        for name in ["first.wav", "second.wav"] {
+            let file = dir.path().join(name);
+            std::fs::write(&file, b"clip").unwrap();
+            ctrl.clip_voice("Your mic", "hype");
+            save_next(&mut ctrl, saved(&file.to_string_lossy()));
+        }
+        if let Some(copy) = ctrl.clip_copy.take() {
+            assert!(copy.join().unwrap());
+        }
+        let copied = arboard::Clipboard::new().unwrap().get().file_list().unwrap();
+        assert!(copied.len() == 1 && copied[0].ends_with("second.wav"), "{copied:?}");
     }
 
     #[test]
@@ -7049,6 +7522,22 @@ mod tests {
     }
 
     #[test]
+    fn failed_settings_save_warns_and_retries() {
+        let _iso = ScopedAppData::new();
+        // Already picked, so the PC's device list arriving can't save early.
+        let mut ctrl = make_test_controller(Settings { outputs: Some(Vec::new()), ..Settings::default() });
+        let warned = |c: &Controller| c.health_checks().iter().any(|h| h.key == "settings");
+        ctrl.finish_settings_save(Err(std::io::ErrorKind::StorageFull.into()));
+        assert!(warned(&ctrl) && ctrl.settings_dirty_at.is_some());
+        // Still waiting for its next try.
+        ctrl.tick(false);
+        assert!(warned(&ctrl));
+        ctrl.settings_dirty_at = Instant::now().checked_sub(Duration::from_secs(1));
+        ctrl.tick(false);
+        assert!(!warned(&ctrl) && ctrl.settings_dirty_at.is_none());
+    }
+
+    #[test]
     fn delete_clip_preserves_file_and_history_when_recycle_fails() {
         let _iso = ScopedAppData::new();
         let dir = tempdir().unwrap();
@@ -7389,6 +7878,7 @@ mod tests {
         }
         ctrl.save_queue = Some(tx);
 
+        ctrl.mutate_settings(|s| s.audio_clip_forward = 0);
         ctrl.clip_now("Manual", "button", Some("Rapid"), true);
         let toast = ctrl.toast.as_ref().expect("queue-full failure toast");
         assert_eq!(toast.mode, ToastMode::Failed);
@@ -7399,6 +7889,64 @@ mod tests {
             .health_checks()
             .iter()
             .any(|c| c.key == "last" && c.message.contains("too many clips")));
+    }
+
+    #[test]
+    fn a_blocking_app_is_named_without_spamming_and_the_clip_key_always_answers() {
+        let _iso = ScopedAppData::new();
+        let mut ctrl = make_test_controller(Settings { running: false, hotkey: "f9".into(), ..Settings::default() });
+        ctrl.settings.write().running = true;
+        ctrl.refresh_settings_snapshot();
+        let block = |ctrl: &mut Controller| {
+            ctrl.video_recorder.set_capture_block_for_test(Some(crate::core::video_recorder::CaptureBlock {
+                app: Some(winutil::ProtectedApp {
+                    name: "Netflix".into(), hwnd: 0, pid: 4242, exe: "chrome.exe".into(), title: "Netflix".into(),
+                    monitor: 1, reason: winutil::ProtectedReason::DxgiBlocked,
+                }),
+                reason: "test".into(),
+            }));
+            ctrl.check_game(false);
+            assert_eq!(ctrl.status(), AppStatus::Blocked);
+        };
+        block(&mut ctrl);
+        assert!(ctrl.toast.is_none(), "nothing right away");
+        let start = ctrl.block_alert.expect("this interrupted clipping").0;
+        let at = |secs| start + Duration::from_secs(secs);
+        let popup = |ctrl: &mut Controller, secs, leaving| {
+            ctrl.notify_block(at(secs), leaving);
+            ctrl.toast.take().map(|t| t.subtitle)
+        };
+        let named = Some("Netflix is blocking Clip it! from recording.".to_string());
+        assert_eq!(popup(&mut ctrl, 2, false), None);
+        assert_eq!(popup(&mut ctrl, 4, true), None, "already closed");
+        ctrl.show_info("Something else", "");
+        assert_eq!(popup(&mut ctrl, 4, false), Some(String::new()), "waits its turn");
+        assert_eq!(popup(&mut ctrl, 5, false), named);
+        assert_eq!(popup(&mut ctrl, 300, false), None);
+        assert_eq!(popup(&mut ctrl, 606, false), named, "one reminder");
+        assert_eq!(popup(&mut ctrl, 5000, false), None, "and then quiet");
+
+        // Opening and closing the same app doesn't start over.
+        for secs in [700, 800, 900] {
+            ctrl.block_alert = Some((at(secs), 0));
+            assert_eq!(popup(&mut ctrl, secs + 60, false), None);
+        }
+        assert_eq!(popup(&mut ctrl, 1300, false), named);
+
+        ctrl.settings.write().block_notice = false;
+        ctrl.block_alert = Some((at(9000), 0));
+        assert_eq!(popup(&mut ctrl, 9010, false), None, "switched off");
+        ctrl.on_hotkey_pressed();
+        let first = ctrl.toast.clone().expect("the clip key always answers");
+        assert_eq!((first.title.as_str(), Some(first.subtitle)), ("Can't clip right now", named));
+        ctrl.on_hotkey_pressed();
+        assert_eq!(ctrl.toast.take().unwrap().id, first.id, "pressing again keeps the same popup");
+
+        ctrl.protected_block = None;
+        ctrl.on_hotkey_pressed();
+        assert!(ctrl.toast.is_none(), "waiting for a game stays quiet");
+        ctrl.video_recorder.stop();
+        ctrl.engine.stop_all();
     }
 
     #[test]
@@ -7423,7 +7971,6 @@ mod tests {
             since: Instant::now(),
             last_seen: Instant::now(),
             foreground_at_block: None,
-            notified: true,
         });
         ctrl.engine.set_gated(true);
         ctrl.sync_video_recorder();

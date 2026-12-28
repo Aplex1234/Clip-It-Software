@@ -1614,10 +1614,7 @@ impl Viewer {
         let mut copy = false;
         let busy = self.job.is_some();
         let screen = ctx.screen_rect().size();
-        let frame = egui::Frame::new()
-            .fill(col_card())
-            .stroke(Stroke::new(1_f32, col_line2()))
-            .corner_radius(14);
+        let frame = super::theme::dialog_frame(0).inner_margin(0);
         let modal = if self.editing {
             // Size from the original image, never the tool or crop, so nothing jumps while editing.
             let side = (screen.x * 0.24).clamp(248., 310.);
@@ -1648,7 +1645,11 @@ impl Viewer {
                     paint_icon_rotated(ui.painter(), Rect::from_center_size(rect.center(), Vec2::splat(18.)),
                         Icon::ArrowRight, col_t1(), std::f32::consts::PI);
                     close = back.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Back").clicked();
-                    ui.label(egui::RichText::new("Edit screenshot").strong().size(16.));
+                    if super::theme::fresh() {
+                        ui.label(super::theme::title(ui.ctx(), "Edit screenshot", 18., 16.));
+                    } else {
+                        ui.label(egui::RichText::new("Edit screenshot").strong().size(16.));
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let ready = !busy && self.preview.is_some() && self.crop.is_none();
                         save = ui
@@ -1704,7 +1705,11 @@ impl Viewer {
                         discard = self.discard_row(ui);
                         return;
                     }
-                    ui.strong("Screenshot");
+                    if super::theme::fresh() {
+                        ui.label(super::theme::title(ui.ctx(), "Screenshot", 18., 16.));
+                    } else {
+                        ui.strong("Screenshot");
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         close = close_button(ui, 30., "Close screenshot", col_t1()).clicked();
                         ui.add_enabled_ui(!busy && self.preview.is_some(), |ui| {

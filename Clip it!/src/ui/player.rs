@@ -1,5 +1,5 @@
 use super::bridge::AppBridge;
-use crate::core::{clips::HistoryEntry, config, edit, screenshot, version, winutil};
+use crate::core::{clips::HistoryEntry, config, controller::Controller, edit, screenshot, version, winutil};
 use crossbeam_channel::{Receiver, Sender};
 use eframe::egui;
 use parking_lot::Mutex;
@@ -58,6 +58,41 @@ pub(super) struct ExportResult {
     export_id: u64,
     success: bool,
     pub message: String,
+    /// The Library entry after its original was replaced.
+    replaced: Option<HistoryEntry>,
+}
+
+#[derive(serde::Deserialize)]
+struct SaveMode {
+    #[serde(default)]
+    replace: bool,
+}
+
+/// Put a finished edit where the original was. The original goes to the Recycle Bin first, and
+/// the edited file always survives under its own name if any step fails.
+fn replace_original(
+    ctrl: &Mutex<Controller>,
+    id: u64,
+    opened: &ClipIdentity,
+    edited: &HistoryEntry,
+    recycle: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<(HistoryEntry, bool), &'static str> {
+    let original = ctrl.lock().replaceable_clip(id).ok_or("The original isn't available to replace.")?;
+    let path = PathBuf::from(&original.file);
+    if !ClipIdentity::from_path(&path).is_ok_and(|now| opened.matches(&now)) {
+        return Err("The original changed while saving.");
+    }
+    recycle(&path).map_err(|err| {
+        log::warn!("Couldn't recycle a replaced clip: {err}");
+        "Couldn't move the original to the Recycle Bin."
+    })?;
+    let made = Path::new(&edited.file);
+    let mut dest = path.with_extension(made.extension().unwrap_or_default());
+    if let Err(err) = winutil::move_file_noclobber(made, &dest) {
+        log::warn!("Replaced clip keeps its edited file name: {err}");
+        dest = made.to_path_buf();
+    }
+    Ok(ctrl.lock().register_replacement(original, edited, &dest))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -538,8 +573,25 @@ impl SuspendedEditor {
         let Some(result) = result else {
             return false;
         };
+        if let Some(entry) = result.replaced {
+            self.show_replacement(entry, result.message);
+            return true;
+        }
         self.apply_completed_export(result.success, result.message);
         true
+    }
+
+    /// The clip being edited no longer exists, so start fresh on the version that took its place.
+    fn show_replacement(&mut self, entry: HistoryEntry, message: String) {
+        if let Ok(identity) = ClipIdentity::from_path(Path::new(&entry.file)) {
+            self.identity = identity;
+        }
+        self.entry = entry;
+        self.export_id = None;
+        self.pending_notice = Some(message);
+        (self.draft, self.history, self.peaks) = (None, None, None);
+        (self.playback_time, self.confirm_leave, self.restore_error) = (None, None, None);
+        self.dirty = false;
     }
 
     fn apply_completed_export(&mut self, success: bool, message: String) {
@@ -573,6 +625,8 @@ pub struct Player {
     pending_notice: Option<String>,
     suspend_stayed: bool,
     save_failed_during_suspend: bool,
+    /// Set once the open clip was replaced. The window then reopens on the new version.
+    replaced: Option<HistoryEntry>,
 }
 
 impl Drop for Player {
@@ -627,12 +681,30 @@ impl Media {
     }
 }
 
+/// The player's page. The new look adds its own styles on top.
+fn player_page(new_look: bool) -> String {
+    let page = include_str!("player.html");
+    if !new_look {
+        return page.to_owned();
+    }
+    page.replacen("<html lang=\"en\">", "<html lang=\"en\" class=\"new\">", 1)
+        .replacen("</style>", concat!(include_str!("player_new.css"), "</style>"), 1)
+}
+
 fn serve(media: &Media, req: Request<Vec<u8>>) -> anyhow::Result<Response<Vec<u8>>> {
     let res = Response::builder().header("Cache-Control", "no-store");
     if req.uri().path() == "/" {
         return Ok(res.header("Content-Type","text/html; charset=utf-8")
- .header("Content-Security-Policy","default-src 'none'; media-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'")
- .body(include_bytes!("player.html").to_vec())?);
+ .header("Content-Security-Policy","default-src 'none'; media-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src 'self'; connect-src 'self'")
+ .body(player_page(super::theme::fresh()).into_bytes())?);
+    }
+    let font: Option<&[u8]> = match req.uri().path() {
+        "/brand-600.ttf" => Some(include_bytes!("../../assets/onboarding/Manrope-SemiBold.ttf")),
+        "/brand-800.ttf" => Some(include_bytes!("../../assets/onboarding/Manrope-ExtraBold.ttf")),
+        _ => None,
+    };
+    if let Some(font) = font {
+        return Ok(res.header("Content-Type", "font/ttf").body(font.to_vec())?);
     }
     if req.uri().path() != "/media" {
         return Ok(res.status(404).body(vec![])?);
@@ -829,6 +901,7 @@ impl Player {
             pending_notice: None,
             suspend_stayed: false,
             save_failed_during_suspend: false,
+            replaced: None,
         })
     }
 
@@ -885,7 +958,21 @@ impl Player {
             pending_notice: suspended.pending_notice,
             suspend_stayed: false,
             save_failed_during_suspend: false,
+            replaced: None,
         })
+    }
+
+    pub fn was_replaced(&self) -> bool {
+        self.replaced.is_some()
+    }
+
+    pub fn take_replacement(&mut self) -> Option<(HistoryEntry, String)> {
+        Some((self.replaced.take()?, self.pending_notice.take().unwrap_or_default()))
+    }
+
+    /// Show a message once the page has loaded.
+    pub fn set_notice(&mut self, message: String) {
+        self.pending_notice = Some(message);
     }
 
     fn view(&self) -> &WebView {
@@ -1097,12 +1184,18 @@ impl Player {
         let export_id = NEXT_EXPORT_ID.fetch_add(1, Ordering::Relaxed);
         self.active_export = Some(export_id);
         let source = self.entry.clone();
+        let replace = source.in_library()
+            && serde_json::from_str::<SaveMode>(payload).is_ok_and(|mode| mode.replace);
+        let opened = self.media.identity.clone();
+        let replaced_files = bridge.replaced_files.clone();
         let ctrl = bridge.ctrl.clone();
         // Edits of a file from elsewhere on the PC belong with the other clips.
         let folder = (!source.in_library()).then(|| config::audio_clips_folder(&ctrl.lock().settings_arc()));
         let ctx = ctx.clone();
         let results = bridge.exports_done.clone();
         if let Err(message) = bridge.start_export(move || {
+            let id = source.runtime_id;
+            let mut replaced = None;
             let result = match folder {
                 Some(folder) => edit::export_into(source, settings, &folder),
                 None => edit::export(source, settings),
@@ -1111,7 +1204,21 @@ impl Player {
             let result = match result {
                 Ok(entry) => {
                     let path = entry.file.clone();
-                    if ctrl.lock().register_edit(entry) {
+                    let swap = replace.then(|| {
+                        replace_original(&ctrl, id, &opened, &entry, winutil::move_to_recycle_bin)
+                    });
+                    if let Some(Ok((new, saved))) = swap {
+                        replaced_files.lock().push(new.file.clone());
+                        replaced = Some(new);
+                        if saved {
+                            "Replaced the original. The old version is in the Recycle Bin.".to_string()
+                        } else {
+                            "Replaced the original, but could not update Library.".to_string()
+                        }
+                    } else if let Some(Err(reason)) = swap {
+                        ctrl.lock().register_edit(entry);
+                        format!("{reason} Your edit was saved as a new copy instead.")
+                    } else if ctrl.lock().register_edit(entry) {
                         "Saved a new copy in Library.".to_string()
                     } else {
                         format!("Saved to {path}, but could not update Library.")
@@ -1123,6 +1230,7 @@ impl Player {
                 export_id,
                 success,
                 message: result,
+                replaced,
             });
             ctx.request_repaint();
         }) {
@@ -1144,6 +1252,10 @@ impl Player {
         if let Some(result) = result {
             self.active_export = None;
             self.pending_notice = Some(result.message.clone());
+            if result.replaced.is_some() {
+                self.replaced = result.replaced;
+                return;
+            }
             apply_export_result_to_draft(&mut self.draft, &mut self.dirty, result.success);
             self.notify(&result.message);
             let _ = self
@@ -1267,7 +1379,7 @@ impl Player {
                 }
             }
         }
-        let suspended = SuspendedEditor {
+        let mut suspended = SuspendedEditor {
             entry: self.entry.clone(),
             identity: self.media.identity.clone(),
             full: self.full,
@@ -1282,6 +1394,10 @@ impl Player {
             pending_notice: self.pending_notice.take(),
             restore_error: None,
         };
+        if let Some(entry) = self.replaced.take() {
+            let message = suspended.pending_notice.take().unwrap_or_default();
+            suspended.show_replacement(entry, message);
+        }
         drop(self);
         suspended
     }
@@ -1305,6 +1421,7 @@ impl Player {
                         "format": Path::new(&self.entry.file).extension().unwrap_or_default().to_string_lossy().to_ascii_uppercase(),
                         "startEditing": self.start_editing,
                         "favorite": self.entry.favorite,
+                        "confirmReplace": settings.confirm_delete,
                         "outside": !self.entry.in_library(),
                         "audio": edit::is_audio(Path::new(&self.entry.file)),
                         "date": crate::core::clips::format_when(&self.entry.time),
@@ -1354,9 +1471,13 @@ impl Player {
                         let tx = self.tx.clone();
                         let ctx = ctx.clone();
                         std::thread::spawn(move || {
-                            if let Ok(values) = edit::waveform(&file) {
-                                let _ = tx.send(format!("peaks:{}", serde_json::json!(values)));
-                                ctx.request_repaint();
+                            match edit::waveform(&file) {
+                                Ok(values) => {
+                                    let _ = tx.send(format!("peaks:{}", serde_json::json!(values)));
+                                    ctx.request_repaint();
+                                }
+                                // The page draws the waveform when it arrives and works without one.
+                                Err(err) => log::warn!("Couldn't draw the waveform: {err}"),
                             }
                         });
                     }
@@ -1412,6 +1533,14 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_new_look_adds_its_styles_to_the_player() {
+        let (standard, new) = (player_page(false), player_page(true));
+        assert_eq!(standard, include_str!("player.html"));
+        assert!(new.contains("class=\"new\"") && new.contains(include_str!("player_new.css")));
+        assert_eq!(new.matches("</style>").count(), 1);
+    }
 
     fn request(method: &str, range: &str) -> Request<Vec<u8>> {
         request_uri("/media", method, range)
@@ -1550,6 +1679,7 @@ mod tests {
             pending_notice: None,
             suspend_stayed: false,
             save_failed_during_suspend: false,
+            replaced: None,
         };
         (player, tx)
     }
@@ -1608,6 +1738,44 @@ mod tests {
             exporting.pending_notice(),
             Some("Saved a new copy in Library.")
         );
+    }
+
+    #[test]
+    fn replacing_swaps_the_file_and_keeps_both_when_it_cannot() {
+        let dir = tempfile::tempdir().unwrap();
+        let clip = dir.path().join("clip.mp4");
+        let made = dir.path().join("clip - edited 1.mp4");
+        std::fs::write(&clip, b"original").unwrap();
+        std::fs::write(&made, b"new").unwrap();
+        // The player keeps the original open during the swap.
+        let media = Media::open(&clip).unwrap();
+        let ctrl = Mutex::new(Controller::new(config::Settings { running: false, ..Default::default() }));
+        let original = test_entry(&clip, 77);
+        let edited = test_entry(&made, 77);
+        ctrl.lock().history = vec![original.clone()];
+        let swap = |recycle: &dyn Fn(&Path) -> std::io::Result<()>, opened: &ClipIdentity| {
+            replace_original(&ctrl, 77, opened, &edited, recycle)
+        };
+
+        assert!(swap(&|_| Err(std::io::ErrorKind::PermissionDenied.into()), &media.identity).is_err());
+        let changed = ClipIdentity { size: 1, ..media.identity.clone() };
+        assert!(swap(&|_| panic!("a changed file must stay"), &changed).is_err());
+        assert_eq!(std::fs::read(&clip).unwrap(), b"original");
+        assert_eq!(std::fs::read(&made).unwrap(), b"new");
+
+        let (entry, _) = swap(&winutil::move_to_recycle_bin, &media.identity).unwrap();
+        assert_eq!(std::fs::read(&clip).unwrap(), b"new");
+        assert!(!made.exists() && same_path(&entry.file, &clip.to_string_lossy()));
+        assert_eq!((entry.runtime_id, ctrl.lock().history.len()), (77, 1));
+
+        // A hidden editor moves to the new version instead of reporting the old one missing.
+        let (mut player, _tx) = headless_editor(&clip);
+        player.active_export = Some(3);
+        player.draft = Some(serde_json::json!({"edit": {}}));
+        let mut suspended = player.into_suspended(false);
+        suspended.show_replacement(entry, "Replaced".into());
+        assert!(suspended.can_exit_without_confirm() && suspended.draft.is_none());
+        assert!(resolve_suspended_entry(&suspended.entry, &suspended.identity, &ctrl.lock().history, None).is_ok());
     }
 
     #[test]

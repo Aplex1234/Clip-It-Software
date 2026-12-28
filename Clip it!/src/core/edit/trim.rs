@@ -115,6 +115,16 @@ pub(super) struct Selection {
     sizes: Vec<u8>,
 }
 
+impl Selection {
+    /// Total size of the chosen packets.
+    pub(super) fn bytes(&self) -> u64 {
+        match word(&self.sizes, 0) {
+            Some(same) if self.sizes.len() == 4 => u64::from(same) * self.count,
+            _ => self.sizes.chunks_exact(4).filter_map(|s| word(s, 0)).map(u64::from).sum(),
+        }
+    }
+}
+
 impl Plan {
     /// Whether `copy` holds exactly the planned packets. FFmpeg drops the optional two-byte
     /// temporal delimiter from AV1 frames, as MP4 requires. Every other size must be identical.

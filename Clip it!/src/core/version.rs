@@ -386,15 +386,29 @@ pub fn data_dir() -> PathBuf {
     }
     // Dev shares the installed Library; Preview and local tests have a private profile.
     let profile = if PREVIEW || LOCAL_TEST { APP_NAME } else { BRAND_NAME };
-    if let Some(appdata) = std::env::var_os("APPDATA") {
-        if !appdata.is_empty() {
-            return PathBuf::from(appdata).join(profile);
+    // Tests must never read or save the real Library and settings.
+    #[cfg(test)]
+    return test_root(std::env::var_os("APPDATA")).join(profile);
+    #[cfg(not(test))]
+    {
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            if !appdata.is_empty() {
+                return PathBuf::from(appdata).join(profile);
+            }
         }
+        if let Some(base) = directories::BaseDirs::new() {
+            return base.config_dir().join(profile);
+        }
+        PathBuf::from(".").join(profile)
     }
-    if let Some(base) = directories::BaseDirs::new() {
-        return base.config_dir().join(profile);
-    }
-    PathBuf::from(".").join(profile)
+}
+
+/// Temp folders only, whatever APPDATA says.
+#[cfg(test)]
+fn test_root(appdata: Option<std::ffi::OsString>) -> PathBuf {
+    let temp = std::env::temp_dir();
+    appdata.map(PathBuf::from).filter(|dir| dir.starts_with(&temp))
+        .unwrap_or_else(|| temp.join(format!("clip-it-tests-{}", std::process::id())))
 }
 
 /// Per-user staging directory for verified update packages and apply logs.
@@ -423,6 +437,22 @@ pub fn history_path() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A test once saved over the real Library, which lost every clip's title.
+    #[test]
+    fn tests_never_use_the_real_profile() {
+        let temp = std::env::temp_dir();
+        let real = directories::BaseDirs::new().unwrap().config_dir().to_owned();
+        for appdata in [Some(real.clone().into_os_string()), None, Some("".into())] {
+            let root = test_root(appdata);
+            assert!(root.starts_with(&temp) && root != real, "{root:?}");
+        }
+        let own = temp.join("one-test");
+        assert_eq!(test_root(Some(own.clone().into())), own);
+        for path in [data_dir(), history_path(), log_path(), updates_dir()] {
+            assert!(path.starts_with(&temp), "{path:?}");
+        }
+    }
 
     #[test]
     fn loopback_check_reads_the_real_host() {

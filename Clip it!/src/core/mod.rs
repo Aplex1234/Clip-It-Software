@@ -8,6 +8,7 @@ pub mod gamepad;
 mod hardware;
 pub mod hotkey;
 pub(crate) mod library_folder;
+mod pcm_pack;
 pub mod recorder;
 pub(crate) mod screenshot;
 pub mod sherpa;

@@ -84,6 +84,12 @@ jobs:
       - name: Run unit tests
         run: cargo test --locked --lib -- --test-threads=1
 
+      - name: Run interface tests in the new look
+        env:
+          CLIP_IT_NEW_LOOK: 1
+        run: |
+          cargo test --locked --lib ui:: -- --test-threads=1
+
       - name: Install Inno Setup
         shell: pwsh
         run: |

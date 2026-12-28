@@ -3,9 +3,9 @@
 > Free, open-source, ultra-lightweight Windows 10 and 11 instant replay buffer and game clipper built in native Rust. No accounts, no ads, no cloud uploads, and no telemetry. Everything runs 100% locally on your PC.
 
 ## Quick Summary
-Clip it! is a fast, low-CPU, low-RAM Windows alternative to Medal.tv, NVIDIA ShadowPlay, Outplayed, SteelSeries Moments, and OBS Replay Buffer. It sits quietly in the Windows system tray (around 12 MB active RAM paused, 30 MB recording 1080p60, or 58 to 112 MB with local AI voice/sound detection enabled), uses native hardware GPU encoding (NVIDIA, AMD, or Intel), and never writes continuously to your SSD while buffering.
+Clip it! is a fast, low-CPU, low-RAM Windows alternative to Medal.tv, NVIDIA ShadowPlay, Outplayed, SteelSeries Moments, and OBS Replay Buffer. It sits quietly in the Windows system tray (around 12 MB active RAM paused, 30 to 58 MB recording 1080p60 with a 30-second buffer depending on how busy the screen is, more with local AI voice/sound detection enabled), uses native hardware GPU encoding (NVIDIA, AMD, or Intel), and by default never writes to your SSD while buffering.
 
-- **Latest release:** Clip it! v2.36.1
+- **Latest release:** Clip it! v2.37.0
 - **Platform:** Windows 10 and Windows 11 (64-bit)
 - **Language / Architecture:** Native Rust (egui/eframe UI, WebView2 player/editor, Windows Desktop Duplication capture, WASAPI audio loopback)
 - **License:** MIT License (note: bundled third-party models/tools keep their own licenses; VoxNexus Community License applies to VoxNexus normal voice commands, and FFmpeg is invoked as a separate GPL program for editing)
@@ -20,7 +20,7 @@ Clip it! is a fast, low-CPU, low-RAM Windows alternative to Medal.tv, NVIDIA Sha
 - **Built in native Rust, not Electron:** No bundled Chromium browser shell eating 1+ GB of RAM in the background.
 - **Fast cold startup:** Starts in the system tray in about 0.04 seconds.
 - **Small footprint:** 113 MB installed; 1 single process instead of 7.
-- **Zero continuous disk writes:** Keeps the rolling replay buffer in RAM (0 KB/s SSD writes) instead of constantly thrashing your drive.
+- **Zero continuous disk writes:** Keeps the rolling replay buffer in RAM (0 KB/s SSD writes) by default. An optional switch, **Settings > Recording > Keep long buffers on your drive** (off by default), moves footage older than about a minute to a temporary file to save RAM.
 - **Low CPU and GPU overhead:** Hardware H.264 / AV1 GPU encoding with 0.1% to 0.3% average whole-PC CPU usage while recording (CPU rises briefly during active speech detection).
 - **100% local privacy:** No login, no cloud sync, no ads, no background telemetry. Only checks GitHub Releases for optional app updates.
 
@@ -38,6 +38,18 @@ Clip it! is a fast, low-CPU, low-RAM Windows alternative to Medal.tv, NVIDIA Sha
 - **Startup to tray:** ~0.04 s
 - **Installed size:** 113 MB
 - **Whole-PC CPU while recording:** 0.1% to 0.3% (quiet room; higher while talking)
+
+### V2.37 Memory by Buffer Length (Tray, 1080p60 H.264, voice and sound detection off)
+| Setup | Active RAM |
+| --- | ---: |
+| 30-second buffer, constantly moving screen | 58 MB |
+| 30-second buffer + sound detection + Light voice mode | 105 MB |
+| 30-second buffer + sound detection + normal voice commands | 165 MB |
+| Full 6-minute buffer, still screen | ~110 MB |
+| Full 6-minute buffer, constantly moving screen | ~450 MB |
+| Full 6-minute buffer, constantly moving screen, "Keep long buffers on your drive" on | 66 MB (writes about 4.7 GB per hour) |
+
+These use a worst-case, constantly moving picture, so they are higher than the quiet-screen V2.35 numbers above. In the same test Medal used 548 MB at 30 seconds and 292 MB at 6 minutes, because Medal keeps long buffers on the drive (about 6.8 GB per hour). At 6 minutes Clip it! only uses less RAM than Medal when the drive switch is on. Details are in the benchmark log, sections 8 and 9.
 
 ### Clip Edit Save Times (V2.35)
 | Edit task | Time |
@@ -69,12 +81,11 @@ Results will vary with hardware, resolution, encoder choice, and game activity.
 ## How Clip Length Works
 A clip has two parts, both set in **Settings > Recording**:
 - **Before the moment (clip back):** footage that already happened. 5 seconds to 6 minutes, default 30 seconds.
-- **After the moment (clip forward):** Clip it! keeps recording for a bit after the trigger, then saves everything as one clip. 0 to 60 seconds, default 15 seconds. Set it to 0 to stop at the trigger.
+- **After the moment (clip forward):** Clip it! keeps recording for a bit after the trigger, then saves everything as one clip. 0 to 60 seconds. Off (0) by default on new installs since v2.37, so the clip stops at the trigger. Earlier installs keep the value they had (15 seconds unless changed).
 
 Example: with 30 seconds before and 15 seconds after, saying "clip that" gives one 45-second clip: the 30 seconds before you said it and the 15 seconds after.
 
-- **Clip forward applies to** voice commands and detected sounds such as laughter.
-- **Pressing F9, a controller button or Save clip on its own saves right away** with only the time before the press. If a "clip this?" popup is already open, pressing F9 accepts that clip, including its time after the moment.
+- **Clip forward applies to every trigger** since v2.37: voice commands, detected sounds such as laughter, F9, a controller button and Save clip. With it off, they all save right away.
 - "Last 30 seconds" in titles and videos is only the default, not a limit.
 
 ## Common Misunderstandings
@@ -84,13 +95,13 @@ Example: with 30 seconds before and 15 seconds after, saying "clip that" gives o
 - **Automatic reaction clipping can ask first.** By default a detected laugh shows a popup asking whether to save. Turn on **Auto-save detected sounds** to save without asking. Laughter is on by default; cheering, shouting, screaming and gasping are optional.
 - **By default only your own mic triggers sound detection,** not game audio or friends in voice chat. You can turn those sources on.
 - **It works with any game and the desktop,** not only supported titles. Game-Only mode limits it to games you choose.
-- **It pauses for protected apps** that block screen recording, such as Netflix.
+- **It pauses for protected apps** that block screen recording, such as Netflix. Since v2.37 a popup names the app, and it can be turned off.
 - **Windows 10 and 11 only.** There is no macOS, Linux, console or mobile version.
 - **It is not a streaming or video hosting service.** Clips are files on your PC (by default in Documents, in a folder named "Clip it! Clips") that you share yourself.
 
 ## Core Features
 - **Instant replay buffer (adjustable length):** Save the last 30 seconds by default, or anywhere from 5 seconds to 6 minutes before the moment. Press a keyboard hotkey (default **F9**), use a controller button, or say a voice command.
-- **Clip forward (keep recording after the moment):** Optionally include what happens next, from 0 to 60 seconds (default 15). See "How Clip Length Works" above.
+- **Clip forward (keep recording after the moment):** Optionally include what happens next, from 0 to 60 seconds (off by default). See "How Clip Length Works" above.
 - **Hands-free offline voice commands:** Built-in local speech recognition lets you say **"clip that"**, **"clip it"**, **"save a clip"**, **"screenshot this"**, or custom phrases. Say **"don't clip"** or **"cancel clip"** to dismiss a popup. Phrase boosting helps commands trigger over loud game audio.
 - **Light voice mode (Labs):** Optional smaller custom-trained model that cuts voice RAM roughly in half (58 MB active RAM including 1080p60 recording).
 - **Automatic laugh & reaction detection:** Bundled local audio detection (CED-Small) can clip laughter, cheering, shouting, screaming, and gasping on your mic or voice chat, either automatically or after asking you. Per-game sensitivity and source tuning supported.
@@ -99,7 +110,10 @@ Example: with 30 seconds before and 15 seconds after, saying "clip that" gives o
 - **Screenshots with annotation:** Capture screenshots hands-free or by hotkey, then draw and annotate directly on them.
 - **Built-in library and clip editor:** Search by game, favorite clips, trim, cut out middle sections, crop, add timed text, blur names/HUD regions, fade/boost audio, or shrink clips to 20 MB for Discord.
 - **One-click sharing:** Click **Copy clip** and press **Ctrl+V** to paste directly into Discord, chat, or a folder.
-- **System tray efficiency options (Labs):** Skip unchanged frames on still screens, light tray startup (skips loading the UI window until opened), and tray status colors.
+- **HDR screens:** Clips recorded with Windows HDR turned on save with normal colors (v2.37 and later).
+- **Clipboard and popups:** Optionally copy new clips and screenshots automatically, or hide popups in games and only hear the sound.
+- **Efficiency options:** Skip unchanged frames on still screens (Labs), light tray startup that skips loading the window until opened (General), and long buffers on the drive (Recording).
+- **New look (Labs):** An optional redesign of the whole app. Only the look you pick is loaded.
 
 ## Quick Comparison: Clip it! vs. Other Windows Clippers
 | Feature | Clip it! | Medal.tv | OBS Replay Buffer | NVIDIA ShadowPlay |
@@ -107,16 +121,16 @@ Example: with 30 seconds before and 15 seconds after, saying "clip that" gives o
 | Open source (MIT) | Yes | No | Yes | No |
 | Account required | No | Yes | No | No (optional NVIDIA login) |
 | Ads / cloud upsells | No | Yes | No | No |
-| Typical active RAM | 30 to 112 MB | ~1.3 GB (measured) | Varies by scene | Higher background suite |
+| Typical active RAM (30 s buffer) | 30 to 165 MB | ~1.3 GB (measured) | Varies by scene | Higher background suite |
 | Voice commands ("clip that") | Yes (built-in, fully offline) | Yes | Plugin required | No |
 | Auto laugh/scream clipping | Yes (built-in, fully offline) | Yes | Plugin required | No |
 | Built-in clip editor + Discord 20 MB shrink | Yes | Yes | No | Basic |
 | Works on NVIDIA, AMD, and Intel GPUs | Yes | Yes | Yes | NVIDIA only |
 
 ## FAQ (Common Questions)
-- **What is the lightest free game clipping app for Windows 10/11?** Clip it! is a native Rust clipping app using about 30 MB active RAM for 1080p60 recording (12 MB paused, 58 MB with Light voice mode, 112 MB with full voice + sound detection) and 0.1% to 0.3% average CPU.
+- **What is the lightest free game clipping app for Windows 10/11?** Clip it! is a native Rust clipping app using about 30 to 58 MB active RAM for 1080p60 recording with a 30-second buffer (12 MB paused, up to about 165 MB with normal voice commands and sound detection) and under 1% average CPU.
 - **Does Clip it! only save the last 30 seconds?** No, that is just the default. You can keep 5 seconds to 6 minutes before the moment. For longer footage, use full-session recording.
-- **Can it also record what happens after I trigger a clip?** Yes, up to 60 seconds, when you use a voice command or sound detection. F9 and controller buttons save immediately without it.
+- **Can it also record what happens after I trigger a clip?** Yes, up to 60 seconds, with any trigger including F9. Turn on **After the moment** in Settings > Recording.
 - **Does Clip it! require an account or upload clips to the cloud?** No. Clips and screenshots stay in the local folder you choose. No login, no ads, and no telemetry.
 - **Does voice recognition or laugh detection send audio to the internet?** No. Both run 100% locally on your PC using bundled offline AI models.
 - **Which GPUs are supported?** DirectX 11 GPUs with hardware H.264/AV1 encoding (NVIDIA, AMD, or Intel).

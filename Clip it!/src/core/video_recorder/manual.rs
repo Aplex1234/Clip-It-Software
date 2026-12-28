@@ -163,6 +163,7 @@ impl Session {
             sound: settings.outputs.as_ref().is_some_and(|o| !o.is_empty())
                 || (settings.listen_mic && !settings.exclude_mic_from_clips),
         };
+        feed.audio.manual_mic.store(feed.mic, Ordering::Release);
         feed.protect_from(requested);
         let worker = std::thread::Builder::new()
             .name("manual-mp4".into())
@@ -225,6 +226,7 @@ impl Drop for Feed {
     fn drop(&mut self) {
         self.video.ring.lock().manual_since = None;
         *self.audio.manual_since.lock() = None;
+        self.audio.manual_mic.store(false, Ordering::Release);
     }
 }
 
@@ -404,6 +406,7 @@ mod tests {
             false,
         )
         .unwrap();
+        assert!(audio.manual_mic.load(Ordering::Acquire));
         let tone: Vec<_> = (0..2400)
             .map(|i| (i as f32 * 0.057596).sin() * 0.25)
             .collect();
@@ -422,6 +425,7 @@ mod tests {
         let codec = video.diagnostics().codec;
         *session.stop.lock() = Some(video.now_secs());
         let result = session.worker.join().unwrap();
+        assert!(!audio.manual_mic.load(Ordering::Acquire));
         let replay_active = video.is_running();
         video.stop();
         let saved = result.unwrap().unwrap();
@@ -556,7 +560,7 @@ mod tests {
                     duration_secs: 0.1,
                     is_keyframe,
                     gen,
-                    data: Arc::new(vec![1]),
+                    data: vec![1].into(),
                 },
                 5.,
             );
@@ -569,7 +573,7 @@ mod tests {
                 duration_secs: 0.1,
                 is_keyframe: true,
                 gen,
-                data: Arc::new(vec![2]),
+                data: vec![2].into(),
             },
             5.,
         );
@@ -578,7 +582,7 @@ mod tests {
         assert_eq!(replay.packets[0].pts_secs, 12.1);
         assert!(replay.packets[0].is_keyframe);
         assert!((replay.packets[1].duration_secs - 0.3).abs() < 1e-6);
-        assert!(Arc::ptr_eq(&src.packets[2].data, &replay.packets[0].data));
+        assert!(src.packets[2].data.shares(&replay.packets[0].data));
     }
 
     #[test]
@@ -641,7 +645,7 @@ mod tests {
                     duration_secs,
                     is_keyframe,
                     gen,
-                    data: Arc::new(bytes),
+                    data: bytes.into(),
                 };
                 if rb.packets.is_empty() {
                     rb.push(

@@ -1,6 +1,6 @@
 [package]
 name = "clip-it"
-version = "2.36.1"
+version = "2.37.0"
 edition = "2021"
 description = "Clip it! — Automatic highlight and laugh clipper for Windows"
 
@@ -92,6 +92,7 @@ windows = { version = "0.61", features = [
     "Win32_Media_KernelStreaming",
     "Win32_Media_MediaFoundation",
     "Win32_Media_Multimedia",
+    "Win32_Devices_Display",
     "Win32_Devices_FunctionDiscovery",
     "Win32_Storage_FileSystem",
     "Win32_System_Memory",

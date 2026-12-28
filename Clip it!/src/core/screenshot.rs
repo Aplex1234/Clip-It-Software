@@ -23,6 +23,13 @@ pub(super) struct SavedScreenshot {
     pub clipboard_failed: bool,
 }
 
+/// Copies a file so it can be pasted into a chat or folder.
+pub(crate) fn copy_file(path: &Path) -> Result<()> {
+    let path = std::path::absolute(path)?;
+    arboard::Clipboard::new()?.set().file_list(&[path])?;
+    Ok(())
+}
+
 pub(crate) fn copy_image(image: &image::RgbaImage) -> Result<()> {
     let mut clipboard = arboard::Clipboard::new()?;
     clipboard.set_image(arboard::ImageData {

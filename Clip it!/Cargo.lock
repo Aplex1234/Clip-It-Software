@@ -590,7 +590,7 @@ dependencies = [
 
 [[package]]
 name = "clip-it"
-version = "2.36.1"
+version = "2.37.0"
 dependencies = [
  "ab_glyph",
  "anyhow",

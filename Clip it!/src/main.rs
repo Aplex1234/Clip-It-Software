@@ -58,7 +58,7 @@ fn init_logging() {
     let log_dir = version::data_dir();
     let _ = fs::create_dir_all(&log_dir);
     let log_file = version::log_path();
-    // Simple size rotation (512 KB, 1 backup) matching Python's RotatingFileHandler
+    // Simple size rotation (512 KB, 1 backup)
     if let Ok(meta) = fs::metadata(&log_file) {
         if meta.len() > 512_000 {
             let backup = log_file.with_extension("log.1");
@@ -158,9 +158,12 @@ fn preview() {
             .and_then(|v| serde_json::from_slice(&v).ok())
             .unwrap_or(true),
         check_updates: false,
+        new_look: std::env::args_os().any(|a| a == "--new-look"),
+        look_card: std::env::args_os().any(|a| a == "--look-card"),
         audio_clips_folder: dir.join("clips").display().to_string(),
         ..Default::default()
     };
+    ui::theme::set_fresh(settings.new_look);
     let ctrl = Arc::new(Mutex::new(Controller::new(settings)));
     let toast = ToastOverlay::start(ctrl.lock().toast_action_tx.clone());
     let bridge = AppBridge::new(ctrl, toast, TrayController::preview(), false);
@@ -253,8 +256,17 @@ fn main() {
 
     // Claim single-instance ownership atomically via named mutex before starting.
     // If another instance already owns it, retry IPC briefly so concurrent launches wake it cleanly.
+    let restarted = winutil::wait_for_previous_copy();
     let file = winutil::file_argument(std::env::args_os().skip(1));
-    if !winutil::create_mutex(winutil::MUTEX_NAME) {
+    let first_preview = version::PREVIEW && winutil::create_mutex("ClipItPreviewRunning");
+    let first_copy = winutil::create_mutex(winutil::MUTEX_NAME);
+    // Only one Clip it! may record at a time. Waking the regular app instead would look like
+    // Preview had opened without its changes.
+    if first_preview && !first_copy {
+        winutil::show_message(version::APP_NAME, "Clip it! is already running, and only one can record at a time.\n\nRight-click Scout in the system tray, choose Quit, then open Preview again.");
+        return;
+    }
+    if !first_copy {
         let mut took_over = false;
         for _ in 0..if file.is_some() { 100 } else { 12 } {
             if winutil::notify_existing_instance(file.as_deref()) {
@@ -277,6 +289,7 @@ fn main() {
     log::info!("{} {} (Rust) starting", version::APP_NAME, version::VERSION);
     let (settings, loaded_existing) = config::load();
     let first_run = !loaded_existing;
+    ui::theme::set_fresh(settings.new_look);
     if version::ALLOW_RELEASE_UPDATES && version::is_packaged() {
         winutil::migrate_startup();
     }
@@ -286,7 +299,7 @@ fn main() {
     let start_minimized_arg = std::env::args_os().any(|a| a == "--minimized")
         || (version::STORE && core::store::launched_at_sign_in());
     let timed_test = version::LOCAL_TEST && std::env::args_os().any(|a| a == "--five-minute-test");
-    let start_hidden = !timed_test && !show_setup && file.is_none() && (start_minimized_arg || settings.start_minimized);
+    let start_hidden = !timed_test && !restarted && !show_setup && file.is_none() && (start_minimized_arg || settings.start_minimized);
 
     // Only a fresh process can install. Tray restores and relaunch IPC never get here.
     // The relaunch would forget a file to open, so that update waits for the next start.
@@ -296,7 +309,7 @@ fn main() {
     {
         return;
     }
-    // Labs: skip the window until it is first opened. Everything else starts as usual.
+    // Light tray startup: skip the window until it is first opened. Everything else starts as usual.
     let tray_only = start_hidden && settings.lazy_tray_ui;
     if tray_only {
         winutil::set_dpi_aware();
@@ -374,7 +387,7 @@ fn main() {
                         }
                     }
                     false
-                }, |_| ());
+                }, |crashes| log::error!("The tray menu recovered from a crash ({crashes} in a row)"));
             })
             .ok();
     }
@@ -400,8 +413,9 @@ fn main() {
                         b.schedule_exit(ui::bridge::ExitAction::Quit);
                     }
                     let vis = b.is_visible();
-                    let (toast_update, tray_update, want_quit, idle, open_shot, restart) = {
+                    let (toast_update, tray_update, want_quit, idle, open_shot, restart, pressed) = {
                         let mut c = b.ctrl.lock();
+                        let presses = c.hotkey_presses;
                         if b.exit_pending() {
                             if !draining && c.manual_exit_ready() {
                                 c.end_capture_session();
@@ -415,7 +429,7 @@ fn main() {
                         let tu = if c.toast_dirty {
                             c.toast_dirty = false;
                             let s = c.snapshot_settings();
-                            Some((c.toast.clone(), s.monitor, s.position.clone(), s.popup_size.clone()))
+                            Some((c.visible_toast(), s.monitor, s.position.clone(), s.popup_size.clone()))
                         } else {
                             None
                         };
@@ -430,9 +444,12 @@ fn main() {
                         };
 
                         let restart = !draining && c.take_update_restart();
-                        (tu, tru, c.quit_requested, !vis && !draining && !restart && c.can_idle_in_tray(), c.open_screenshot.take(), restart)
+                        (tu, tru, c.quit_requested, !vis && !draining && !restart && c.can_idle_in_tray(), c.open_screenshot.take(), restart, c.hotkey_presses != presses)
                     };
 
+                    if pressed && vis {
+                        b.repaint();
+                    }
                     if let Some((toast, mon, pos, size)) = toast_update {
                         b.toast.sync(toast, mon, &pos, &size);
                     }

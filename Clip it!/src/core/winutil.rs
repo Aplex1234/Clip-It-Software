@@ -415,31 +415,30 @@ fn serve_pipe(
                     continue;
                 }
                 let h = pipe;
-                let connected = unsafe { ConnectNamedPipe(h, None) };
-                if connected.is_ok() || connected.is_err() {
-                    if stop.load(Ordering::Relaxed) {
-                        unsafe {
-                            let _ = CloseHandle(h);
-                        }
+                // An error here can also mean the sender is already connected, so read either way.
+                let _ = unsafe { ConnectNamedPipe(h, None) };
+                if stop.load(Ordering::Relaxed) {
+                    unsafe {
+                        let _ = CloseHandle(h);
+                    }
+                    break;
+                }
+                // The sender closes its end after one message.
+                let mut message = Vec::new();
+                let mut buf = [0u8; 4096];
+                while message.len() <= MAX_MESSAGE {
+                    let mut read = 0u32;
+                    let ok = unsafe { ReadFile(h, Some(&mut buf), Some(&mut read), None).is_ok() };
+                    if !ok || read == 0 {
                         break;
                     }
-                    // The sender closes its end after one message.
-                    let mut message = Vec::new();
-                    let mut buf = [0u8; 4096];
-                    while message.len() <= MAX_MESSAGE {
-                        let mut read = 0u32;
-                        let ok = unsafe { ReadFile(h, Some(&mut buf), Some(&mut read), None).is_ok() };
-                        if !ok || read == 0 {
-                            break;
-                        }
-                        message.extend_from_slice(&buf[..read as usize]);
-                    }
-                    if !message.is_empty() {
-                        on_show(decode_show(&message));
-                    }
-                    unsafe {
-                        let _ = DisconnectNamedPipe(h);
-                    }
+                    message.extend_from_slice(&buf[..read as usize]);
+                }
+                if !message.is_empty() {
+                    on_show(decode_show(&message));
+                }
+                unsafe {
+                    let _ = DisconnectNamedPipe(h);
                 }
                 unsafe {
                     let _ = CloseHandle(h);
@@ -1646,6 +1645,15 @@ pub fn style_dark_titlebar(hwnd: HWND, dark: bool) {
     }
 }
 
+/// A plain message with an OK button, for before the app has a window of its own.
+pub fn show_message(title: &str, text: &str) {
+    use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONINFORMATION, MB_SETFOREGROUND};
+    let (title, text) = (to_wide(title), to_wide(text));
+    unsafe {
+        MessageBoxW(None, PCWSTR(text.as_ptr()), PCWSTR(title.as_ptr()), MB_ICONINFORMATION | MB_SETFOREGROUND);
+    }
+}
+
 /// Locate this process's main application window (`HWND`) by exact title, even when hidden.
 pub fn find_own_main_window(title: &str) -> Option<HWND> {
     struct Search {
@@ -1846,8 +1854,18 @@ pub fn post_paint_window(raw_hwnd: isize) {
     }
 }
 
-/// Ask Windows to trim unused resident pages from the process working set
-/// (called when hiding to the system tray or unloading heavy AI models).
+/// Sleep, but wake within 50 ms once `stop` is set.
+pub fn sleep_interruptible(stop: &std::sync::atomic::AtomicBool, dur: std::time::Duration) {
+    let end = std::time::Instant::now() + dur;
+    while !stop.load(std::sync::atomic::Ordering::Acquire) {
+        let now = std::time::Instant::now();
+        if now >= end {
+            break;
+        }
+        std::thread::sleep((end - now).min(std::time::Duration::from_millis(50)));
+    }
+}
+
 /// What creating the window does for the whole process. Without a window, Windows would report
 /// scaled screen sizes to capture and game detection.
 pub fn set_dpi_aware() {
@@ -1857,6 +1875,8 @@ pub fn set_dpi_aware() {
     }
 }
 
+/// Ask Windows to trim unused resident pages from the process working set
+/// (called when hiding to the system tray or unloading heavy AI models).
 pub fn trim_working_set() {
     #[link(name = "kernel32")]
     extern "system" {
@@ -2565,6 +2585,49 @@ pub fn allow_children() {
     CHILDREN_CANCELLED.store(false, Ordering::Release);
 }
 
+/// A file from the Windows folder, shared with other programs instead of copied into memory.
+/// It stays open until the app closes, so use this only for a few files that are always needed.
+pub fn map_system_file(path: &str) -> Option<&'static [u8]> {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::System::Memory::{CreateFileMappingW, MapViewOfFile, FILE_MAP_READ, PAGE_READONLY};
+    let file = std::fs::File::open(path).ok()?;
+    let len = usize::try_from(file.metadata().ok()?.len()).ok().filter(|&n| n > 0)?;
+    unsafe {
+        let mapping = CreateFileMappingW(HANDLE(file.as_raw_handle()), None, PAGE_READONLY, 0, 0, None).ok()?;
+        let view = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, len);
+        let _ = CloseHandle(mapping);
+        // The view keeps the file open and unchanged after both handles are closed.
+        (!view.Value.is_null()).then(|| std::slice::from_raw_parts(view.Value.cast::<u8>(), len))
+    }
+}
+
+const RESTARTED: &str = "--restarted=";
+
+/// Start the app again. The new copy waits for this one to end first.
+pub fn start_again() -> std::io::Result<()> {
+    std::process::Command::new(std::env::current_exe()?)
+        .arg(format!("{RESTARTED}{}", std::process::id()))
+        .spawn()
+        .map(drop)
+}
+
+fn restarted_from(args: impl IntoIterator<Item = OsString>) -> Option<u32> {
+    args.into_iter().find_map(|a| a.to_str()?.strip_prefix(RESTARTED)?.parse().ok())
+}
+
+/// After `start_again`: let the old copy finish closing. True when this start is a restart.
+pub fn wait_for_previous_copy() -> bool {
+    use windows::Win32::System::Threading::{WaitForSingleObject, PROCESS_SYNCHRONIZE};
+    let Some(pid) = restarted_from(std::env::args_os().skip(1)) else { return false };
+    unsafe {
+        if let Ok(old) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+            WaitForSingleObject(old, 15_000);
+            let _ = CloseHandle(old);
+        }
+    }
+    true
+}
+
 /// Last resort when a normal exit is stuck.
 pub fn end_process() -> ! {
     log::logger().flush();
@@ -2886,13 +2949,35 @@ mod tests {
     }
 
     #[test]
+    fn a_restart_names_the_copy_to_wait_for() {
+        let from = |args: &[&str]| restarted_from(args.iter().map(OsString::from));
+        assert_eq!(from(&["--minimized", "--restarted=4120"]), Some(4120));
+        assert_eq!(from(&["--restarted=x"]), None);
+        assert_eq!(from(&["C:\\clip.mp4"]), None);
+        assert!(file_argument([OsString::from("--restarted=4120")]).is_none());
+    }
+
+    #[test]
+    fn system_files_are_mapped_in_full() {
+        let path = r"C:\Windows\Fonts\segoeui.ttf";
+        if let Ok(copy) = std::fs::read(path) {
+            assert_eq!(map_system_file(path), Some(copy.as_slice()));
+        }
+        assert!(map_system_file(r"C:\Windows\Fonts\no such font.ttf").is_none());
+    }
+
+    #[test]
     fn windows_programs_are_started_by_full_path() {
         assert!(Path::new(powershell().get_program()).is_file());
         assert!(windows_dir().join("explorer.exe").is_file());
     }
 
+    /// Cancelling ends every child of the process, including one another test is waiting for.
+    static CHILD_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn a_stuck_child_is_ended_after_the_limit() {
+        let _turn = CHILD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         let run = |script: &str, secs| {
             run_child_within(powershell().args(["-NoProfile", "-Command", script]), std::time::Duration::from_secs(secs))
         };
@@ -2907,6 +2992,7 @@ mod tests {
 
     #[test]
     fn cancelling_children_ends_a_stuck_process_and_blocks_new_ones() {
+        let _turn = CHILD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         let waiting = std::thread::spawn(|| {
             let started = std::time::Instant::now();
             let out = run_child(std::process::Command::new("ping").args(["-n", "60", "127.0.0.1"]));

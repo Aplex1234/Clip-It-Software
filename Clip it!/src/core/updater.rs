@@ -1219,6 +1219,13 @@ impl Updater {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn stage_for_test(&self, path: &Path, info: ReleaseInfo) {
+        *self.staged.lock() = Some(VerifiedStagedUpdate {
+            path: path.to_path_buf(), info, required_signer_thumbprint: None,
+        });
+    }
+
     /// Check for updates on the configured feed. When a newer verified release is found,
     /// downloads and verifies it in the background and transitions to `UpdateState::ReadyToInstall`.
     pub fn check(&self, manual: bool) {
@@ -1236,7 +1243,7 @@ impl Updater {
         let staged = Arc::clone(&self.staged);
         let tx = self.tx.clone();
 
-        std::thread::Builder::new()
+        let worker = std::thread::Builder::new()
             .name("clip-it-update-check".to_string())
             .spawn(move || {
                 log::info!("Checking for updates from v{} (manual={}, local={})",
@@ -1269,37 +1276,7 @@ impl Updater {
                                     info.asset_name
                                 );
                                 let _ = tx.send(UpdateState::Available(info.clone()));
-                                match download_release(&info, &feed, &tx) {
-                                    Ok(dest) => {
-                                        log::info!(
-                                            "Update v{} downloaded and verified at {}",
-                                            info.version,
-                                            dest.display()
-                                        );
-                                        let startup_ready = startup::remember(&info, &feed);
-                                        *staged.lock() = Some(VerifiedStagedUpdate {
-                                            path: dest.clone(),
-                                            info: info.clone(),
-                                            required_signer_thumbprint: feed
-                                                .required_signer_thumbprint()
-                                                .map(str::to_string),
-                                        });
-                                        let _ = tx.send(UpdateState::ReadyToInstall {
-                                            startup_ready,
-                                            path: dest.to_string_lossy().into_owned(),
-                                            version: info.version,
-                                            page: info.page,
-                                            is_installer: info.is_installer,
-                                        });
-                                    }
-                                    Err(e) => {
-                                        log::warn!("Update download/verify failed: {}", e);
-                                        let _ = tx.send(UpdateState::Error {
-                                            manual,
-                                            message: e.to_string(),
-                                        });
-                                    }
-                                }
+                                download_and_stage(info, &feed, &tx, &staged, manual);
                             }
                             Ok(None) => {
                                 log::info!("No newer release found for v{}", version::VERSION);
@@ -1323,8 +1300,11 @@ impl Updater {
                     }
                 }
                 busy.store(false, Ordering::Release);
-            })
-            .ok();
+            });
+        if worker.is_err() {
+            self.busy.store(false, Ordering::Release);
+            let _ = self.tx.send(UpdateState::Error { manual, message: "Couldn't start the update check. Try again.".into() });
+        }
     }
 
     /// Manually retry downloading the previously discovered release.
@@ -1348,32 +1328,7 @@ impl Updater {
         let worker = std::thread::Builder::new()
             .name("clip-it-update-download".to_string())
             .spawn(move || {
-                match download_release(&info, &feed, &tx) {
-                    Ok(dest) => {
-                        let startup_ready = startup::remember(&info, &feed);
-                        *staged.lock() = Some(VerifiedStagedUpdate {
-                            path: dest.clone(),
-                            info: info.clone(),
-                            required_signer_thumbprint: feed
-                                .required_signer_thumbprint()
-                                .map(str::to_string),
-                        });
-                        let _ = tx.send(UpdateState::ReadyToInstall {
-                            startup_ready,
-                            path: dest.to_string_lossy().into_owned(),
-                            version: info.version,
-                            page: info.page,
-                            is_installer: info.is_installer,
-                        });
-                    }
-                    Err(e) => {
-                        log::warn!("Update download/verify failed: {}", e);
-                        let _ = tx.send(UpdateState::Error {
-                            manual: true,
-                            message: e.to_string(),
-                        });
-                    }
-                }
+                download_and_stage(info, &feed, &tx, &staged, true);
                 busy.store(false, Ordering::Release);
             });
         if worker.is_err() {
@@ -1381,6 +1336,37 @@ impl Updater {
             return false;
         }
         true
+    }
+}
+
+fn download_and_stage(
+    info: ReleaseInfo,
+    feed: &UpdateFeedConfig,
+    tx: &Sender<UpdateState>,
+    staged: &Mutex<Option<VerifiedStagedUpdate>>,
+    manual: bool,
+) {
+    match download_release(&info, feed, tx) {
+        Ok(dest) => {
+            log::info!("Update v{} downloaded and verified at {}", info.version, dest.display());
+            let startup_ready = startup::remember(&info, feed);
+            *staged.lock() = Some(VerifiedStagedUpdate {
+                path: dest.clone(),
+                info: info.clone(),
+                required_signer_thumbprint: feed.required_signer_thumbprint().map(str::to_string),
+            });
+            let _ = tx.send(UpdateState::ReadyToInstall {
+                startup_ready,
+                path: dest.to_string_lossy().into_owned(),
+                version: info.version,
+                page: info.page,
+                is_installer: info.is_installer,
+            });
+        }
+        Err(e) => {
+            log::warn!("Update download/verify failed: {}", e);
+            let _ = tx.send(UpdateState::Error { manual, message: e.to_string() });
+        }
     }
 }
 

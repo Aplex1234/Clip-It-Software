@@ -24,7 +24,10 @@ use super::tray::{TrayController, TrayState};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ExitAction {
     Quit,
+    /// Close and install the downloaded update.
     Restart,
+    /// Close and open the same version again.
+    Relaunch,
 }
 
 #[derive(Default)]
@@ -84,6 +87,8 @@ pub struct AppBridge {
     pub(super) opened_file: Mutex<Option<Result<HistoryEntry, &'static str>>>,
     open_requests: AtomicU64,
     jobs: Mutex<SaveJobs>,
+    /// Clips whose file was swapped for an edited version, so cached pictures and lengths are stale.
+    pub(super) replaced_files: Arc<Mutex<Vec<String>>>,
     pub(super) exports_done: Arc<Mutex<std::collections::VecDeque<super::player::ExportResult>>>,
     pub ctrl: Arc<Mutex<Controller>>,
     pub toast: Arc<ToastOverlay>,
@@ -94,7 +99,10 @@ pub struct AppBridge {
     quit_flag: AtomicBool,
     shutdown_done: AtomicBool,
     exit_watched: AtomicBool,
+    /// A restart is checking and starting its update.
+    updating: AtomicBool,
     close_now: Mutex<Option<Instant>>,
+    relaunch: AtomicBool,
     egui_ctx: Mutex<Option<egui::Context>>,
     /// Wakes the main thread while it has no window yet.
     wake: (Mutex<()>, Condvar),
@@ -113,6 +121,7 @@ impl AppBridge {
             open_screenshot: Mutex::new(None),
             opened_file: Mutex::new(None),
             open_requests: AtomicU64::new(0),
+            replaced_files: Default::default(),
             exports_done: Default::default(),
             ctrl,
             toast,
@@ -123,7 +132,9 @@ impl AppBridge {
             quit_flag: AtomicBool::new(false),
             shutdown_done: AtomicBool::new(false),
             exit_watched: AtomicBool::new(false),
+            updating: AtomicBool::new(false),
             close_now: Mutex::new(None),
+            relaunch: AtomicBool::new(false),
             egui_ctx: Mutex::new(None),
             wake: Default::default(),
             opened_from_tray: AtomicBool::new(false),
@@ -274,11 +285,15 @@ impl AppBridge {
             *b.opened_file.lock() = Some(result);
             // A hidden window picks this up when it is shown.
             if b.is_visible() {
-                if let Some(ctx) = b.egui_ctx.lock().as_ref() {
-                    ctx.request_repaint();
-                }
+                b.repaint();
             }
         });
+    }
+
+    pub fn repaint(&self) {
+        if let Some(ctx) = self.egui_ctx.lock().as_ref() {
+            ctx.request_repaint();
+        }
     }
 
     /// Push the latest controller state to the system tray immediately.
@@ -351,6 +366,10 @@ impl AppBridge {
         jobs.exit.is_some() && jobs.exit_at.is_some_and(|at| at.elapsed() >= EXIT_SLOW)
     }
 
+    pub fn updating(&self) -> bool {
+        self.updating.load(Ordering::SeqCst)
+    }
+
     pub fn closing_now(&self) -> bool {
         self.close_now.lock().is_some()
     }
@@ -380,7 +399,10 @@ impl AppBridge {
                         return;
                     }
                     if let Some(c) = b.ctrl.try_lock_for(Duration::from_millis(500)) {
-                        responsive = Instant::now();
+                        // The update runs without the lock, so a free lock says nothing about it.
+                        if !b.updating() {
+                            responsive = Instant::now();
+                        }
                         recording = c.manual_active();
                     }
                 }
@@ -408,9 +430,16 @@ impl AppBridge {
         if c.has_unfinished_saves() {
             c.finish_saves();
         }
-        if action == ExitAction::Restart && !c.apply_update() {
-            c.check_game(self.is_visible());
-            drop(c);
+        drop(c);
+        if action == ExitAction::Restart && !self.restart_into_update() {
+            {
+                let mut c = self.ctrl.lock();
+                // A shutdown that began meanwhile must not start capture again.
+                if self.is_quitting() {
+                    return false;
+                }
+                c.check_game(self.is_visible());
+            }
             {
                 let mut jobs = self.jobs.lock();
                 jobs.exit = None;
@@ -422,7 +451,28 @@ impl AppBridge {
             self.sync_tray_now();
             return false;
         }
+        self.relaunch.store(action == ExitAction::Relaunch, Ordering::SeqCst);
         true
+    }
+
+    /// The controller is locked only between the slow steps, so the window keeps responding.
+    /// Shutdown sets the quit flag before it takes that lock, so the flag is checked under it.
+    fn restart_into_update(&self) -> bool {
+        let Some(update) = self.ctrl.lock().begin_update_restart() else {
+            return false;
+        };
+        self.updating.store(true, Ordering::SeqCst);
+        let check = update.check();
+        let approved = {
+            let mut c = self.ctrl.lock();
+            !self.is_quitting() && c.approve_update_restart(&update, check)
+        };
+        let started = approved && {
+            let launched = update.launch();
+            self.ctrl.lock().finish_update_restart(update, launched)
+        };
+        self.updating.store(false, Ordering::SeqCst);
+        started
     }
 
     /// Push the latest toast state to the native overlay immediately.
@@ -432,7 +482,7 @@ impl AppBridge {
             if c.toast_dirty {
                 c.toast_dirty = false;
                 let s = c.snapshot_settings();
-                Some((c.toast.clone(), s.monitor, s.position.clone(), s.popup_size.clone()))
+                Some((c.visible_toast(), s.monitor, s.position.clone(), s.popup_size.clone()))
             } else {
                 None
             }
@@ -463,6 +513,12 @@ impl AppBridge {
         self.ctrl.lock().shutdown();
         crate::core::crashlog::end_session();
         log::info!("Clip it! stopped cleanly");
+        // Everything is saved, so the next copy can start.
+        if self.relaunch.load(Ordering::SeqCst) {
+            if let Err(e) = winutil::start_again() {
+                log::error!("Clip it! couldn't open itself again: {e}");
+            }
+        }
         log::logger().flush();
     }
 
@@ -576,7 +632,7 @@ mod tests {
 
     #[test]
     fn editing_defers_quit_and_restart_until_confirmed() {
-        for action in [ExitAction::Quit, ExitAction::Restart] {
+        for action in [ExitAction::Quit, ExitAction::Restart, ExitAction::Relaunch] {
             let mut jobs = SaveJobs { editing: true, ..Default::default() };
             assert!(!jobs.request_exit(action));
             assert!(jobs.confirm_exit.take() == Some(action));
@@ -604,7 +660,7 @@ mod tests {
 
     #[test]
     fn exit_and_restart_wait_for_every_export_and_block_new_jobs() {
-        for action in [ExitAction::Quit, ExitAction::Restart] {
+        for action in [ExitAction::Quit, ExitAction::Restart, ExitAction::Relaunch] {
             let mut jobs = SaveJobs::default();
             let (tx, rx) = std::sync::mpsc::channel::<()>();
             jobs.start(move || rx.recv().unwrap()).unwrap();

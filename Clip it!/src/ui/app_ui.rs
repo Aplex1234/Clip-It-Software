@@ -1,7 +1,5 @@
 //! Pure-Rust `egui` desktop UI for Clip it!.
-//! Sleek-black + warm-peach aesthetic matching the approved Final Prototype,
-//! cleanly wired to `src/core/` with placeholder clip thumbnails ready for
-//! future video-frame extraction.
+//! Draws the window and its pages in either look, on top of `src/core/`.
 
 use std::collections::HashMap;
 
@@ -40,14 +38,16 @@ use super::onboarding;
 use super::theme::{
     self, card_frame, centered_labels, check_chip, chip_pill, combo_box,
     danger_button, ghost_button, hotkey_button, icon_square_button,
-    mini_level_meter, multi_combo_box, paint_brand_logo, paint_clip_thumbnail, paint_hairline, paint_icon,
+    mini_level_meter, multi_combo_box, paint_clip_thumbnail, paint_hairline, paint_icon,
     panel_card, primary_button, secondary_button, setting_row,
     snapping_slider_u32, tick_item, text_button_row, toggle_switch, Icon, col_acc, col_acc2, col_acc_dim, col_acc_line,
-    col_danger, col_bg, col_card, col_hover, col_line, col_line2, col_line3, RADIUS_SM, col_raise, col_side, col_sub_bg, col_t1, col_t2, col_t3, col_t4,
+    col_danger, col_bg, col_card, col_hover, col_line, col_line2, col_line3, radius_sm, col_raise, col_side, col_sub_bg, col_t1, col_t2, col_t3,
     col_warn, col_warn_bg,
 };
 use super::toast::show_display_badges;
 
+/// What a clip card in the new look adds around its picture, on both sides together.
+const CLIP_PADDING: f32 = 14.;
 const NAV_ICON_X: f32 = 24.0;
 const NAV_TEXT_X: f32 = 48.0;
 const NAV_TRAILING: f32 = 14.0;
@@ -201,6 +201,15 @@ fn resolution_options(height: u32) -> Vec<(&'static str, &'static str)> {
         }).collect()
 }
 
+/// "bottom-center" as people write it: "Bottom center".
+fn sentence(id: &str) -> String {
+    let mut text = id.replace('-', " ");
+    if let Some(first) = text.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    text
+}
+
 fn choice<T: Copy + PartialEq>(
     ui: &mut egui::Ui,
     id: &str,
@@ -218,6 +227,14 @@ fn choice<T: Copy + PartialEq>(
         }
     });
     old != *current
+}
+
+/// Two choices: side by side in the new look, a dropdown in the standard one.
+fn two_way(ui: &mut egui::Ui, id: &str, current: &mut bool, options: &[(&str, bool); 2]) -> bool {
+    if !theme::fresh() {
+        return choice(ui, id, current, options);
+    }
+    theme::switcher(ui, CHOICE_WIDTH, current, &options.map(|(label, value)| (value, label)))
 }
 
 fn clip_length_control(
@@ -399,6 +416,29 @@ fn paint_cleanup_warning(p: &egui::Painter, rect: Rect, seconds: i64) -> Rect {
     badge
 }
 
+/// Part of the Quality page: a card in the new look, a plain heading in the standard one.
+fn quality_section(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
+    if theme::fresh() {
+        panel_card(ui, title, None, |_| {}, body);
+    } else {
+        ui.label(RichText::new(title).strong().size(15.));
+        body(ui);
+    }
+}
+
+/// How tall a page's title row is.
+fn header_height() -> f32 {
+    theme::look(58., 46.)
+}
+
+/// The card behind a clip's picture and name.
+fn clip_card(selected: bool) -> egui::Frame {
+    let (margin, idle) = theme::look((6, col_line()), (4, col_bg()));
+    let frame = card_frame().inner_margin(egui::Margin::same(margin))
+        .stroke(Stroke::new(1.0_f32, if selected { col_acc() } else { idle }));
+    if theme::fresh() { frame } else { frame.fill(col_bg()) }
+}
+
 fn library_columns(width: f32, maximized: bool) -> usize {
     if width >= 1180.0 || (maximized && width >= 960.0) {
         3
@@ -433,6 +473,7 @@ struct Preference {
     page: NavPage,
     group: &'static str,
     title: &'static str,
+    note: &'static str,
     icon: Icon,
     keywords: &'static str,
 }
@@ -446,17 +487,17 @@ impl Preference {
 }
 
 const PREFERENCES: &[Preference] = &[
-    Preference{page:NavPage::Capture,group:"Capture",title:"Recording",icon:Icon::Record,keywords:"video mode audio only wav m4a flac length duration before after lookback buffer"},
-    Preference{page:NavPage::Video,group:"Capture",title:"Quality",icon:Icon::Quality,keywords:"video quality screenshot screen shot low medium high max display screen monitor resolution 360p 480p 720p 1080p 1440p 2160p 4k native fps frame rate format bitrate codec av1 hevc h264 mouse cursor"},
-    Preference{page:NavPage::Audio,group:"Capture",title:"Audio",icon:Icon::Audio,keywords:"voice microphone speakers sound output input devices volume mic level headset headphones refresh"},
-    Preference{page:NavPage::Storage,group:"Capture",title:"Storage",icon:Icon::Folder,keywords:"screenshot screen shot copy clipboard paste library clips folder path location files disk space auto-delete cleanup recycle bin retention days"},
-    Preference{page:NavPage::Detection,group:"Clipping",title:"Detection",icon:Icon::Detection,keywords:"trigger sounds laughter sensitivity threshold timing sources cooldown calibration profiles auto-save automatic wait delay"},
-    Preference{page:NavPage::Voice,group:"Clipping",title:"Voice commands",icon:Icon::Microphone,keywords:"speech phrases cancel clip offline screenshot screen shot picture png jpeg"},
-    Preference{page:NavPage::Settings(SettingsTab::Games),group:"Clipping",title:"Games",icon:Icon::Games,keywords:"apps profiles game only monitor active ignore"},
-    Preference{page:NavPage::Settings(SettingsTab::Shortcuts),group:"App",title:"Shortcuts",icon:Icon::Shortcuts,keywords:"screenshot screen shot video editor undo redo keys hotkey keyboard controller gamepad save pause"},
-    Preference{page:NavPage::Settings(SettingsTab::Notifications),group:"App",title:"Notifications",icon:Icon::Notification,keywords:"screenshot screen shot popup position size small medium large display monitor sound cues volume test exclude clips"},
-    Preference{page:NavPage::Settings(SettingsTab::General),group:"App",title:"General",icon:Icon::Gear,keywords:"theme dark light appearance delete clips confirmation favorites startup start windows tray minimized updates diagnostics logs setup version changelog release privacy policy data"},
-    Preference{page:NavPage::Settings(SettingsTab::Labs),group:"App",title:"Labs",icon:Icon::Labs,keywords:"light tray startup minimized memory ram window voice recognition commands silence sleep always awake listening cpu accuracy mic microphone exclude mute audio clips light lite model memory ram gpu video skip unchanged frames idle desktop tray icon status colors timer recording"},
+    Preference{page:NavPage::Capture,group:"Capture",title:"Recording",note:"What gets saved, and how long each clip is.",icon:Icon::Record,keywords:"video mode audio only wav m4a flac length duration before after lookback long buffer drive disk ssd memory ram"},
+    Preference{page:NavPage::Video,group:"Capture",title:"Quality",note:"How sharp clips and screenshots look.",icon:Icon::Quality,keywords:"video quality screenshot screen shot low medium high max display screen monitor resolution 360p 480p 720p 1080p 1440p 2160p 4k native fps frame rate format bitrate codec av1 hevc h264 mouse cursor"},
+    Preference{page:NavPage::Audio,group:"Capture",title:"Audio",note:"Which sounds end up in your clips.",icon:Icon::Audio,keywords:"voice microphone speakers sound output input devices volume mic level headset headphones refresh"},
+    Preference{page:NavPage::Storage,group:"Capture",title:"Storage",note:"Where clips live, and when old ones go.",icon:Icon::Folder,keywords:"screenshot screen shot copy clipboard paste library clips folder path location files disk space auto-delete cleanup recycle bin retention days copy videos automatically"},
+    Preference{page:NavPage::Detection,group:"Clipping",title:"Detection",note:"The sounds that make a clip for you.",icon:Icon::Detection,keywords:"trigger sounds laughter sensitivity threshold timing sources cooldown calibration profiles auto-save automatic wait delay"},
+    Preference{page:NavPage::Voice,group:"Clipping",title:"Voice commands",note:"Clip things just by saying so.",icon:Icon::Microphone,keywords:"speech phrases cancel clip offline screenshot screen shot picture png jpeg"},
+    Preference{page:NavPage::Settings(SettingsTab::Games),group:"Clipping",title:"Games",note:"Let each game have its own sound settings.",icon:Icon::Games,keywords:"apps profiles game only monitor active ignore"},
+    Preference{page:NavPage::Settings(SettingsTab::Shortcuts),group:"App",title:"Shortcuts",note:"Save the moment without leaving your game.",icon:Icon::Shortcuts,keywords:"screenshot screen shot video editor undo redo keys hotkey keyboard controller gamepad save pause"},
+    Preference{page:NavPage::Settings(SettingsTab::Notifications),group:"App",title:"Notifications",note:"The popup you see when a clip is ready.",icon:Icon::Notification,keywords:"screenshot screen shot popup position size small medium large display monitor sound cues volume test exclude clips hide popups in games quiet fullscreen no popup blocked blocking protected netflix prevents recording"},
+    Preference{page:NavPage::Settings(SettingsTab::General),group:"App",title:"General",note:"Looks, startup and updates.",icon:Icon::Gear,keywords:"theme dark light appearance tray icon status colors timer recording delete clips confirmation favorites startup start windows light tray startup minimized memory ram updates diagnostics logs setup version changelog release privacy policy data"},
+    Preference{page:NavPage::Settings(SettingsTab::Labs),group:"App",title:"Labs",note:"Early experimental features. Some may not work right, change or go away.",icon:Icon::Labs,keywords:"new look design redesign style restart voice recognition commands silence sleep always awake listening cpu accuracy mic microphone exclude mute audio clips light lite model memory ram gpu video skip unchanged frames idle desktop"},
 ];
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(debug_assertions, derive(serde::Serialize, serde::Deserialize))]
@@ -609,6 +650,12 @@ fn finishing_progress_label(progress: (usize, u32)) -> String {
     }
 }
 
+/// The write rate depends only on the chosen quality, so say what it is on this PC.
+fn long_buffer_note(settings: &Settings) -> String {
+    let now = if settings.audio_clip_length <= 60 { " You keep 1 minute or less, so it isn't needed right now." } else { "" };
+    format!("Uses much less RAM when you keep more than 1 minute. Older footage waits in a temporary file that's deleted when you pause or quit. Using an SSD is best.{now}")
+}
+
 fn copy_clip_file(file: &str) -> &'static str {
     let Ok(path) = std::path::absolute(file) else {
         return "Couldn't find the clip.";
@@ -616,7 +663,7 @@ fn copy_clip_file(file: &str) -> &'static str {
     if !path.is_file() {
         return "Couldn't find the clip.";
     }
-    match arboard::Clipboard::new().and_then(|mut clipboard| clipboard.set().file_list(&[path])) {
+    match screenshot::copy_file(&path) {
         Ok(()) => "Clip copied to clipboard.",
         Err(_) => "Couldn't copy the clip. Try again.",
     }
@@ -698,6 +745,53 @@ fn favorite_button(ui: &mut egui::Ui, favorite: bool) -> bool {
         .clicked()
 }
 
+/// New pages rise into place. Returns how far along that is, from 0 to 1.
+fn page_arrival(ctx: &egui::Context, page: NavPage) -> f32 {
+    const TIME: f64 = 0.28;
+    let id = egui::Id::new("page_arrival");
+    let now = ctx.input(|i| i.time);
+    let since = match ctx.data(|d| d.get_temp::<(NavPage, f64)>(id)) {
+        Some((shown, since)) if shown == page => since,
+        before => {
+            let since = if before.is_some() && winutil::animations_enabled() { now } else { now - TIME };
+            ctx.data_mut(|d| d.insert_temp(id, (page, since)));
+            since
+        }
+    };
+    let left = 1. - ((now - since) / TIME).clamp(0., 1.) as f32;
+    if left > 0. {
+        ctx.request_repaint();
+    }
+    1. - left.powi(3)
+}
+
+/// What Home offers right now. Each look draws these in its own order and style.
+#[derive(Debug, Default, PartialEq)]
+struct HomeActions {
+    resume: bool,
+    pause: bool,
+    /// Shown when set, and clickable when true.
+    save: Option<bool>,
+    stop: Option<bool>,
+    record: Option<&'static str>,
+}
+
+impl HomeActions {
+    /// `save` is whether a clip could be saved, if saving applies at all.
+    /// `record` is whether a manual recording would capture the desktop, if one can start.
+    fn new(running: bool, recording: Option<&str>, save: Option<bool>, record: Option<bool>) -> Self {
+        if let Some(state) = recording {
+            return Self { save, stop: Some(state != "Saving\u{2026}"), ..Self::default() };
+        }
+        let desktop = record.map(|desktop| if desktop || !running { "Record desktop" } else { "Record" });
+        if running {
+            Self { pause: true, save, record: desktop, ..Self::default() }
+        } else {
+            Self { resume: true, record: desktop, ..Self::default() }
+        }
+    }
+}
+
 fn home_action(ui: &mut egui::Ui, label: &str) -> egui::Response {
     let p = ui.painter().clone();
     let (rect, hit) = ui.allocate_exact_size(Vec2::new(144., 42.), Sense::click());
@@ -719,12 +813,7 @@ fn home_action(ui: &mut egui::Ui, label: &str) -> egui::Response {
         },
     );
     if hit.has_focus() {
-        p.rect_stroke(
-            r.expand(3.),
-            12,
-            Stroke::new(1.0_f32, col_acc2()),
-            StrokeKind::Inside,
-        );
+        theme::focus_ring(&p, r, 10);
     }
     p.text(
         r.center(),
@@ -822,8 +911,8 @@ impl LibrarySearch {
             ui.scroll_to_rect(rect, Some(egui::Align::Center));
         }
         let painter = ui.painter();
-        painter.rect_filled(rect, RADIUS_SM, col_card());
-        painter.rect_stroke(rect, RADIUS_SM, Stroke::new(1.0_f32, if focused { col_acc() } else { col_line2() }), StrokeKind::Inside);
+        painter.rect_filled(rect, radius_sm(), col_card());
+        painter.rect_stroke(rect, radius_sm(), Stroke::new(1.0_f32, if focused { col_acc() } else { col_line2() }), StrokeKind::Inside);
         let center = rect.left_center() + Vec2::new(15.0, -1.0);
         let line = Stroke::new(1.5_f32, col_t2());
         painter.circle_stroke(center, 5.0, line);
@@ -1369,10 +1458,10 @@ fn suspended_restore_modal_copy(
     };
     let discard_label = match (dirty, pending_exit) {
         (true, Some(super::bridge::ExitAction::Quit)) => "Discard & Quit",
-        (true, Some(super::bridge::ExitAction::Restart)) => "Discard & Restart",
+        (true, Some(super::bridge::ExitAction::Restart | super::bridge::ExitAction::Relaunch)) => "Discard & Restart",
         (true, None) => "Discard edits",
         (false, Some(super::bridge::ExitAction::Quit)) => "Close & Quit",
-        (false, Some(super::bridge::ExitAction::Restart)) => "Close & Restart",
+        (false, Some(super::bridge::ExitAction::Restart | super::bridge::ExitAction::Relaunch)) => "Close & Restart",
         (false, None) => "Close editor",
     };
     (heading, body, discard_label)
@@ -1416,6 +1505,7 @@ pub struct ClipItApp {
     clip_lengths: clips::ClipLengthCache,
     library_cache: LibraryCache,
     history_snapshot: Option<(u64, Arc<Vec<HistoryEntry>>)>,
+    hotkey_presses: u32,
     sound_tuning: Option<&'static str>,
     running_apps_cache: Vec<winutil::AppWindow>,
     show_running_apps: bool,
@@ -1525,6 +1615,7 @@ impl ClipItApp {
             clip_lengths: Default::default(),
             library_cache: LibraryCache::default(),
             history_snapshot: None,
+            hotkey_presses: 0,
             sound_tuning: None,
             running_apps_cache: Vec::new(),
             show_running_apps: false,
@@ -1797,12 +1888,7 @@ impl ClipItApp {
             Vec2::new(ui.available_width(), 46.),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
-                ui.label(
-                    RichText::new(format!("{} selected", self.selected.len()))
-                        .size(17.)
-                        .strong()
-                        .color(col_t1()),
-                );
+                ui.label(theme::title(ui.ctx(), format!("{} selected", self.selected.len()), 17., 17.));
                 let all = self.selected.len() == visible.len();
                 let label = if all {
                     "Deselect all".to_owned()
@@ -1818,9 +1904,7 @@ impl ClipItApp {
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if secondary_button(ui, None, "Cancel", 32.).clicked()
-                        || (self.delete_selection.is_empty()
-                            && self.rename_clip.is_none() && self.assign_game.is_none()
-                            && self.confirm_delete_unsaved.is_none()
+                        || (!self.asking_about_clips()
                             && self.setup_modal.is_none()
                             && self.phrase_editor.is_none()
                             && !ui.memory(|m| m.any_popup_open())
@@ -1924,13 +2008,7 @@ impl ClipItApp {
         if !delete {
             let mut cancel = false;
             let modal = egui::Modal::new(egui::Id::new("delete_selected"))
-                .frame(
-                    egui::Frame::new()
-                        .fill(col_card())
-                        .stroke(Stroke::new(1.0_f32, col_line2()))
-                        .inner_margin(22)
-                        .corner_radius(14),
-                )
+                .frame(theme::dialog_frame(22))
                 .show(ctx, |ui| {
                     ui.set_width(348.);
                     let heading = match (count, favorites.len()) {
@@ -1941,7 +2019,7 @@ impl ClipItApp {
                         (1, _) => "Delete favorite clip?".to_owned(),
                         _ => format!("Delete {count} clips?"),
                     };
-                    ui.label(RichText::new(heading).size(20.).strong().color(col_t1()));
+                    ui.label(theme::title(ui.ctx(), heading, 20., 20.));
                     ui.add_space(6.);
                     if count == 1 {
                         ui.add(egui::Label::new(RichText::new(&title).color(col_t1())).truncate())
@@ -1967,7 +2045,8 @@ impl ClipItApp {
                     );
                     if favorites.is_empty() {
                         ui.add_space(10.);
-                        ui.checkbox(
+                        theme::checkbox(
+                            ui,
                             &mut self.skip_confirmation,
                             "Don’t ask again for non-favorites",
                         );
@@ -2039,9 +2118,22 @@ impl ClipItApp {
         } else {
             audio_clips_folder(settings)
         };
-        if std::fs::create_dir_all(&folder).is_err() || !winutil::open_folder(&folder) {
+        self.open_folder(&folder);
+    }
+
+    fn open_folder(&mut self, folder: &Path) {
+        if std::fs::create_dir_all(folder).is_err() || !winutil::open_folder(folder) {
             self.flash("Couldn't open the folder.");
         }
+    }
+
+    /// Whether a rename, game choice or delete question about clips is open.
+    /// Callers add the other windows that matter to them, since those differ.
+    fn asking_about_clips(&self) -> bool {
+        self.rename_clip.is_some()
+            || self.assign_game.is_some()
+            || !self.delete_selection.is_empty()
+            || self.confirm_delete_unsaved.is_some()
     }
 }
 
@@ -2134,10 +2226,18 @@ impl eframe::App for ClipItApp {
                         ui.heading("Closing…");
                         return;
                     }
-                    ui.heading("Finishing saves before closing…");
+                    ui.heading(if self.bridge.updating() {
+                        "Getting the update ready…"
+                    } else {
+                        "Finishing saves before closing…"
+                    });
                     if self.bridge.exit_slow() {
                         ui.add_space(10.);
-                        ui.label(RichText::new("This is taking a while. An export or recording may still be saving.").color(col_t2()));
+                        ui.label(RichText::new(if self.bridge.updating() {
+                            "This is taking a while. The update is still being checked."
+                        } else {
+                            "This is taking a while. An export or recording may still be saving."
+                        }).color(col_t2()));
                         ui.add_space(14.);
                         if secondary_button(ui, None, "Close without waiting", 34.)
                             .on_hover_text("Drops unfinished exports. Recordings and original clips are kept.")
@@ -2168,6 +2268,7 @@ impl eframe::App for ClipItApp {
                 self.library_files.focused = false;
                 self.begin_hide_player(ctx);
                 self.thumb_textures.clear();
+                onboarding::release_art(ctx);
                 self.ctrl.lock().thumb_cache.clear();
                 winutil::trim_working_set();
                 self.bridge.settle_hidden_event_loop();
@@ -2206,6 +2307,7 @@ impl eframe::App for ClipItApp {
             saving_clip,
         ) = {
             let c = self.ctrl.lock();
+            self.hotkey_presses = c.hotkey_presses;
             (
                 c.settings_arc(),
                 c.status(),
@@ -2400,6 +2502,31 @@ impl eframe::App for ClipItApp {
                 }
                 self.close_visible_player();
                 ctx.request_repaint();
+            } else if p.was_replaced() && self.pending_page.is_none() && self.pending_exit.is_none() {
+                // Reopen on the edited version, now that it took the original's place.
+                let full = p.full;
+                let replacement = p.take_replacement();
+                self.bridge.set_editing(false);
+                self.close_visible_player();
+                if let Some((entry, message)) = replacement {
+                    let id = entry.runtime_id;
+                    match Player::new(_frame, entry, ctx, &self.bridge, false) {
+                        Ok(mut player) => {
+                            player.full = full;
+                            player.set_notice(message);
+                            self.ctrl.lock().playing_clip = Some(id);
+                            self.player = Some(player);
+                        }
+                        Err(err) => {
+                            log::warn!("Couldn't reopen the replaced clip: {err}");
+                            if full {
+                                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+                            }
+                            self.flash(message);
+                        }
+                    }
+                }
+                ctx.request_repaint();
             } else if p.full {
                 p.fit(ctx.screen_rect(), ctx.pixels_per_point());
                 return;
@@ -2428,6 +2555,14 @@ impl eframe::App for ClipItApp {
             if let Some(result) = result {
                 self.flash(result.message);
             }
+        }
+        let replaced = std::mem::take(&mut *self.bridge.replaced_files.lock());
+        for path in replaced {
+            self.library_files.last_check = None;
+            self.thumb_textures.remove(&path);
+            self.clip_lengths.invalidate(&path);
+            thumb_cache.invalidate(&path);
+            wav_cache.invalidate(&path);
         }
         let showing_clips = matches!(self.page, NavPage::Home | NavPage::Library);
         let revision = self.history_snapshot.as_ref().unwrap().0;
@@ -2486,6 +2621,15 @@ impl eframe::App for ClipItApp {
         if !self.page.is_setting() {
             self.workspace = self.page;
         }
+        // The editor is a page of its own on a plain background.
+        let fresh = theme::fresh();
+        let scenic = fresh && self.player.is_none();
+        if scenic {
+            onboarding::backdrop(ctx);
+        } else if fresh {
+            // The sidebar is see-through, so it needs something behind it.
+            ctx.layer_painter(egui::LayerId::background()).rect_filled(ctx.screen_rect(), 0, col_bg());
+        }
         if let Some(destination) = sidebar(ctx, self.workspace, visible.len(), |ui| {
             if !version::STORE {
                 self.ui_sidebar_updates(ui, &update_state, settings.install_on_startup());
@@ -2505,7 +2649,7 @@ impl eframe::App for ClipItApp {
 
         // ---------- Main Content Panel ----------
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(col_bg()).inner_margin(egui::Margin {
+            .frame(egui::Frame::new().fill(if scenic { Color32::TRANSPARENT } else { col_bg() }).inner_margin(egui::Margin {
                 left: 28,
                 right: 28,
                 top: 22,
@@ -2543,6 +2687,11 @@ impl eframe::App for ClipItApp {
                         egui::Layout::top_down(egui::Align::LEFT),
                         |ui| {
                             ui.set_width(width);
+                            if fresh {
+                                let arrival = page_arrival(ctx, workspace);
+                                ui.set_opacity(arrival);
+                                ui.add_space((1. - arrival) * 18.);
+                            }
 
                             egui::ScrollArea::vertical()
                                 .id_salt(workspace)
@@ -2580,8 +2729,9 @@ impl eframe::App for ClipItApp {
         if self.page.is_setting() {
             let capturing = rec_hk.is_some() || pad_capturing;
             self.settings_dialog(ctx, capturing, |app, ui| match app.page {
-                NavPage::Capture | NavPage::Video | NavPage::Storage => {
-                    app.ui_capture(ui, &settings, &video_status, &storage_cache)
+                NavPage::Video | NavPage::Storage => app.ui_capture(ui, &settings, &video_status, &storage_cache),
+                NavPage::Capture => {
+                    theme::group(ui, |ui| app.ui_capture(ui, &settings, &video_status, &storage_cache));
                 }
                 NavPage::Audio => {
                     ui.horizontal(|ui| {
@@ -2608,84 +2758,61 @@ impl eframe::App for ClipItApp {
                     app.ui_general(ui, &settings, &update_state)
                 }
                 NavPage::Settings(SettingsTab::Labs) => {
-                    let mut colors = settings.tray_status_colors;
-                    setting_row(
-                        ui,
-                        "Color-coded system tray icon",
-                        Some("Green when ready, red while recording, yellow for warnings. Hover to see recording time."),
-                        false,
-                        true,
-                        |ui| {
-                            if toggle_switch(ui, &mut colors).changed() {
-                                app.ctrl.lock().mutate_settings(|s| s.tray_status_colors = colors);
-                            }
-                        },
-                    );
-                    let mut awake = settings.voice_always_awake;
-                    setting_row(
-                        ui,
-                        "Keep voice recognition active",
-                        Some("May catch more commands after silence. Uses more CPU while you’re quiet."),
-                        false,
-                        true,
-                        |ui| {
-                            if toggle_switch(ui, &mut awake).changed() {
-                                app.ctrl.lock().mutate_settings(|s| s.voice_always_awake = awake);
-                            }
-                        },
-                    );
-                    let mut lite = settings.voice_lite_mode;
-                    setting_row(
-                        ui,
-                        "Light voice mode",
-                        Some("Uses about half the memory and hears \"clip that\" more often. May save a clip by accident now and then. Phrases you add yourself work less reliably."),
-                        false,
-                        true,
-                        |ui| {
-                            if toggle_switch(ui, &mut lite).changed() {
-                                app.ctrl.lock().mutate_settings(|s| s.voice_lite_mode = lite);
-                            }
-                        },
-                    );
-                    let mut skip = settings.skip_unchanged_frames;
-                    setting_row(
-                        ui,
-                        "Skip unchanged frames",
-                        Some("Uses less GPU when the screen is still. Audio keeps recording and motion is captured at your usual frame rate."),
-                        false,
-                        true,
-                        |ui| {
-                            if toggle_switch(ui, &mut skip).changed() {
-                                app.ctrl.lock().mutate_settings(|s| s.skip_unchanged_frames = skip);
-                            }
-                        },
-                    );
-                    let mut lazy = settings.lazy_tray_ui;
-                    setting_row(
-                        ui,
-                        "Light tray startup",
-                        Some("Uses less memory when Clip it! starts minimized. The window takes a moment to open the first time. Applies the next time you start the app."),
-                        false,
-                        true,
-                        |ui| {
-                            if toggle_switch(ui, &mut lazy).changed() {
-                                app.ctrl.lock().mutate_settings(|s| s.lazy_tray_ui = lazy);
-                            }
-                        },
-                    );
-                    let mut exclude_mic = settings.exclude_mic_from_clips;
-                    setting_row(
-                        ui,
-                        "Exclude mic from saved clips",
-                        Some("Still listens for voice commands and sounds, without recording your voice."),
-                        false,
-                        false,
-                        |ui| {
-                            if toggle_switch(ui, &mut exclude_mic).changed() {
-                                app.ctrl.lock().mutate_settings(|s| s.exclude_mic_from_clips = exclude_mic);
-                            }
-                        },
-                    );
+                    theme::group(ui, |ui| {
+                        app.look_setting(ui, &settings);
+                        let mut awake = settings.voice_always_awake;
+                        setting_row(
+                            ui,
+                            "Keep voice recognition active",
+                            Some("May catch more commands after silence. Uses more CPU while you’re quiet."),
+                            false,
+                            true,
+                            |ui| {
+                                if toggle_switch(ui, &mut awake).changed() {
+                                    app.ctrl.lock().mutate_settings(|s| s.voice_always_awake = awake);
+                                }
+                            },
+                        );
+                        let mut lite = settings.voice_lite_mode;
+                        setting_row(
+                            ui,
+                            "Light voice mode",
+                            Some("Uses about half the memory and hears \"clip that\" more often. May save a clip by accident now and then. Phrases you add yourself work less reliably."),
+                            false,
+                            true,
+                            |ui| {
+                                if toggle_switch(ui, &mut lite).changed() {
+                                    app.ctrl.lock().mutate_settings(|s| s.voice_lite_mode = lite);
+                                }
+                            },
+                        );
+                        let mut skip = settings.skip_unchanged_frames;
+                        setting_row(
+                            ui,
+                            "Skip unchanged frames",
+                            Some("Uses less GPU when the screen is still. Audio keeps recording and motion is captured at your usual frame rate."),
+                            false,
+                            true,
+                            |ui| {
+                                if toggle_switch(ui, &mut skip).changed() {
+                                    app.ctrl.lock().mutate_settings(|s| s.skip_unchanged_frames = skip);
+                                }
+                            },
+                        );
+                        let mut exclude_mic = settings.exclude_mic_from_clips;
+                        setting_row(
+                            ui,
+                            "Exclude mic from saved clips",
+                            Some("Still listens for voice commands and sounds, without recording your voice."),
+                            false,
+                            false,
+                            |ui| {
+                                if toggle_switch(ui, &mut exclude_mic).changed() {
+                                    app.ctrl.lock().mutate_settings(|s| s.exclude_mic_from_clips = exclude_mic);
+                                }
+                            },
+                        );
+                    });
                 }
                 NavPage::WhatsNew => app.ui_whats_new(ui),
                 _ => unreachable!(),
@@ -2731,11 +2858,11 @@ impl eframe::App for ClipItApp {
             let mut apply = false;
             let mut cancel = false;
             let dialog = egui::Modal::new(egui::Id::new("recording_change"))
-                .frame(card_frame().inner_margin(egui::Margin::same(22)))
+                .frame(theme::question_frame())
                 .show(ctx, |ui| {
                     ui.set_width(390.);
                     ui.spacing_mut().item_spacing.y = 14.;
-                    ui.label(RichText::new("Stop recording to apply this change?").size(17.).strong().color(col_t1()));
+                    ui.label(theme::title(ui.ctx(), "Stop recording to apply this change?", 17., 17.));
                     ui.label(RichText::new("Your recording will be saved to the Library before the setting changes.").color(col_t2()));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         apply = danger_button(ui, None, "Stop and apply", 32.).clicked();
@@ -2839,11 +2966,12 @@ impl ClipItApp {
             .frame(
                 egui::Frame::new()
                     .fill(theme::tone(
-                        Color32::from_rgb(24, 25, 30),
+                        theme::look(Color32::from_rgb(0x16, 0x13, 0x1A), Color32::from_rgb(24, 25, 30)),
                         Color32::from_rgb(255, 255, 255),
                     ))
                     .stroke(Stroke::new(1.0_f32, col_line2()))
-                    .corner_radius(16),
+                    .shadow(if theme::fresh() { theme::float_shadow() } else { egui::Shadow::NONE })
+                    .corner_radius(theme::look(20, 16)),
             )
             .show(ctx, |ui| {
                 ui.set_min_size(size);
@@ -2854,14 +2982,14 @@ impl ClipItApp {
                 ui.painter().rect_filled(
                     rail,
                     CornerRadius {
-                        nw: 15,
-                        sw: 15,
+                        nw: theme::look(19, 15),
+                        sw: theme::look(19, 15),
                         ne: 0,
                         se: 0,
                     },
                     theme::tone(
-                        Color32::from_rgb(17, 18, 22),
-                        Color32::from_rgb(242, 243, 245),
+                        theme::look(Color32::from_rgb(0x11, 0x0E, 0x14), Color32::from_rgb(17, 18, 22)),
+                        theme::look(Color32::from_rgb(0xF8, 0xF1, 0xEB), Color32::from_rgb(242, 243, 245)),
                     ),
                 );
                 ui.painter()
@@ -2876,12 +3004,12 @@ impl ClipItApp {
                 nav.add_space(4.);
                 nav.horizontal(|ui| {
                     ui.add_space(6.);
-                    ui.label(RichText::new("Settings").size(20.).strong().color(col_t1()));
+                    ui.label(theme::title(ui.ctx(), "Settings", 20., 20.));
                 });
                 nav.add_space(10.);
                 let field = nav.add(
                     egui::TextEdit::singleline(&mut self.settings_search)
-                        .hint_text("Search settings")
+                        .hint_text(if theme::fresh() { RichText::new("Search settings").color(col_t3()) } else { RichText::new("Search settings") })
                         .margin(egui::Margin::symmetric(10, 8))
                         .desired_width(f32::INFINITY),
                 );
@@ -2914,6 +3042,8 @@ impl ClipItApp {
                                 ui.add_space(2.);
                             }
                             let active = self.page == pref.page;
+                            let active_fill = theme::look(col_acc_dim(),
+                                theme::tone(Color32::from_rgb(60, 43, 35), Color32::from_rgb(251, 227, 214)));
                             let h = if size.y < 600. { 30. } else { 36. };
                             let (r, hit) = ui.allocate_exact_size(
                                 Vec2::new(ui.available_width(), h),
@@ -2923,15 +3053,8 @@ impl ClipItApp {
                             if active || hit.hovered() || hit.has_focus() {
                                 ui.painter().rect_filled(
                                     r,
-                                    7,
-                                    if active {
-                                        theme::tone(
-                                            Color32::from_rgb(60, 43, 35),
-                                            Color32::from_rgb(251, 227, 214),
-                                        )
-                                    } else {
-                                        col_hover()
-                                    },
+                                    theme::look(10, 7),
+                                    if active { active_fill } else { col_hover() },
                                 );
                             }
                             let color = if active {
@@ -2939,10 +3062,7 @@ impl ClipItApp {
                             } else if hit.hovered() {
                                 col_t1()
                             } else {
-                                theme::tone(
-                                    Color32::from_rgb(194, 194, 203),
-                                    Color32::from_rgb(57, 62, 73),
-                                )
+                                theme::look(col_t2(), theme::tone(Color32::from_rgb(194, 194, 203), Color32::from_rgb(57, 62, 73)))
                             };
                             paint_icon(
                                 ui.painter(),
@@ -2957,7 +3077,7 @@ impl ClipItApp {
                                 r.left_center() + Vec2::new(37., 0.),
                                 Align2::LEFT_CENTER,
                                 pref.title,
-                                FontId::proportional(14.),
+                                if theme::fresh() { theme::sidebar_font(ui.ctx(), 13.5) } else { FontId::proportional(14.) },
                                 color,
                             );
                             hit.widget_info(|| {
@@ -2989,25 +3109,37 @@ impl ClipItApp {
                     self.show_running_apps = false;
                     self.page = page;
                 }
-                let title = PREFERENCES
+                let (title, note, icon) = PREFERENCES
                     .iter()
                     .find(|p| p.page == self.page)
-                    .map_or("What's New", |p| p.title);
+                    .map_or(("What's New", "What changed in each version.", Icon::Refresh), |p| (p.title, p.note, p.icon));
                 let top = bounds.top();
                 let inset = if size.x < 900. { 22. } else { 32. };
-                let head = bounds.with_min_x(split).with_max_y(top + 68.);
-                ui.painter().text(
-                    head.left_center() + Vec2::new(inset, 0.),
-                    Align2::LEFT_CENTER,
-                    title,
-                    FontId::proportional(22.),
-                    col_t1(),
-                );
-                ui.painter().hline(
-                    head.x_range(),
-                    head.bottom(),
-                    Stroke::new(1.0_f32, col_line()),
-                );
+                let head = bounds.with_min_x(split).with_max_y(top + if size.y < 600. || !theme::fresh() { 68. } else { 88. });
+                if theme::fresh() {
+                    onboarding::header_glow(ui.painter(), head.shrink(1.));
+                    let badge = Rect::from_center_size(head.left_center() + Vec2::new(inset + 21., 0.), Vec2::splat(42.));
+                    ui.painter().rect(badge, 13, col_acc_dim(), Stroke::new(1.0_f32, col_acc_line()), StrokeKind::Inside);
+                    paint_icon(ui.painter(), badge.shrink(11.), icon, col_acc2());
+                    let words = head.left_center() + Vec2::new(inset + 56., 0.);
+                    ui.painter().text(
+                        words - Vec2::new(0., 10.),
+                        Align2::LEFT_CENTER,
+                        title,
+                        theme::heading_font(ui.ctx(), 21.),
+                        col_t1(),
+                    );
+                    ui.painter().text(
+                        words + Vec2::new(0., 13.),
+                        Align2::LEFT_CENTER,
+                        note,
+                        FontId::proportional(13.),
+                        col_t2(),
+                    );
+                } else {
+                    ui.painter().text(head.left_center() + Vec2::new(inset, 0.), Align2::LEFT_CENTER, title, FontId::proportional(22.), col_t1());
+                    ui.painter().hline(head.x_range(), head.bottom(), Stroke::new(1.0_f32, col_line()));
+                }
                 let center = head.right_center() - Vec2::new(34., 0.);
                 let x = Rect::from_center_size(center, Vec2::splat(34.));
                 let hit = ui
@@ -3032,7 +3164,7 @@ impl ClipItApp {
                 let content = bounds
                     .with_min_x(split)
                     .with_min_y(head.bottom())
-                    .shrink2(Vec2::new(inset, 14.));
+                    .shrink2(Vec2::new(inset, theme::look(0., 14.)));
                 let mut pane =
                     ui.new_child(egui::UiBuilder::new().max_rect(content).layout(layout));
                 pane.set_clip_rect(content);
@@ -3045,7 +3177,7 @@ impl ClipItApp {
                             ui.label(RichText::new(message).color(col_acc2()));
                         }
                         body(self, ui);
-                        ui.add_space(14.);
+                        ui.add_space(theme::look(24., 14.));
                     });
             });
         if !nested && (close || !modal.any_popup_open) {
@@ -3279,16 +3411,10 @@ impl ClipItApp {
 
         let mut action = RestoreModalAction::None;
         egui::Modal::new(egui::Id::new("suspended_editor_restore"))
-            .frame(
-                egui::Frame::new()
-                    .fill(col_card())
-                    .stroke(Stroke::new(1.0_f32, col_line2()))
-                    .inner_margin(22)
-                    .corner_radius(14),
-            )
+            .frame(theme::dialog_frame(22))
             .show(ctx, |ui| {
                 ui.set_width(388.);
-                ui.label(RichText::new(heading).size(20.).strong().color(col_t1()));
+                ui.label(theme::title(ui.ctx(), heading, 20., 20.));
                 ui.add_space(8.);
                 ui.add(egui::Label::new(RichText::new(body).color(col_t2())).wrap());
                 if dirty && active_export {
@@ -3390,8 +3516,7 @@ impl ClipItApp {
     fn open_pending_file(&mut self, ctx: &egui::Context) {
         let Some((entry, asked)) = self.pending_file.take() else { return };
         if self.setup_modal.is_some() || self.suspended_editor.is_some() || self.phrase_editor.is_some() || self.privacy_open
-            || self.rename_clip.is_some() || self.assign_game.is_some() || !self.delete_selection.is_empty()
-            || self.confirm_delete_unsaved.is_some() || self.ctrl.lock().confirm_recording_change()
+            || self.asking_about_clips() || self.ctrl.lock().confirm_recording_change()
         {
             self.pending_file = Some((entry, asked));
             return;
@@ -3447,13 +3572,13 @@ impl ClipItApp {
         right: impl FnOnce(&mut egui::Ui),
     ) {
         ui.allocate_ui_with_layout(
-            Vec2::new(ui.available_width(), 46.0),
+            Vec2::new(ui.available_width(), header_height()),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
                 ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 1.0;
-                    ui.label(RichText::new(title).size(24.0).strong().color(col_t1()));
-                    ui.label(RichText::new(subtitle).size(12.5).color(col_t3()));
+                    ui.spacing_mut().item_spacing.y = theme::look(0.0, 1.0);
+                    ui.label(theme::title(ui.ctx(), title, 29., 24.));
+                    ui.label(RichText::new(subtitle).size(12.5).color(theme::look(col_t2(), col_t3())));
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), right);
             },
@@ -3481,11 +3606,13 @@ impl ClipItApp {
     ) {
         let seconds = settings.audio_clip_length;
         const READY: &str = "Ready to clip";
+        let fresh = theme::fresh();
+        let good = theme::look(col_acc(), Color32::from_rgb(89, 210, 154));
         let (label, color) = match status {
-            _ if self.preview_recording => (READY, Color32::from_rgb(89, 210, 154)),
-            AppStatus::Waiting => ("Waiting for game", col_warn()),
+            _ if self.preview_recording => (READY, good),
+            AppStatus::Waiting => theme::look(("Waiting for a game", col_acc()), ("Waiting for game", col_warn())),
             AppStatus::Blocked => ("Clipping paused", col_warn()),
-            AppStatus::Paused => ("Paused", col_t3()),
+            AppStatus::Paused => theme::look(("Clip it! is paused", col_acc()), ("Paused", col_t3())),
             AppStatus::Listening => {
                 let c = self.ctrl.lock();
                 let now = c.engine.recorder.now_secs();
@@ -3502,9 +3629,9 @@ impl ClipItApp {
                 {
                     ("Capture interrupted", col_danger())
                 } else if range.is_none() {
-                    ("Starting capture", col_warn())
+                    ("Starting capture", theme::look(col_acc(), col_warn()))
                 } else {
-                    (READY, Color32::from_rgb(89, 210, 154))
+                    (READY, good)
                 }
             }
         };
@@ -3532,6 +3659,13 @@ impl ClipItApp {
         let offer_record = (desktop_record || live)
             && status != AppStatus::Blocked
             && !version::design_preview();
+        let actions = HomeActions::new(
+            running,
+            recording.as_deref(),
+            (status == AppStatus::Listening || self.preview_recording)
+                .then_some(can_save_clip || self.preview_recording),
+            offer_record.then_some(desktop_record),
+        );
         let mut start_record = false;
         let mut stop_record = false;
         if recording.is_some() { ui.ctx().request_repaint_after(Duration::from_millis(200)); }
@@ -3556,8 +3690,9 @@ impl ClipItApp {
             feedback = now;
         }
         let saved = recording.is_none() && now - feedback < 1.7;
+        let stop = theme::look(".", "");
         let headline = if let Some(text) = &recording {
-            text.as_str()
+            text.clone()
         } else if saved {
             if preview {
                 "Preview only"
@@ -3568,9 +3703,11 @@ impl ClipItApp {
             } else {
                 "Clip saved"
             }
+            .to_owned() + stop
         } else {
-            label
+            format!("{label}{stop}")
         };
+        let color = if !fresh { color } else if recording.is_some() { col_danger() } else if saved { col_acc() } else { color };
         let detail = if saved && preview {
             "No file was written".to_owned()
         } else {
@@ -3582,144 +3719,209 @@ impl ClipItApp {
         let gap = 22.;
         // Two 16:9 previews plus the extra footer line up with the large preview.
         let lead = if split {
-            ((width - gap) * 2. + (62. + gap) * 16. / 9.) / 3.
+            ((width - gap) * 2. + theme::look((52. + CLIP_PADDING + gap) * 16. / 9. - CLIP_PADDING, (62. + gap) * 16. / 9.)) / 3.
         } else {
             width
         };
         let side = width - lead - gap;
-        let actions = width;
 
-        ui.add_space(if wide { 20. } else { 8. });
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = if split { gap } else { 0. };
-            ui.allocate_ui_with_layout(
-                Vec2::new(actions, 70.),
-                egui::Layout::left_to_right(egui::Align::Center),
-                |ui| {
-                    ui.set_width(actions);
-
-                    ui.spacing_mut().item_spacing.x = 12.;
-                    let (mark, _) = ui.allocate_exact_size(Vec2::splat(64.), Sense::hover());
-                    let level = telemetry
-                        .values()
-                        .filter(|s| s.alive.elapsed().as_secs() < 2)
-                        .map(|s| loudness_meter(s.volume))
-                        .fold(0.0_f32, f32::max);
-                    let level = if self.preview_recording {
-                        0.48 + 0.22 * (now as f32 * 3.8).sin()
-                    } else {
-                        level
+        let level = telemetry
+            .values()
+            .filter(|s| s.alive.elapsed().as_secs() < 2)
+            .map(|s| loudness_meter(s.volume))
+            .fold(0.0_f32, f32::max);
+        let level = if self.preview_recording {
+            0.48 + 0.22 * (now as f32 * 3.8).sin()
+        } else {
+            level
+        };
+        let level = ui.ctx().animate_value_with_time(ui.id().with("level"), level, 0.12);
+        if fresh {
+            ui.add_space(if wide { 10. } else { 0. });
+            let (hero, _) = ui.allocate_exact_size(Vec2::new(width, 158.), Sense::hover());
+            let stage = if wide { 214. } else { 164. };
+            let scout = Pos2::new(hero.left() + stage * 0.5, hero.center().y + 4.);
+            let awake = running || recording.is_some();
+            if let Some(cue) = onboarding::buddy(ui, scout, stage * 0.62, level, awake, saved) {
+                sounds::play_chime(settings.sound_volume, &settings.sound_device, cue);
+            }
+            let column = hero.with_min_x(hero.left() + stage + if wide { 20. } else { 10. });
+            let title = onboarding::headline(
+                ui.painter(),
+                column.min + Vec2::new(0., 2.),
+                column.width(),
+                if wide { 42. } else { 34. },
+                &headline,
+                color,
+            );
+            let line = ui.painter().layout_job({
+                let mut job = egui::text::LayoutJob::simple_singleline(detail, FontId::proportional(13.5), col_t2());
+                job.wrap = egui::text::TextWrapping::truncate_at_width(column.width());
+                job
+            });
+            ui.painter().galley(Pos2::new(column.left() + 1., column.top() + 62.), line, col_t2());
+            if preview && self.preview_recording && !saved {
+                ui.painter().text(
+                    title.right_center() + Vec2::new(12., 4.),
+                    Align2::LEFT_CENTER,
+                    "Preview",
+                    FontId::proportional(12.),
+                    col_t3(),
+                );
+            }
+            // Hold the key on screen down long enough to see, however short the real press was.
+            let press_id = ui.id().with("shortcut_press");
+            let (seen, mut until) = ui.data(|d| d.get_temp::<(u32, f64)>(press_id)).unwrap_or((self.hotkey_presses, 0.));
+            if seen != self.hotkey_presses {
+                until = now + 0.15;
+            }
+            ui.data_mut(|d| d.insert_temp(press_id, (self.hotkey_presses, until)));
+            let shortcut_held = now < until;
+            if shortcut_held {
+                ui.ctx().request_repaint();
+            }
+            let bar = Rect::from_min_size(Pos2::new(column.left(), column.top() + 100.), Vec2::new(column.width(), 44.));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(bar).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+                ui.spacing_mut().item_spacing.x = 10.;
+                use onboarding::key_button;
+                if actions.resume {
+                    toggle = key_button(ui, None, "Resume", 146., true, false).clicked();
+                }
+                if let Some(enabled) = actions.save {
+                    let mut action = |label: &str, width: f32, held: bool| {
+                        save |= ui
+                            .add_enabled_ui(enabled, |ui| key_button(ui, None, label, width, true, held))
+                            .inner
+                            .on_disabled_hover_text(save_disabled_reason(status))
+                            .clicked();
                     };
-                    let level =
-                        ui.ctx()
-                            .animate_value_with_time(ui.id().with("level"), level, 0.12);
-                    let p = ui.painter();
-                    if saved {
-                        let c = mark.center();
-                        p.circle_filled(c, 25., col_acc());
-                        p.add(egui::Shape::line(
-                            vec![
-                                c + Vec2::new(-11., 0.),
-                                c + Vec2::new(-3., 8.),
-                                c + Vec2::new(12., -8.),
-                            ],
-                            Stroke::new(3.5_f32, col_bg()),
-                        ));
-                    } else {
-                        // The two tallest strokes double as the pause symbol.
-                        for (i, base) in [5., 12., 22., 40., 24., 13., 28., 36., 18., 10., 5.]
-                            .into_iter()
-                            .enumerate()
-                        {
-                            let center = mark.center() + Vec2::new((i as f32 - 5.) * 5.7, 0.);
-                            let height = if live {
-                                let phase = (now as f32 * 9. + i as f32 * 1.6).sin();
-                                base * (0.45 + level * (0.78 + 0.35 * phase))
-                            } else if i == 4 || i == 6 {
-                                32.
-                            } else {
-                                4.
-                            };
-                            let ink = if live {
-                                col_acc2()
-                            } else if i == 4 || i == 6 {
-                                color
-                            } else {
-                                col_line3()
-                            };
-                            p.rect_filled(
-                                Rect::from_center_size(center, Vec2::new(4., height.max(4.))),
-                                2,
-                                ink,
+                    action("Save clip", 146., false);
+                    if !settings.hotkey.is_empty() && wide {
+                        action(&hotkey, 48., shortcut_held);
+                    }
+                }
+                if let Some(enabled) = actions.stop {
+                    stop_record = ui.add_enabled_ui(enabled, |ui| key_button(ui, None, "Stop", 0., false, false)).inner.clicked();
+                }
+                if let Some(label) = actions.record {
+                    start_record = key_button(ui, None, label, 0., false, false).clicked();
+                }
+                if actions.pause {
+                    toggle = key_button(ui, Some(Icon::Pause), "Pause", 0., false, false).clicked();
+                }
+            });
+        } else {
+            ui.add_space(if wide { 20. } else { 8. });
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = if split { gap } else { 0. };
+                ui.allocate_ui_with_layout(
+                    Vec2::new(width, 70.),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_width(width);
+                        ui.spacing_mut().item_spacing.x = 12.;
+                        let (mark, _) = ui.allocate_exact_size(Vec2::splat(64.), Sense::hover());
+                        let p = ui.painter();
+                        if saved {
+                            let c = mark.center();
+                            p.circle_filled(c, 25., col_acc());
+                            p.add(egui::Shape::line(
+                                vec![
+                                    c + Vec2::new(-11., 0.),
+                                    c + Vec2::new(-3., 8.),
+                                    c + Vec2::new(12., -8.),
+                                ],
+                                Stroke::new(3.5_f32, col_bg()),
+                            ));
+                        } else {
+                            // The two tallest strokes double as the pause symbol.
+                            for (i, base) in [5., 12., 22., 40., 24., 13., 28., 36., 18., 10., 5.]
+                                .into_iter()
+                                .enumerate()
+                            {
+                                let center = mark.center() + Vec2::new((i as f32 - 5.) * 5.7, 0.);
+                                let height = if live {
+                                    let phase = (now as f32 * 9. + i as f32 * 1.6).sin();
+                                    base * (0.45 + level * (0.78 + 0.35 * phase))
+                                } else if i == 4 || i == 6 {
+                                    32.
+                                } else {
+                                    4.
+                                };
+                                let ink = if live {
+                                    col_acc2()
+                                } else if i == 4 || i == 6 {
+                                    color
+                                } else {
+                                    col_line3()
+                                };
+                                p.rect_filled(
+                                    Rect::from_center_size(center, Vec2::new(4., height.max(4.))),
+                                    2,
+                                    ink,
+                                );
+                            }
+                        }
+                        let action_space = if recording.is_some() {
+                            if status == AppStatus::Listening { 274. } else { 120. }
+                        } else if offer_record && running && live {
+                            if desktop_record { 424. } else { 374. }
+                        } else if offer_record { 330. } else if running { 286. } else { 160. };
+                        let (text, _) = ui.allocate_exact_size(
+                            Vec2::new((ui.available_width() - action_space).max(120.), 66.),
+                            Sense::hover(),
+                        );
+                        if recording.as_ref().is_some_and(|s| s.starts_with("Recording")) {
+                            ui.painter().circle_filled(mark.right_top() + Vec2::new(-4., 8.), 5., col_danger());
+                        }
+                        let title = ui.painter().text(
+                            text.left_center(),
+                            Align2::LEFT_CENTER,
+                            &headline,
+                            theme::sidebar_font(ui.ctx(), if headline.len() > 20 && text.width() < 380. {
+                                (text.width() / (headline.len() as f32 * 0.55)).clamp(15., 26.)
+                            } else if wide { 31. } else { 26. }),
+                            col_t1(),
+                        );
+                        if preview && self.preview_recording && !saved {
+                            ui.painter().text(
+                                title.right_center() + Vec2::new(12., 2.),
+                                Align2::LEFT_CENTER,
+                                "Preview",
+                                FontId::proportional(12.),
+                                col_t3(),
                             );
                         }
-                    }
-                    let action_space = if recording.is_some() {
-                        if status == AppStatus::Listening { 274. } else { 120. }
-                    } else if offer_record && running && live {
-                        if desktop_record { 424. } else { 374. }
-                    } else if offer_record { 330. } else if running { 286. } else { 160. };
-                    let (text, _) = ui.allocate_exact_size(
-                        Vec2::new((ui.available_width() - action_space).max(120.), 66.),
-                        Sense::hover(),
-                    );
-                    if recording.as_ref().is_some_and(|s| s.starts_with("Recording")) {
-                        ui.painter().circle_filled(mark.right_top() + Vec2::new(-4., 8.), 5., col_danger());
-                    }
-                    let title = ui.painter().text(
-                        text.left_center(),
-                        Align2::LEFT_CENTER,
-                        headline,
-                        theme::sidebar_font(ui.ctx(), if headline.len() > 20 && text.width() < 380. {
-                            (text.width() / (headline.len() as f32 * 0.55)).clamp(15., 26.)
-                        } else if wide { 31. } else { 26. }),
-                        col_t1(),
-                    );
-                    if preview && self.preview_recording && !saved {
-                        ui.painter().text(
-                            title.right_center() + Vec2::new(12., 2.),
-                            Align2::LEFT_CENTER,
-                            "Preview",
-                            FontId::proportional(12.),
-                            col_t3(),
-                        );
-                    }
-                    ui.interact(text, ui.id().with("capture_details"), Sense::hover())
-                        .on_hover_text(detail);
+                        ui.interact(text, ui.id().with("capture_details"), Sense::hover())
+                            .on_hover_text(detail);
 
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 8.;
-                        if running || recording.is_some() {
-                            if let Some(state) = &recording {
-                                stop_record = ui.add_enabled_ui(state != "Saving\u{2026}", |ui| {
-                                    secondary_button(ui, None, "Stop", 42.)
-                                }).inner.clicked();
-                            } else {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 8.;
+                            if actions.resume {
+                                toggle = home_action(ui, "Resume").clicked();
+                            }
+                            if let Some(enabled) = actions.stop {
+                                stop_record = ui.add_enabled_ui(enabled, |ui| secondary_button(ui, None, "Stop", 42.)).inner.clicked();
+                            }
+                            if actions.pause {
                                 toggle = secondary_button(ui, Some(Icon::Pause), "Pause", 42.).clicked();
-                                if offer_record {
-                                    start_record = secondary_button(ui, None, if desktop_record { "Record desktop" } else { "Record" }, 42.).clicked();
-                                }
                             }
-                            if status == AppStatus::Listening || self.preview_recording {
+                            if let Some(label) = actions.record {
+                                start_record = secondary_button(ui, None, label, 42.).clicked();
+                            }
+                            if let Some(enabled) = actions.save {
                                 save = ui
-                                    .add_enabled_ui(can_save_clip || self.preview_recording, |ui| {
-                                    home_action(ui, "Save clip")
-                                })
-                                .inner
-                                .on_disabled_hover_text(save_disabled_reason(status))
-                                .on_hover_text(&hotkey)
-                                .clicked();
+                                    .add_enabled_ui(enabled, |ui| home_action(ui, "Save clip"))
+                                    .inner
+                                    .on_disabled_hover_text(save_disabled_reason(status))
+                                    .on_hover_text(&hotkey)
+                                    .clicked();
                             }
-                        } else {
-                            toggle = home_action(ui, "Resume").clicked();
-                            if offer_record {
-                                start_record = secondary_button(ui, None, "Record desktop", 42.).clicked();
-                            }
-                        }
-                    });
-                },
-            );
-        });
+                        });
+                    },
+                );
+            });
+        }
         if start_record {
             let mut c = self.ctrl.lock();
             if desktop_record == (c.status() != AppStatus::Listening || !c.snapshot_settings().use_video_mode()) {
@@ -3745,8 +3947,12 @@ impl ClipItApp {
             }
         }
         ui.data_mut(|d| d.insert_temp(save_id, (latest.max(prior), feedback)));
-        ui.add_space(if wide { 22. } else { 10. });
-        paint_hairline(ui, col_line());
+        if fresh {
+            ui.add_space(if wide { 12. } else { 4. });
+        } else {
+            ui.add_space(if wide { 22. } else { 10. });
+            paint_hairline(ui, col_line());
+        }
 
         // Optional compact health-check alert strip
         let bad_checks: Vec<_> = health.iter().filter(|h| h.ok == Some(false)).collect();
@@ -3754,7 +3960,8 @@ impl ClipItApp {
             ui.add_space(12.0);
             egui::Frame::new()
                 .fill(col_warn_bg())
-                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(0x46, 0x38, 0x22)))
+                .stroke(Stroke::new(1.0_f32, theme::look(
+                    theme::tone(Color32::from_rgb(0x55, 0x40, 0x22), Color32::from_rgb(0xEB, 0xCF, 0x98)), Color32::from_rgb(0x46, 0x38, 0x22))))
                 .corner_radius(CornerRadius::same(10))
                 .inner_margin(egui::Margin { left: 14, right: 6, top: 5, bottom: 5 })
                 .show(ui, |ui| {
@@ -3783,11 +3990,28 @@ impl ClipItApp {
                 });
         }
 
+        if settings.look_card && !fresh {
+            ui.add_space(16.);
+            if let Some(yes) = onboarding::look_card(ui, recording.is_none()) {
+                self.ctrl.lock().mutate_settings(|s| {
+                    s.look_card = false;
+                    s.new_look = yes;
+                });
+                if yes {
+                    self.bridge.schedule_exit(super::bridge::ExitAction::Relaunch);
+                } else {
+                    onboarding::release_art(ui.ctx());
+                }
+            }
+            ui.add_space(8.);
+        }
+
         // The selection tools replace the headings in the same slot, so all
         // thumbnails and their click targets stay still as selection changes.
         self.selected.retain(|id| recent.iter().any(|e| e.runtime_id == *id));
+        let heading_font = if fresh { theme::heading_font(ui.ctx(), 17.) } else { theme::sidebar_font(ui.ctx(), 18.) };
         let heading = |ui: &mut egui::Ui, label: &str| {
-            ui.label(RichText::new(label).font(theme::sidebar_font(ui.ctx(), 18.)).color(col_t1()));
+            ui.label(RichText::new(label).font(heading_font.clone()).color(col_t1()));
         };
         if !recent.is_empty() || !self.hidden_preview.is_empty() {
             ui.add_space(4.);
@@ -3813,7 +4037,7 @@ impl ClipItApp {
                                 slot.left_center() + Vec2::new(lead + gap, 0.),
                                 Align2::LEFT_CENTER,
                                 "Earlier",
-                                theme::sidebar_font(ui.ctx(), 18.),
+                                heading_font.clone(),
                                 col_t1(),
                             );
                         }
@@ -3827,19 +4051,21 @@ impl ClipItApp {
             }
         }
         if recent.is_empty() {
-            ui.vertical_centered(|ui| {
-                ui.add_space(52.);
-                heading(ui, "No clips yet");
-                ui.label(
-                    RichText::new(match (running, status) {
-                        (false, _) => "Resume recording to capture your first clip.",
-                        (true, AppStatus::Waiting) => "Open a game to start recording your first moment.",
-                        (true, AppStatus::Blocked) => "Close or minimize the app preventing screen recording to resume.",
-                        (true, _) => "Use Save clip to keep your first moment.",
-                    })
-                    .color(col_t2()),
-                );
-            });
+            let note = match (running, status) {
+                (false, _) => "Resume recording to capture your first clip.",
+                (true, AppStatus::Waiting) => "Open a game to start recording your first moment.",
+                (true, AppStatus::Blocked) => "Close or minimize the app preventing screen recording to resume.",
+                (true, _) => "Use Save clip to keep your first moment.",
+            };
+            if fresh {
+                onboarding::empty_state(ui, "No clips yet.", note, false);
+            } else {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(52.);
+                    heading(ui, "No clips yet");
+                    ui.label(RichText::new(note).color(col_t2()));
+                });
+            }
         } else if split {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
@@ -3894,13 +4120,11 @@ impl ClipItApp {
         thumb_cache: &clips::VideoThumbnailCache,
     ) {
         let exists = !entry.file.is_empty();
-        let (sound, _) = sound_names(&entry.sound);
 
         let time = format_when(&entry.time);
         let meta = format!(
             "{} · {time}",
-            if entry.is_screenshot() && entry.is_edited() { "Edited screenshot" }
-            else if entry.is_screenshot() { "Screenshot" } else if entry.is_edited() { "Edited" } else if entry.is_manual_recording() { "Recording" } else if entry.is_imported() { "Imported" } else { sound }
+            clip_kind(entry)
         );
 
         // A vertical scope keeps the card contents vertical inside the horizontal grid.
@@ -3909,17 +4133,7 @@ impl ClipItApp {
             egui::Layout::top_down(egui::Align::LEFT),
             |ui| {
                 ui.set_width(width);
-                card_frame()
-                    .fill(col_bg())
-                    .inner_margin(egui::Margin::same(4))
-                    .stroke(Stroke::new(
-                        1.0_f32,
-                        if self.selected.contains(&entry.runtime_id) {
-                            col_acc()
-                        } else {
-                            col_bg()
-                        },
-                    ))
+                clip_card(self.selected.contains(&entry.runtime_id))
                     .show(ui, |ui| {
                         let inner_width = ui.available_width();
                         ui.spacing_mut().item_spacing.y = 6.0;
@@ -4088,7 +4302,7 @@ impl ClipItApp {
             } else {
                 "Only new clips go to the Recycle Bin. Manual recordings, favorites, screenshots and edited copies stay."
             }),
-            false, true, |ui| self.cleanup_picker(ui, settings));
+            false, !theme::fresh(), |ui| self.cleanup_picker(ui, settings));
     }
 
     fn ui_history(
@@ -4105,8 +4319,8 @@ impl ClipItApp {
         let folder = audio_clips_folder(settings);
         let count = self.library_cache.visible.len();
         let header = ui.available_rect_before_wrap();
-        ui.allocate_space(Vec2::new(ui.available_width(), 46.));
-        ui.add_space(16.);
+        ui.allocate_space(Vec2::new(ui.available_width(), header_height()));
+        ui.add_space(theme::look(14., 16.));
 
         ui.scope(|ui| {
             let today = Local::now().date_naive();
@@ -4120,8 +4334,7 @@ impl ClipItApp {
             if has_clips {
                 let width = ui.available_width();
                 let inline = width >= 835.;
-                let shortcuts = !self.page.is_setting() && self.rename_clip.is_none() && self.assign_game.is_none() && self.delete_selection.is_empty()
-                    && self.confirm_delete_unsaved.is_none() && self.screenshot_preview.is_none();
+                let shortcuts = !self.page.is_setting() && !self.asking_about_clips() && self.screenshot_preview.is_none();
                 if !inline {
                     self.library_search.field(ui, width, shortcuts);
                     ui.add_space(4.0);
@@ -4139,7 +4352,7 @@ impl ClipItApp {
                         &mut self.library_filters,
                     ).choices;
 
-                    egui::ComboBox::from_id_salt("library_game")
+                    theme::dropdown("library_game")
                         .width(156.)
                         .height(library_game_popup_height(choices.len()))
                         .truncate()
@@ -4204,7 +4417,7 @@ impl ClipItApp {
                                 }
                             }
                         });
-                    egui::ComboBox::from_id_salt("library_sort")
+                    theme::dropdown("library_sort")
                         .width(108.)
                         .selected_text(self.library_filters.sort.label())
                         .show_ui(ui, |ui| {
@@ -4223,9 +4436,7 @@ impl ClipItApp {
                         });
                     let filters = &mut self.library_filters;
                     let mut toggle = |name: &str, active: &mut bool| {
-                        let color = if *active { col_acc2() } else { col_t2() };
-                        let clicked = ui.selectable_label(*active, RichText::new(name).size(13.).color(color)).clicked();
-                        if clicked {
+                        if theme::filter_chip(ui, name, *active) {
                             *active = !*active;
                             prefs_changed = true;
                         }
@@ -4266,7 +4477,7 @@ impl ClipItApp {
                 self.selected.clear();
             }
             let mut toolbar = ui.new_child(egui::UiBuilder::new()
-                .max_rect(header.with_max_y(header.top()+46.))
+                .max_rect(header.with_max_y(header.top()+header_height()))
                 .layout(egui::Layout::top_down(egui::Align::LEFT)));
             if self.selecting || self.deleting_many() {
                 self.selection_bar(&mut toolbar, filtered.iter().map(|&i| &history[i]));
@@ -4297,11 +4508,7 @@ impl ClipItApp {
             }
 
             if filtered.is_empty() {
-                egui::Frame::new()
-                    .inner_margin(egui::Margin::same(20))
-                    .show(ui, |ui| {
-                        ui.label(
-                            RichText::new(if self.library_filters.screenshots {
+                let note = if self.library_filters.screenshots {
                                 "No screenshots match. Turn off Screenshots to see other clips."
                             } else if !self.library_search.query.trim().is_empty() {
                                 "No clips match your search and filters. Try a different title, app or date."
@@ -4311,11 +4518,14 @@ impl ClipItApp {
                                 "No favorites here yet. Click the heart beside a clip to add it."
                             } else {
                                 "Your clips and screenshots will appear here."
-                            })
-                            .size(13.0)
-                            .color(col_t3()),
-                        );
+                            };
+                if theme::fresh() {
+                    onboarding::empty_state(ui, if has_clips { "No matches." } else { "No clips yet." }, note, true);
+                } else {
+                    egui::Frame::new().inner_margin(egui::Margin::same(20)).show(ui, |ui| {
+                        ui.label(RichText::new(note).size(13.0).color(col_t3()));
                     });
+                }
             } else {
                 self.library_grid(ui, history, &filtered, wav_cache, thumb_cache, settings);
             if !self.selected.is_empty() {ui.add_space(72.);}
@@ -4339,7 +4549,7 @@ impl ClipItApp {
         let columns = library_columns(width, large_window);
         let gap = 16.0;
         let card_width = (width - gap * (columns - 1) as f32) / columns as f32;
-        let frame = card_frame().fill(col_bg()).inner_margin(egui::Margin::same(4));
+        let frame = clip_card(false);
         let padding = frame.total_margin().sum();
         let inner_width = card_width - padding.x;
         let thumbnail = Vec2::new(inner_width, inner_width * 9.0 / 16.0);
@@ -4364,15 +4574,7 @@ impl ClipItApp {
                                 egui::Layout::top_down(egui::Align::LEFT),
                                 |ui| {
                                     ui.set_width(card_width);
-                                    frame
-                                        .stroke(Stroke::new(
-                                            1.0_f32,
-                                            if self.selected.contains(&entry.runtime_id) {
-                                                col_acc()
-                                            } else {
-                                                col_bg()
-                                            },
-                                        ))
+                                    clip_card(self.selected.contains(&entry.runtime_id))
                                         .show(ui, |ui| {
                                             ui.set_width(inner_width);
                                             ui.spacing_mut().item_spacing =
@@ -4403,25 +4605,10 @@ impl ClipItApp {
                                                     .map(|due| due - Local::now().timestamp()),
                                             );
 
-                                            let kind = if entry.is_screenshot() && entry.is_edited() {
-                                                "Edited screenshot"
-                                            } else if entry.is_screenshot() {
-                                                "Screenshot"
-                                            } else if entry.is_edited() {
-                                                "Edited"
-                                            } else if entry.is_manual_recording() {
-                                                "Recording"
-                                            } else if entry.is_imported() && !entry.game.is_empty() {
-                                                entry.game.as_str()
-                                            } else if entry.is_imported() {
-                                                "Imported"
-                                            } else {
-                                                sound_names(&entry.sound).0
-                                            };
                                             let meta = format!(
                                                 "{}  ·  {}  ·  {}",
                                                 format_when(&entry.time),
-                                                kind,
+                                                clip_kind(entry),
                                                 size_label
                                             );
                                             self.clip_footer(ui, entry, &meta, exists);
@@ -4449,48 +4636,76 @@ impl ClipItApp {
         if self.page == NavPage::Storage {
             let folder = audio_clips_folder(settings);
             let folder_str = folder.to_string_lossy().into_owned();
-            if let Some(summary) = storage_cache.get_or_refresh(&folder) {
-                ui.label(RichText::new("Clip storage").strong().size(16.));
-                ui.label(RichText::new(format_storage_summary(summary)).color(col_t2()));
-                ui.add_space(10.);
-                paint_hairline(ui, col_line());
-                ui.add_space(8.);
-            }
-            self.cleanup_setting(ui, settings);
-            ui.label(RichText::new(&folder_str).size(12.).color(col_t2()));
-            setting_row(ui, "Clips folder", None, false, true, |ui| {
+            let summary = storage_cache.get_or_refresh(&folder).map(format_storage_summary);
+            let fresh = theme::fresh();
+            let folder_row = |app: &mut Self, ui: &mut egui::Ui| setting_row(ui, "Clips folder", fresh.then_some(folder_str.as_str()), false, true, |ui| {
                 if !settings.audio_clips_folder.is_empty()
                     && ghost_button(ui, None, "Reset", 28.0, false).clicked()
                 {
-                    self.ctrl
+                    app.ctrl
                         .lock()
                         .mutate_settings(|cfg| cfg.audio_clips_folder.clear());
                 }
-                if secondary_button(ui, None, "Open Folder", 28.0).clicked() {
-                    let _ = std::fs::create_dir_all(&folder);
-                    winutil::open_folder(Path::new(&folder_str));
+                if secondary_button(ui, None, "Open folder", 28.0).clicked() {
+                    app.open_folder(&folder);
                 }
-                if secondary_button(ui, None, "Choose Folder…", 28.0).clicked() {
+                if secondary_button(ui, None, "Choose folder…", 28.0).clicked() {
                     if let Some(p) = rfd::FileDialog::new().pick_folder() {
                         let s = p.to_string_lossy().into_owned();
-                        self.ctrl
+                        app.ctrl
                             .lock()
                             .mutate_settings(|cfg| cfg.audio_clips_folder = s);
                     }
                 }
             });
-            let mut copy = settings.screenshot_clipboard;
-            setting_row(ui, "Copy screenshots to clipboard",
-                Some("Save to the Library and copy each new screenshot for pasting."), false, false, |ui| {
-                    if toggle_switch(ui, &mut copy).changed() {
-                        self.ctrl.lock().mutate_settings(|s| s.screenshot_clipboard = copy);
+            if fresh {
+                panel_card(ui, "Clips", summary.as_deref(), |_| {}, |ui| {
+                    folder_row(self, ui);
+                    self.cleanup_setting(ui, settings);
+                });
+                ui.add_space(8.);
+            } else {
+                if let Some(summary) = summary {
+                    ui.label(RichText::new("Clip storage").strong().size(16.));
+                    ui.label(RichText::new(summary).color(col_t2()));
+                    ui.add_space(10.);
+                    paint_hairline(ui, col_line());
+                    ui.add_space(8.);
+                }
+                self.cleanup_setting(ui, settings);
+                ui.label(RichText::new(&folder_str).size(12.).color(col_t2()));
+                folder_row(self, ui);
+            }
+            let (mut clips, mut shots) = (settings.clip_clipboard, settings.screenshot_clipboard);
+            let mut copy_rows = |ui: &mut egui::Ui| {
+                setting_row(ui, "Copy clips to clipboard", None, false, true, |ui| {
+                    if toggle_switch(ui, &mut clips).changed() {
+                        self.ctrl.lock().mutate_settings(|s| s.clip_clipboard = clips);
                     }
                 });
+                setting_row(ui, "Copy screenshots to clipboard", None, false, false, |ui| {
+                    if toggle_switch(ui, &mut shots).changed() {
+                        self.ctrl.lock().mutate_settings(|s| s.screenshot_clipboard = shots);
+                    }
+                });
+            };
+            const COPY_NOTE: &str = "Paste new clips and screenshots right after you take them. Each one replaces what you copied before.";
+            if fresh {
+                panel_card(ui, "Clipboard", Some(COPY_NOTE), |_| {}, copy_rows);
+            } else {
+                ui.add_space(16.);
+                ui.label(RichText::new("Clipboard").strong().size(16.));
+                ui.label(RichText::new(COPY_NOTE).color(col_t2()));
+                ui.add_space(10.);
+                paint_hairline(ui, col_line());
+                ui.add_space(8.);
+                copy_rows(ui);
+            }
             return;
         }
         if self.page == NavPage::Video {
-            ui.label(RichText::new("Videos and screenshots").strong().size(15.));
             let mons = winutil::enumerate_monitors();
+            quality_section(ui, "Videos and screenshots", |ui| {
             let current_lbl = mons
                 .iter().find(|m| m.matches_capture(settings.video_monitor, &settings.video_display_id))
                 .map(|m| m.display_label())
@@ -4561,7 +4776,7 @@ impl ClipItApp {
 
             let mut quality = settings.screenshot_quality;
             if recording_choices(
-                ui, "Screenshot quality", true, &mut quality,
+                ui, "Screenshot quality", !theme::fresh(), &mut quality,
                 &[
                     (2, "Low", "Smaller JPEGs to save space."),
                     (8, "Medium", "Balances detail and file size."),
@@ -4574,10 +4789,13 @@ impl ClipItApp {
                 self.ctrl.lock().mutate_settings(|s| s.screenshot_quality = quality);
             }
 
+            });
             ui.add_space(8.);
-            paint_hairline(ui, col_line());
-            ui.add_space(12.);
-            ui.label(RichText::new("Video only").strong().size(15.));
+            if !theme::fresh() {
+                paint_hairline(ui, col_line());
+                ui.add_space(12.);
+            }
+            quality_section(ui, "Video only", |ui| {
             if !settings.use_video_mode() {
                 text_button_row(ui, 28., |ui| {
                     ui.label(RichText::new("Audio-only mode is on.").color(col_t2()));
@@ -4658,7 +4876,7 @@ impl ClipItApp {
                 "Show mouse cursor",
                 Some("Include your cursor in recorded video clips."),
                 false,
-                true,
+                !theme::fresh(),
                 |ui| {
                     if toggle_switch(ui, &mut cursor).changed() {
                         self.ctrl
@@ -4667,10 +4885,16 @@ impl ClipItApp {
                     }
                 },
             );
+            });
             return;
         }
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 3.;
+            if theme::fresh() {
+                ui.add_space(10.);
+                onboarding::clip_preview(ui, settings.audio_clip_length, settings.audio_clip_forward, 0.);
+                ui.add_space(6.);
+            }
             let mut record_video = settings.use_video_mode();
             let blocked_app = self.ctrl.lock().protected_app_name().map(str::to_string);
             let is_blocked = self.ctrl.lock().status() == AppStatus::Blocked;
@@ -4701,12 +4925,7 @@ impl ClipItApp {
                 }
             };
             setting_row(ui, "Recording mode", Some(&video_sub), false, true, |ui| {
-                if choice(
-                    ui,
-                    "recording_mode",
-                    &mut record_video,
-                    &[("Screen + audio", true), ("Audio only", false)],
-                ) {
+                if two_way(ui, "recording_mode", &mut record_video, &[("Screen + audio", true), ("Audio only", false)]) {
                     let next = if record_video { "video" } else { "audio" }.to_string();
                     self.ctrl.lock().mutate_settings(|s| s.clip_mode = next);
                 }
@@ -4747,6 +4966,15 @@ impl ClipItApp {
                         .mutate_settings(|s| s.audio_clip_forward = fwd_len);
                 }
             });
+
+            if settings.use_video_mode() {
+                let mut on_drive = settings.long_buffer_on_drive;
+                setting_row(ui, "Keep long buffers on your drive", Some(&long_buffer_note(settings)), false, !theme::fresh(), |ui| {
+                    if toggle_switch(ui, &mut on_drive).changed() {
+                        self.ctrl.lock().mutate_settings(|s| s.long_buffer_on_drive = on_drive);
+                    }
+                });
+            }
 
             if !settings.use_video_mode() {
                 let mut audio_fmt = AudioFormat::from_setting(&settings.audio_format);
@@ -4861,6 +5089,7 @@ impl ClipItApp {
                 }
             },
         );
+        if theme::fresh() { ui.add_space(8.); }
         panel_card(
             ui,
             "PC audio outputs",
@@ -4947,7 +5176,7 @@ impl ClipItApp {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().interact_size.y = 29.0;
                 ui.add_sized([78.0, 29.0], egui::Label::new(RichText::new("Sound profile").size(13.0).color(col_t1())));
-                egui::ComboBox::from_id_salt("detection_profile").width(CHOICE_WIDTH).height(260.0)
+                theme::dropdown("detection_profile").width(CHOICE_WIDTH).height(260.0)
                     .truncate().selected_text(profile_label(self.editing_profile.as_deref()))
                     .show_ui(ui, |ui| {
                         ui.selectable_value(&mut self.editing_profile, None, "Default");
@@ -5170,9 +5399,9 @@ impl ClipItApp {
         let mut auto = settings.auto_clip;
         let auto_on = settings.auto_clip;
         let auto_sub = if sound_detection {
-            "Automatically saves clips after a detected sound stops. Voice commands and hotkeys always save right away."
+            "Automatically saves clips after a detected sound stops. Voice commands and hotkeys always save without asking."
         } else {
-            "Only applies to automatic sound triggers above (voice commands and hotkeys always save right away)."
+            "Only applies to automatic sound triggers above (voice commands and hotkeys always save without asking)."
         };
         panel_card(
             ui,
@@ -5375,6 +5604,8 @@ impl ClipItApp {
                     chip_pill(ui, "Loading…", false, false);
                 } else if voice_ready {
                     chip_pill(ui, "Speech model: Ready", true, false);
+                } else if self.ctrl.lock().voice.load_failed() {
+                    chip_pill(ui, "Couldn’t load", false, true);
                 }
             },
             |ui| {
@@ -5745,12 +5976,12 @@ impl ClipItApp {
         };
 
         ui.scope(|ui| {
-            ui.spacing_mut().item_spacing.y=5.;
+            ui.spacing_mut().item_spacing.y = theme::look(16., 5.);
 
             panel_card(
                 ui,
                 "Keyboard hotkeys",
-                Some("Click a key, then press the new combination (Esc to cancel)."),
+                Some(theme::look("Click a key, then press the new one. Esc cancels.", "Click a key, then press the new combination (Esc to cancel).")),
                 |_| {},
                 |ui| {
                     for (key, title, value, hint) in [
@@ -5870,6 +6101,7 @@ impl ClipItApp {
             }
         });
 
+        if theme::fresh() { ui.add_space(8.); }
         if test_notify {
             if !self.bridge.try_test_notification() {
                 self.flash("Finish the current clip or dismiss its notification before testing.");
@@ -5918,7 +6150,7 @@ impl ClipItApp {
                         setting_row(
                             ui,
                             "Popup position",
-                            Some(&settings.position),
+                            Some(&if theme::fresh() { sentence(&settings.position) } else { settings.position.clone() }),
                             false,
                             true,
                             |ui| {
@@ -5934,7 +6166,7 @@ impl ClipItApp {
                                         egui::Frame::new()
                                             .fill(col_bg())
                                             .stroke(Stroke::new(1.0_f32, col_line2()))
-                                            .corner_radius(CornerRadius::same(RADIUS_SM))
+                                            .corner_radius(CornerRadius::same(radius_sm()))
                                             .inner_margin(egui::Margin::same(7))
                                             .show(ui, |ui| {
                                                 ui.spacing_mut().item_spacing = Vec2::splat(5.0);
@@ -6035,6 +6267,26 @@ impl ClipItApp {
                             .changed()
                         {
                             self.ctrl.lock().mutate_settings(|s| s.popup_seconds = secs);
+                        }
+                    });
+
+                    let mut quiet = settings.quiet_in_games;
+                    let note = if settings.sound_cue {
+                        "Clips and screenshots only play the sound while you're in a game. Problems still show."
+                    } else {
+                        "No popup for clips and screenshots while you're in a game. Turn on Sound cue below to hear them."
+                    };
+                    setting_row(ui, "Hide popups in games", Some(note), false, true, |ui| {
+                        if toggle_switch(ui, &mut quiet).changed() {
+                            self.ctrl.lock().mutate_settings(|s| s.quiet_in_games = quiet);
+                        }
+                    });
+
+                    let mut blocked = settings.block_notice;
+                    let note = "Names the app, like Netflix. Repeats at most once every 10 minutes.";
+                    setting_row(ui, "Tell me when something blocks recording", Some(note), false, !theme::fresh(), |ui| {
+                        if toggle_switch(ui, &mut blocked).changed() {
+                            self.ctrl.lock().mutate_settings(|s| s.block_notice = blocked);
                         }
                     });
                 },
@@ -6233,13 +6485,8 @@ impl ClipItApp {
 
     fn appearance_picker(&self, ui: &mut egui::Ui, settings: &Settings) {
         let mut light = settings.light_mode;
-        setting_row(ui, "Appearance", None, false, false, |ui| {
-            if choice(
-                ui,
-                "appearance",
-                &mut light,
-                &[("Dark", false), ("Light", true)],
-            ) {
+        setting_row(ui, "Appearance", None, false, theme::fresh(), |ui| {
+            if two_way(ui, "appearance", &mut light, &[("Dark", false), ("Light", true)]) {
                 self.ctrl.lock().mutate_settings(|s| s.light_mode = light);
                 #[cfg(debug_assertions)]
                 if version::design_preview() {
@@ -6250,21 +6497,62 @@ impl ClipItApp {
             }
         });
     }
-    fn ui_general(&mut self, ui: &mut egui::Ui, settings: &Settings, update_state: &UpdateState) {
-        self.appearance_picker(ui, settings);
-        let mut confirm = settings.confirm_delete;
-        setting_row(
-            ui,
-            "Confirm before deleting clips",
-            Some("Favorites always ask for confirmation."),
-            false,
-            false,
-            |ui| {
-                if toggle_switch(ui, &mut confirm).changed() {
-                    self.set_delete_confirmation(confirm);
+    /// Labs: pick the look. Only the one chosen at startup is loaded, so switching restarts the app.
+    fn look_setting(&self, ui: &mut egui::Ui, settings: &Settings) {
+        let mut new_look = settings.new_look;
+        let waiting = new_look != theme::fresh();
+        let note = match (waiting, new_look) {
+            (false, _) => "Scout, warmer colors and bolder pages. Clip it! restarts to switch.",
+            (true, true) => "Restart Clip it! to see the new look.",
+            (true, false) => "Restart Clip it! to go back to the standard look.",
+        };
+        setting_row(ui, "New look", Some(note), false, true, |ui| {
+            if toggle_switch(ui, &mut new_look).changed() {
+                self.ctrl.lock().mutate_settings(|s| {
+                    s.new_look = new_look;
+                    s.look_card = false;
+                });
+            }
+            if waiting {
+                ui.add_space(6.);
+                if primary_button(ui, None, "Restart now", 30.).clicked() {
+                    self.bridge.schedule_exit(super::bridge::ExitAction::Relaunch);
                 }
-            },
-        );
+            }
+        });
+    }
+
+    fn ui_general(&mut self, ui: &mut egui::Ui, settings: &Settings, update_state: &UpdateState) {
+        let mut confirm = settings.confirm_delete;
+        theme::group(ui, |ui| {
+            self.appearance_picker(ui, settings);
+            let mut colors = settings.tray_status_colors;
+            setting_row(
+                ui,
+                "Color-coded system tray icon",
+                Some("Green when ready, red while recording, yellow for warnings. Hover to see recording time."),
+                false,
+                true,
+                |ui| {
+                    if toggle_switch(ui, &mut colors).changed() {
+                        self.ctrl.lock().mutate_settings(|s| s.tray_status_colors = colors);
+                    }
+                },
+            );
+            setting_row(
+                ui,
+                "Confirm before deleting clips",
+                Some("Favorites always ask for confirmation."),
+                false,
+                false,
+                |ui| {
+                    if toggle_switch(ui, &mut confirm).changed() {
+                        self.set_delete_confirmation(confirm);
+                    }
+                },
+            );
+        });
+        if theme::fresh() { ui.add_space(8.); }
 
         let now = Instant::now();
         let checking = manual_check_visible(update_state, self.manual_update_started_at, now);
@@ -6305,12 +6593,27 @@ impl ClipItApp {
                         "Start in system tray when opened manually",
                         Some("Hide the main window when you launch Clip it! yourself."),
                         false,
-                        false,
+                        true,
                         |ui| {
                             if toggle_switch(ui, &mut min).changed() {
                                 self.ctrl
                                     .lock()
                                     .mutate_settings(|s| s.start_minimized = min);
+                            }
+                        },
+                    );
+                    let mut lazy = settings.lazy_tray_ui;
+                    setting_row(
+                        ui,
+                        "Light tray startup",
+                        Some("Uses less memory when Clip it! starts in the tray. The window takes a moment to open the first time. Applies the next time it starts."),
+                        false,
+                        false,
+                        |ui| {
+                            if toggle_switch(ui, &mut lazy).changed() {
+                                self.ctrl
+                                    .lock()
+                                    .mutate_settings(|s| s.lazy_tray_ui = lazy);
                             }
                         },
                     );
@@ -6356,13 +6659,7 @@ impl ClipItApp {
                         });
 
                         let status_note = match &display_state {
-                            UpdateState::Idle => {
-                                if !Updater::supported() {
-                                    "Dev build (auto-update disabled)".to_string()
-                                } else {
-                                    "Ready to check for updates.".to_string()
-                                }
-                            }
+                            UpdateState::Idle => "Ready to check for updates.".to_string(),
                             UpdateState::Unsupported { .. } => {
                                 "Updates only run in packaged releases.".to_string()
                             }
@@ -6494,7 +6791,7 @@ impl ClipItApp {
                         false, true, |ui| {
                             let flag = &crate::core::crashlog::DETAILED;
                             let mut enabled = flag.load(std::sync::atomic::Ordering::Relaxed);
-                            if ui.checkbox(&mut enabled, "Enable").changed() {
+                            if theme::checkbox(ui, &mut enabled, "Enable").changed() {
                                 flag.store(enabled, std::sync::atomic::Ordering::Relaxed);
                             }
                             if secondary_button(ui, None, "Clear logs", 28.0).clicked() {
@@ -6517,7 +6814,7 @@ impl ClipItApp {
                                 let dir = version::data_dir();
                                 let _ = std::fs::create_dir_all(&dir);
                                 let store = version::STORE.then(crate::core::store::private_data_dir).flatten();
-                                winutil::open_folder(&store.unwrap_or(dir));
+                                self.open_folder(&store.unwrap_or(dir));
                             }
                             if secondary_button(ui, None, "Copy Diagnostics", 28.0).clicked() {
                                 let diag = self.ctrl.lock().diagnostics();
@@ -6586,13 +6883,7 @@ impl ClipItApp {
         let mut save = false;
         let mut cancel = false;
         let modal = egui::Modal::new(egui::Id::new("assign_game"))
-            .frame(
-                egui::Frame::new()
-                    .fill(col_card())
-                    .stroke(Stroke::new(1.0_f32, col_line2()))
-                    .corner_radius(CornerRadius::same(14))
-                    .inner_margin(egui::Margin::same(24)),
-            )
+            .frame(theme::dialog_frame(24))
             .show(ctx, |ui| {
                 ui.set_width(440.);
                 ui.spacing_mut().item_spacing.y = 0.;
@@ -6603,7 +6894,7 @@ impl ClipItApp {
                 } else {
                     format!("Assign game to {} clips", ids.len())
                 };
-                ui.label(RichText::new(heading).size(18.).strong().color(col_t1()));
+                ui.label(theme::title(ui.ctx(), heading, 18., 18.));
                 ui.add_space(4.);
                 ui.label(
                     RichText::new("Group clips in your Library without moving any files.")
@@ -6899,17 +7190,11 @@ impl ClipItApp {
         let mut save = false;
         let mut cancel = false;
         let modal = egui::Modal::new(egui::Id::new("rename_clip"))
-            .frame(
-                egui::Frame::new()
-                    .fill(col_card())
-                    .stroke(Stroke::new(1.0_f32, col_line2()))
-                    .corner_radius(CornerRadius::same(14))
-                    .inner_margin(egui::Margin::same(24)),
-            )
+            .frame(theme::dialog_frame(24))
             .show(ctx, |ui| {
                 ui.set_width(400.0);
                 ui.spacing_mut().item_spacing.y = 12.0;
-                ui.label(RichText::new("Rename").size(18.0).strong().color(col_t1()));
+                ui.label(theme::title(ui.ctx(), "Rename", 18., 18.));
                 let input = egui::TextEdit::singleline(&mut title)
                     .id(egui::Id::new("rename_clip_input"))
                     .desired_width(f32::INFINITY)
@@ -6972,16 +7257,11 @@ impl ClipItApp {
         let mut confirm = false;
         let mut cancel = false;
         let dialog = egui::Modal::new(egui::Id::new("delete_unsaved"))
-            .frame(card_frame().inner_margin(egui::Margin::same(22)))
+            .frame(theme::question_frame())
             .show(ctx, |ui| {
                 ui.set_width(400.0);
                 ui.spacing_mut().item_spacing.y = 14.0;
-                ui.label(
-                    RichText::new(format!("Move {} to the Recycle Bin?", clip_count(req.ids.len())))
-                        .size(17.0)
-                        .strong()
-                        .color(col_t1()),
-                );
+                ui.label(theme::title(ui.ctx(), format!("Move {} to the Recycle Bin?", clip_count(req.ids.len())), 18., 17.));
                 let mut body = String::from(
                     "They'll be removed from your Library and your clips folder. Manual recordings, favorites, screenshots and edited copies stay.",
                 );
@@ -7077,10 +7357,10 @@ impl ClipItApp {
             return;
         }
         let dialog = egui::Modal::new(egui::Id::new("privacy_policy"))
-            .frame(card_frame().inner_margin(egui::Margin::same(22)))
+            .frame(theme::question_frame())
             .show(ctx, |ui| {
                 ui.set_width(560.);
-                ui.label(RichText::new("Privacy policy").size(20.).strong().color(col_t1()));
+                ui.label(theme::title(ui.ctx(), "Privacy policy", 20., 20.));
                 ui.add_space(6.);
                 let height = (ctx.screen_rect().height() - 220.).clamp(160., 440.);
                 egui::ScrollArea::vertical().max_height(height).show(ui, |ui| {
@@ -7124,13 +7404,7 @@ impl ClipItApp {
 
         egui::Modal::new(egui::Id::new("clip_phrases"))
 
-            .frame(
-                egui::Frame::new()
-                    .fill(col_card())
-                    .stroke(Stroke::new(1.0_f32, col_line2()))
-                    .corner_radius(CornerRadius::same(14))
-                    .inner_margin(egui::Margin::same(20)),
-            )
+            .frame(theme::dialog_frame(20))
             .show(ctx, |ui| {
                 ui.set_width(480.);
                 ui.heading(if screenshot { "Screenshot phrases" } else { "Clip phrases" });
@@ -7219,10 +7493,10 @@ impl ClipItApp {
         if self.confirm_phrase_reset {
             let mut cancel = false;
             let dialog = egui::Modal::new(egui::Id::new("reset_phrases"))
-                .frame(card_frame().inner_margin(egui::Margin::same(22)))
+                .frame(theme::question_frame())
                 .show(ctx, |ui| {
                     ui.set_width(360.);
-                    ui.label(RichText::new("Reset phrases?").size(20.).strong().color(col_t1()));
+                    ui.label(theme::title(ui.ctx(), "Reset phrases?", 20., 20.));
                     ui.add_space(6.);
                     ui.label(RichText::new(phrase_reset_message(custom.len())).color(col_t2()));
                     ui.add_space(16.);
@@ -7295,6 +7569,7 @@ impl ClipItApp {
             let p = (ctx.input(|i| i.time) - began) / onboarding::SWIPE;
             if p >= 0.5 {
                 self.setup_modal = None;
+                onboarding::release_guide_art(ctx);
             }
             if p < 1. {
                 onboarding::swipe(ctx, p as f32);
@@ -7958,12 +8233,14 @@ impl ClipItApp {
                 ui.add_space(6.);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 10.;
-                    onboarding::keycap(ui, &hotkey_label(&settings.hotkey));
+                    onboarding::keycap(ui, &hotkey_label(&settings.hotkey), 32.);
                     ui.label(RichText::new("saves a clip anytime.").size(13.5).color(col_t1()));
                 });
                 ui.label(
                     RichText::new(
-                        if settings.use_video_mode() {
+                        if settings.use_video_mode() && settings.long_buffer_on_drive {
+                            "After you click Start clipping, Clip it! keeps recording your screen and the audio you chose, until you pause or quit. Only clips you save are kept. It stays in the system tray when you close this window. Run this guide again from General settings anytime."
+                        } else if settings.use_video_mode() {
                             "After you click Start clipping, Clip it! keeps recording your screen and the audio you chose in memory, until you pause or quit. Only clips you save are kept. It stays in the system tray when you close this window. Run this guide again from General settings anytime."
                         } else {
                             "After you click Start clipping, Clip it! keeps recording the audio you chose in memory, until you pause or quit. Only clips you save are kept. It stays in the system tray when you close this window. Run this guide again from General settings anytime."
@@ -8091,7 +8368,7 @@ impl ClipItApp {
             sources.iter().any(|src| settings.profile(key).listens_to(sound, &src.source_id()))
         });
         let unavailable = if !settings.running || engine.is_gated() {
-            Some("Start listening before calibration.")
+            Some("Resume detection before calibration.")
         } else if !settings.has_active_triggers() || settings.triggers_for(key).next().is_none() {
             Some("Enable sounds in the active and selected profiles first.")
         } else if !has_input {
@@ -8159,12 +8436,8 @@ fn show_release_notes(ui: &mut egui::Ui, releases: &[whatsnew::ReleaseEntry]) {
                     ui.set_width(ui.available_width());
                     ui.spacing_mut().item_spacing.y = 7.0;
                     ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(if version::PREVIEW { release.version.clone() } else { format!("v{}", release.version) })
-                                .size(17.0)
-                                .strong()
-                                .color(col_t1()),
-                        );
+                        let name = if version::PREVIEW { release.version.clone() } else { format!("v{}", release.version) };
+                        ui.label(theme::title(ui.ctx(), name, 17., 17.));
                         if release.version == version::VERSION {
                             chip_pill(ui, "Current", true, false);
                         }
@@ -8998,7 +9271,8 @@ fn sidebar(
     egui::SidePanel::left("sidebar")
         .resizable(false)
         .exact_width(232.0)
-        .frame(egui::Frame::new().fill(col_side()).inner_margin(egui::Margin {
+        // See-through in the new look, so the glow carries on behind it.
+        .frame(egui::Frame::new().fill(theme::look(theme::tone(Color32::from_black_alpha(92), Color32::from_white_alpha(130)), col_side())).inner_margin(egui::Margin {
             left: 14,
             right: 14,
             top: 20,
@@ -9012,18 +9286,17 @@ fn sidebar(
             let compact = ui.available_height() < 650.0;
             let (brand, _) =
                 ui.allocate_exact_size(Vec2::new(ui.available_width(), 44.0), Sense::hover());
-            paint_brand_logo(
-                ui.painter(),
-                Rect::from_center_size(
-                    brand.left_center() + Vec2::new(NAV_ICON_X, 0.0),
-                    Vec2::splat(44.0),
-                ),
-            );
+            let mark = brand.left_center() + Vec2::new(NAV_ICON_X, 0.0);
+            if theme::fresh() {
+                onboarding::logo(ui.painter(), mark - Vec2::new(0.0, 1.0), 42.0);
+            } else {
+                theme::paint_brand_logo(ui.painter(), Rect::from_center_size(mark, Vec2::splat(44.0)));
+            }
             let title_rect = ui.painter().text(
                 brand.left_center() + Vec2::new(NAV_TEXT_X + 5.0, -1.0),
                 Align2::LEFT_CENTER,
                 version::BRAND_NAME,
-                theme::sidebar_font(ctx, 23.0),
+                if theme::fresh() { theme::heading_font(ctx, 22.0) } else { theme::sidebar_font(ctx, 23.0) },
                 col_t1(),
             );
             if version::DEV_BUILD || version::PREVIEW {
@@ -9111,13 +9384,17 @@ fn nav_item(
     });
     let painter = ui.painter();
     let color = if active {
-        painter.rect_filled(rect, CornerRadius::same(10), theme::tone(Color32::from_rgb(55, 41, 34),Color32::from_rgb(251,227,214)));
+        if theme::fresh() {
+            painter.rect(rect, CornerRadius::same(12), col_acc_dim(), Stroke::new(1.0_f32, col_acc_line()), StrokeKind::Inside);
+        } else {
+            painter.rect_filled(rect, CornerRadius::same(10), theme::tone(Color32::from_rgb(55, 41, 34), Color32::from_rgb(251, 227, 214)));
+        }
         col_acc2()
     } else if response.hovered() || response.has_focus() {
-        painter.rect_filled(rect, CornerRadius::same(10), col_hover());
+        painter.rect_filled(rect, CornerRadius::same(theme::look(12, 10)), col_hover());
         col_t1()
     } else {
-        theme::tone(Color32::from_rgb(183, 185, 195),Color32::from_rgb(68,73,83))
+        theme::look(col_t2(), theme::tone(Color32::from_rgb(183, 185, 195), Color32::from_rgb(68, 73, 83)))
     };
     if response.has_focus() {
         painter.rect_stroke(
@@ -9140,7 +9417,9 @@ fn nav_item(
         rect.left_center() + Vec2::new(NAV_TEXT_X, -1.0),
         Align2::LEFT_CENTER,
         label,
-        if active {
+        if theme::fresh() {
+            theme::sidebar_font(ui.ctx(), 14.5)
+        } else if active {
             theme::sidebar_font(ui.ctx(), 15.0)
         } else {
             FontId::proportional(15.0)
@@ -9224,10 +9503,10 @@ fn update_check_indicator(ui: &mut egui::Ui, label: &str, rotation: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(103.0, 28.0), Sense::hover());
     if ui.is_rect_visible(rect) {
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(RADIUS_SM), col_raise());
+            .rect_filled(rect, CornerRadius::same(radius_sm()), col_raise());
         ui.painter().rect_stroke(
             rect,
-            CornerRadius::same(RADIUS_SM),
+            CornerRadius::same(radius_sm()),
             Stroke::new(1.0_f32, col_line2()),
             StrokeKind::Inside,
         );
@@ -9360,7 +9639,8 @@ fn paint_drop_hint(ctx: &egui::Context) {
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("drop_hint")));
     painter.rect_filled(screen, 0, col_bg().gamma_multiply(0.88));
     painter.rect_stroke(screen.shrink(14.), 14, Stroke::new(2.0_f32, col_acc()), StrokeKind::Inside);
-    painter.text(screen.center(), Align2::CENTER_CENTER, "Drop to open", FontId::proportional(24.), col_t1());
+    painter.text(screen.center(), Align2::CENTER_CENTER, "Drop to open",
+        if theme::fresh() { theme::heading_font(ctx, 30.) } else { FontId::proportional(24.) }, col_t1());
 }
 
 fn clip_exists(entry: &HistoryEntry) -> bool {
@@ -9452,6 +9732,25 @@ fn clip_format(entry: &HistoryEntry) -> &str {
     }
 }
 
+/// What a clip is, or what saved it. Shown under its title on Home and in the Library.
+fn clip_kind(entry: &HistoryEntry) -> &str {
+    if entry.is_screenshot() && entry.is_edited() {
+        "Edited screenshot"
+    } else if entry.is_screenshot() {
+        "Screenshot"
+    } else if entry.is_edited() {
+        "Edited"
+    } else if entry.is_manual_recording() {
+        "Recording"
+    } else if entry.is_imported() && !entry.game.is_empty() {
+        &entry.game
+    } else if entry.is_imported() {
+        "Imported"
+    } else {
+        sound_names(&entry.sound).0
+    }
+}
+
 fn clip_duration(length: u32) -> String {
     if length > 0 {
         format_duration(length)
@@ -9491,46 +9790,13 @@ fn removable_phrase_chip(ui: &mut egui::Ui, phrase: &str, checked: &mut bool) ->
             toggled = true;
         }
     }
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), *checked, &label));
 
     if ui.is_rect_visible(rect) {
-        let hovered = resp.hovered();
-        let p = ui.painter();
-        let stroke = if *checked || hovered { col_line3() } else { col_line2() };
-        p.rect_filled(
-            rect,
-            CornerRadius::same(7),
-            if hovered { col_hover() } else { col_raise() },
-        );
-        p.rect_stroke(
-            rect,
-            CornerRadius::same(7),
-            Stroke::new(1.0_f32, stroke),
-            StrokeKind::Inside,
-        );
+        theme::paint_check_chip(ui, rect, &resp, &label, font, 25.0, *checked);
 
-        let cx = rect.left() + 14.0;
         let cy = rect.center().y;
-        if *checked {
-            p.add(egui::Shape::line(
-                vec![
-                    Pos2::new(cx - 4.0, cy + 0.2),
-                    Pos2::new(cx - 1.2, cy + 3.2),
-                    Pos2::new(cx + 4.4, cy - 3.2),
-                ],
-                Stroke::new(1.8_f32, col_acc()),
-            ));
-        } else {
-            p.circle_stroke(Pos2::new(cx, cy), 4.0, Stroke::new(1.2_f32, col_t4()));
-        }
-
-        p.text(
-            Pos2::new(rect.left() + 25.0, cy),
-            Align2::LEFT_CENTER,
-            label,
-            font,
-            if *checked { col_t1() } else { col_t2() },
-        );
-
+        let p = ui.painter();
         let x_col = if pointer_in_close {
             crate::ui::theme::col_danger()
         } else {
@@ -9561,6 +9827,30 @@ fn format_duration(secs: u32) -> String {
 #[cfg(test)]
 mod format_ui_tests {
     use super::*;
+
+    #[test]
+    fn home_offers_the_right_actions() {
+        let idle = HomeActions::new(false, None, Some(true), Some(false));
+        assert_eq!(idle, HomeActions { resume: true, record: Some("Record desktop"), ..Default::default() });
+        let live = HomeActions::new(true, None, Some(false), Some(false));
+        assert_eq!(live, HomeActions { pause: true, save: Some(false), record: Some("Record"), ..Default::default() });
+        // A manual recording can run while detection is paused, and can't be stopped twice.
+        for running in [true, false] {
+            let busy = HomeActions::new(running, Some("Saving\u{2026}"), None, Some(true));
+            assert_eq!(busy, HomeActions { stop: Some(false), ..Default::default() });
+            assert_eq!(HomeActions::new(running, Some("Recording 0:04"), None, None).stop, Some(true));
+        }
+    }
+
+    #[test]
+    fn an_imported_clip_is_labeled_with_its_game() {
+        let mut entry: HistoryEntry = serde_json::from_value(serde_json::json!({
+            "time": "2026-12-11T15:39:00", "status": "imported"
+        })).unwrap();
+        assert_eq!(clip_kind(&entry), "Imported");
+        entry.game = "Roblox".into();
+        assert_eq!(clip_kind(&entry), "Roblox");
+    }
 
     #[test]
     fn card_lengths_cover_short_clips_and_long_imports() {

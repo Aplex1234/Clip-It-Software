@@ -10,6 +10,7 @@ fn edit() -> Edit {
         cut: Some([1.5, 2.5]),
         height: 480,
         max_mb: 0,
+        exact: false,
         volume: 0.5,
         fade_in: 0.2,
         fade_out: 0.2,
@@ -208,6 +209,42 @@ fn long_cuts_keep_the_original_frames() {
     // An edited copy can be cut again.
     let (again, _) = run(&saved.file, Edit { end: 35.2, ..job(0., Some([20.0, 22.0])) });
     assert!(again.len() > 300 && again[..200] == frames[..200]);
+
+    // Exact cuts land on the asked frame.
+    assert_eq!(run(&plain, Edit { exact: true, ..job(5.3, None) }).0.len(), 347);
+
+    // A cut that can't fit is never copied first, and is encoded at the asked length.
+    let big = dir.path().join("big.mp4").to_string_lossy().into_owned();
+    assert!(Command::new(&ff).args(["-v", "error", "-i", &plain, "-c:v", "libx264", "-preset", "ultrafast",
+        "-qp", "4", "-g", "10", "-bf", "0", "-c:a", "copy", &big]).status().unwrap().success());
+    let source_bytes = fs::metadata(&big).unwrap().len();
+    let small = dir.path().join("small");
+    let done = std::sync::atomic::AtomicBool::new(false);
+    for (start, cut, frames) in [(5.3, None, 347), (5.0, None, 350), (0., Some([10.2, 14.8]), 354)] {
+        done.store(false, std::sync::atomic::Ordering::Relaxed);
+        let (saved, largest) = std::thread::scope(|s| {
+            let watch = s.spawn(|| {
+                let mut largest = 0;
+                while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                    for file in fs::read_dir(&small).into_iter().flatten().flatten() {
+                        // Ask the file itself. Folder listings lag behind open files.
+                        largest = largest.max(fs::metadata(file.path()).map_or(0, |m| m.len()));
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                largest
+            });
+            let mut entry = item();
+            entry.file = big.clone();
+            let saved = clip_it::core::edit::export_into(entry, Edit { max_mb: 1, ..job(start, cut) }, &small);
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+            (saved.unwrap(), watch.join().unwrap())
+        });
+        assert!(source_bytes > 4_000_000, "{source_bytes}");
+        assert!(largest < 2_000_000, "copied {largest} bytes before fitting");
+        assert_eq!(count_decoded_frames(&ff, &saved.file), frames);
+        assert!(fs::metadata(&saved.file).unwrap().len() <= 1_000_000);
+    }
 
     // Everything else stays exact: short results, tiny trims, sound changes and reordered frames.
     assert_eq!(run(&plain, job(15.3, None)).0.len(), 247);
@@ -514,6 +551,7 @@ fn real_exports() {
                 cut: None,
                 height: 0,
                 max_mb: 0,
+                exact: false,
                 volume: 1.0,
                 fade_in: 0.0,
                 fade_out: 0.0,
@@ -541,6 +579,7 @@ fn real_exports() {
                 cut: None,
                 height: 0,
                 max_mb: 0,
+                exact: false,
                 volume: 2.0,
                 fade_in: 0.2,
                 fade_out: 0.2,
@@ -570,6 +609,7 @@ fn real_exports() {
                 cut: None,
                 height: 0,
                 max_mb: 0,
+                exact: false,
                 volume: 1.0,
                 fade_in: 0.0,
                 fade_out: 0.0,
@@ -616,6 +656,7 @@ fn real_exports() {
                 cut: None,
                 height: 0,
                 max_mb: 0,
+                exact: false,
                 volume: 1.0,
                 fade_in: 0.0,
                 fade_out: 0.0,
@@ -679,6 +720,7 @@ fn real_exports() {
                 cut: None,
                 height: 0,
                 max_mb: 0,
+                exact: false,
                 volume: 1.0,
                 fade_in: 0.0,
                 fade_out: 0.0,
@@ -714,6 +756,7 @@ fn real_exports() {
                 cut: None,
                 height: 0,
                 max_mb: 0,
+                exact: false,
                 volume: 1.0,
                 fade_in: 0.0,
                 fade_out: 0.0,
@@ -787,6 +830,7 @@ fn real_exports() {
                 cut: None,
                 height: 0,
                 max_mb: 0,
+                exact: false,
                 volume: 1.0,
                 fade_in: 0.0,
                 fade_out: 0.0,
@@ -823,6 +867,7 @@ fn real_exports() {
                 cut: None,
                 height: 0,
                 max_mb: 0,
+                exact: false,
                 volume: 1.0,
                 fade_in: 0.0,
                 fade_out: 0.0,
@@ -898,6 +943,7 @@ fn real_exports() {
                 cut: None,
                 height: 0,
                 max_mb: 0,
+                exact: false,
                 volume: 0.5,
                 fade_in: 0.0,
                 fade_out: 0.0,
@@ -929,6 +975,7 @@ fn real_exports() {
                 cut: Some([1.0, 2.0]),
                 height: 0,
                 max_mb: 0,
+                exact: false,
                 volume: 1.0,
                 fade_in: 0.0,
                 fade_out: 0.0,
@@ -988,6 +1035,7 @@ fn real_exports() {
                 cut: Some([1.5, 2.5]),
                 height: 0,
                 max_mb: 0,
+                exact: false,
                 volume: 1.0,
                 fade_in: 0.0,
                 fade_out: 0.0,

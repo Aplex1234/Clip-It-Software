@@ -25,7 +25,9 @@ use chrono::Local;
 #[cfg(test)]
 mod bench;
 mod cursor;
+mod hdr;
 mod pixel_check;
+pub(crate) mod spill;
 pub(crate) mod manual;
 
 use parking_lot::Mutex;
@@ -49,7 +51,7 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_VPOV_DIMENSION_TEXTURE2D,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
-    DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_NV12, DXGI_SAMPLE_DESC,
+    DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_NV12, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory1, IDXGIOutput1, IDXGIOutputDuplication,
@@ -76,7 +78,7 @@ use windows::Win32::Media::MediaFoundation::{
     MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER,
     MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MFT_REGISTER_TYPE_INFO, MF_E_NOTACCEPTING,
     MF_E_NO_EVENTS_AVAILABLE, MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE,
-    MF_EVENT_FLAG_NO_WAIT, MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION, MF_MT_AAC_PAYLOAD_TYPE,
+    MF_EVENT_FLAG_NO_WAIT, MF_SINK_WRITER_STATISTICS, MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION, MF_MT_AAC_PAYLOAD_TYPE,
     MF_MT_AUDIO_AVG_BYTES_PER_SECOND, MF_MT_AUDIO_BITS_PER_SAMPLE, MF_MT_AUDIO_BLOCK_ALIGNMENT,
     MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND, MF_MT_AVG_BITRATE,
     MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE,
@@ -105,10 +107,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::config::{self, Settings};
 use super::recorder::{self, AudioRecorder, CHANNELS, SR};
-use super::winutil;
+use super::winutil::{self, sleep_interruptible};
 
 pub const VIDEO_BUFFER_MARGIN: f64 = 3.0;
 pub const VIDEO_MAX_BUFFER_SECONDS: f64 = config::MAX_LOOKBACK_SECS as f64 + VIDEO_BUFFER_MARGIN;
+const SAVE_QUEUE_BYTES: u32 = 16 * 1024 * 1024;
 pub const VIDEO_HARD_MAX_BUFFER_SECONDS: f64 = 600.0;
 pub const VIDEO_MAX_RAM_BYTES: usize = 2 * 1024 * 1024 * 1024; // Ceiling only, no upfront allocation.
 
@@ -660,6 +663,8 @@ pub struct VideoDiagnostics {
     pub codec: &'static str,
     pub buffered_secs: f64,
     pub buffer_mb: f64,
+    /// How much of `buffer_mb` is on the drive.
+    pub drive_mb: f64,
     pub buffered_packets: usize,
     pub buffered_keyframes: usize,
 }
@@ -670,8 +675,7 @@ struct EncodedPacket {
     duration_secs: f64,
     is_keyframe: bool,
     gen: u64,
-    // Snapshots share the encoded bytes while recording continues.
-    data: Arc<Vec<u8>>,
+    data: spill::PacketData,
 }
 
 #[derive(Debug, Clone)]
@@ -700,6 +704,11 @@ struct VideoRingBuffer {
     game_feed: Option<manual::GameFeed>,
     manual_since: Option<f64>,
     retain_since: Option<f64>,
+    /// Set when long buffers may use the drive.
+    spill_folder: Option<std::path::PathBuf>,
+    spill: Option<spill::Spill>,
+    spill_failed: bool,
+    drive_bytes: usize,
 }
 
 impl VideoRingBuffer {
@@ -708,6 +717,9 @@ impl VideoRingBuffer {
         for _ in 0..count {
             if let Some(old) = self.packets.pop_front() {
                 self.total_bytes = self.total_bytes.saturating_sub(old.data.len());
+                if old.data.on_drive() {
+                    self.drive_bytes = self.drive_bytes.saturating_sub(old.data.len());
+                }
                 popped += 1;
             } else {
                 break;
@@ -736,6 +748,7 @@ impl VideoRingBuffer {
         self.keyframe_seqs.clear();
         self.head_seq = 0;
         self.total_bytes = 0;
+        self.reset_spill();
         self.meta = Some(StreamMeta {
             gen,
             codec,
@@ -779,6 +792,7 @@ impl VideoRingBuffer {
             let min_cutoff = pkt.pts_secs - VIDEO_HARD_MAX_BUFFER_SECONDS.max(keep_secs);
             cutoff = cutoff.min(pin.max(min_cutoff));
         }
+        let new_gop = pkt.is_keyframe;
         self.packets.push_back(pkt);
 
         // Evict oldest GOPs beyond cutoff while preserving the leading keyframe
@@ -809,6 +823,7 @@ impl VideoRingBuffer {
             }
             break;
         }
+        self.spill_older(keep_secs, new_gop);
     }
 
     fn clear(&mut self) {
@@ -816,6 +831,7 @@ impl VideoRingBuffer {
         self.keyframe_seqs.clear();
         self.head_seq = 0;
         self.total_bytes = 0;
+        self.reset_spill();
     }
 
     fn needs_recovery(&self, now: f64) -> bool {
@@ -948,6 +964,7 @@ impl VideoRecorder {
             codec: ring.meta.as_ref().map(|m| m.codec.as_str()).unwrap_or("none"),
             buffered_secs: ring.buffered_seconds(now),
             buffer_mb: ring.total_bytes as f64 / (1024.0 * 1024.0),
+            drive_mb: ring.drive_bytes as f64 / (1024.0 * 1024.0),
             buffered_packets: ring.packets.len(),
             buffered_keyframes: ring.keyframe_seqs.len(),
         }
@@ -966,6 +983,21 @@ impl VideoRecorder {
     /// while a delayed prompt or forward clip is waiting to save.
     pub fn set_retain_since(&self, since: Option<f64>) {
         self.ring.lock().retain_since = since;
+    }
+
+    /// Lets a long buffer keep its older video on the drive.
+    pub fn set_drive_buffer(&self, on: bool) {
+        let mut ring = self.ring.lock();
+        if ring.spill_folder.is_some() != on {
+            ring.spill_folder = on.then(spill::folder).flatten();
+            ring.spill_failed = false;
+        }
+    }
+
+    /// The drive couldn't be used, so the whole buffer is in memory again.
+    pub fn drive_buffer_failed(&self) -> bool {
+        let ring = self.ring.lock();
+        ring.spill_failed && ring.spill_folder.is_some()
     }
 
     pub fn latest_buffered_ts(&self) -> Option<f64> {
@@ -1128,7 +1160,7 @@ impl VideoRecorder {
                     duration_secs: 1.0,
                     is_keyframe: true,
                     gen,
-                    data: Arc::new(vec![0u8; 64]),
+                    data: vec![0u8; 64].into(),
                 },
                 300.0,
             );
@@ -1706,7 +1738,7 @@ fn capture_thread_main(
                                     duration_secs: pkt_dur,
                                     is_keyframe: is_kf,
                                     gen: stream_gen,
-                                    data: Arc::new(bytes),
+                                    data: bytes.into(),
                                 },
                                 keep_secs,
                             );
@@ -1853,17 +1885,6 @@ impl Drop for FramePacer {
     }
 }
 
-fn sleep_interruptible(stop: &AtomicBool, dur: Duration) {
-    let end = Instant::now() + dur;
-    while !stop.load(Ordering::Acquire) {
-        let now = Instant::now();
-        if now >= end {
-            break;
-        }
-        std::thread::sleep((end - now).min(Duration::from_millis(50)));
-    }
-}
-
 // ============================================================================
 // DXGI Desktop Duplication
 // ============================================================================
@@ -1907,8 +1928,8 @@ fn stop_for_denial(
         st.restarting(format!("Display capture denied ({error})"));
         return false;
     }
-    // The app's name can be a window title, so the log only gets the program's file name.
-    let exe = app.as_ref().map_or("an open app", |a| a.exe.as_str());
+    // The app's name can be a window title, so only Detailed logs get the program's file name.
+    let exe = app.as_ref().filter(|_| super::crashlog::DETAILED.load(Ordering::Relaxed)).map_or("an open app", |a| a.exe.as_str());
     log::info!("Display capture denied by {exe} ({error}); stopping capture");
     st.active = false;
     st.error = None;
@@ -2035,6 +2056,8 @@ struct DxgiCapturer {
     monitor: isize,
     wanted: (usize, String),
     latest_bgra: ID3D11Texture2D,
+    /// Only exists while the captured display has HDR on.
+    tone_map: Option<hdr::ToneMap>,
     desktop_revision: u64,
     mon_left: i32,
     mon_top: i32,
@@ -2045,8 +2068,17 @@ struct DxgiCapturer {
 
 impl DxgiCapturer {
     fn duplicate(output: &IDXGIOutput1, device: &ID3D11Device) -> windows::core::Result<IDXGIOutputDuplication> {
-        // Request the converter's exact format even when the game owns the display.
         unsafe {
+            // Windows' own HDR conversion blows out or washes out colors, so ask for the real ones.
+            if hdr::is_on(output) {
+                let real = output.cast::<IDXGIOutput5>()
+                    .and_then(|out| out.DuplicateOutput1(device, 0, &[DXGI_FORMAT_R16G16B16A16_FLOAT]));
+                match real {
+                    Ok(dup) => return Ok(dup),
+                    Err(e) => log::warn!("HDR colors unavailable, using Windows' conversion: {e}"),
+                }
+            }
+            // Request the converter's exact format even when the game owns the display.
             output.cast::<IDXGIOutput5>()
                 .and_then(|out| out.DuplicateOutput1(device, 0, &[DXGI_FORMAT_B8G8R8A8_UNORM]))
                 .or_else(|_| output.DuplicateOutput(device))
@@ -2201,6 +2233,7 @@ impl DxgiCapturer {
             monitor: target_mon.handle,
             wanted: (monitor_index, id.to_owned()),
             latest_bgra,
+            tone_map: None,
             desktop_revision: 0,
             mon_left: rect.left,
             mon_top: rect.top,
@@ -2314,8 +2347,21 @@ impl DxgiCapturer {
                         return Ok(false);
                     };
                     let tex: ID3D11Texture2D = res.cast()?;
-                    unsafe {
-                        self.context.CopyResource(&self.latest_bgra, &tex);
+                    let mut desc = D3D11_TEXTURE2D_DESC::default();
+                    unsafe { tex.GetDesc(&mut desc) };
+                    if desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT {
+                        if self.tone_map.is_none() {
+                            self.tone_map = Some(hdr::ToneMap::new(&self.device, &self.latest_bgra)?);
+                        }
+                        let map = self.tone_map.as_mut().context("Missing HDR conversion")?;
+                        let white = map.refresh_white(&self.display_name);
+                        if let Some(white) = white {
+                            log::info!("HDR display: saving normal colors, SDR white is {:.0} nits", white * 80.);
+                        }
+                        map.draw(&self.context, &tex, white)?;
+                    } else {
+                        self.tone_map = None;
+                        unsafe { self.context.CopyResource(&self.latest_bgra, &tex) };
                     }
                     self.desktop_revision = self.desktop_revision.wrapping_add(1);
                     Ok(true)
@@ -2457,6 +2503,11 @@ impl BgraToNv12 {
             video_context.VideoProcessorSetStreamSourceRect(&processor, 0, true, Some(&src_rect));
             video_context.VideoProcessorSetStreamDestRect(&processor, 0, true, Some(&dst_rect));
             video_context.VideoProcessorSetOutputTargetRect(&processor, true, Some(&dst_rect));
+            // Full-range RGB in, BT.709 with 16-235 brightness out, which is what players expect.
+            // Left unset, some drivers write 0-255 and dark areas play back as solid black.
+            let color = |bits| windows::Win32::Graphics::Direct3D11::D3D11_VIDEO_PROCESSOR_COLOR_SPACE { _bitfield: bits };
+            video_context.VideoProcessorSetStreamColorSpace(&processor, 0, &color(0));
+            video_context.VideoProcessorSetOutputColorSpace(&processor, &color(1 << 2 | 1 << 4));
         }
 
         // Small pool of GPU NV12 textures so async HW encoders never race on an in-flight surface.
@@ -2674,7 +2725,7 @@ fn bgra_to_nv12_cpu(
             let b = row[p] as i32;
             let g = row[p + 1] as i32;
             let r = row[p + 2] as i32;
-            let y = ((66 * r + 129 * g + 25 * b + 128) >> 8) + 16;
+            let y = ((47 * r + 157 * g + 16 * b + 128) >> 8) + 16;
             y_row[dx] = y.clamp(16, 235) as u8;
         }
     }
@@ -2689,8 +2740,8 @@ fn bgra_to_nv12_cpu(
             let b = row[p] as i32;
             let g = row[p + 1] as i32;
             let r = row[p + 2] as i32;
-            let u = ((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128;
-            let v = ((112 * r - 94 * g - 18 * b + 128) >> 8) + 128;
+            let u = ((-26 * r - 86 * g + 112 * b + 128) >> 8) + 128;
+            let v = ((112 * r - 102 * g - 10 * b + 128) >> 8) + 128;
             uv_row[dx] = u.clamp(16, 240) as u8;
             uv_row[dx + 1] = v.clamp(16, 240) as u8;
         }
@@ -3083,7 +3134,7 @@ impl MfVideoEncoder {
                     break;
                 }
                 if Instant::now() >= deadline {
-                    return Err(anyhow!("Timed out waiting for async H.264 encoder input slot"));
+                    return Err(anyhow!("Timed out waiting for the video encoder to accept a frame"));
                 }
                 if !progressed {
                     std::thread::sleep(Duration::from_millis(1));
@@ -3401,6 +3452,7 @@ struct Mp4Writer {
     last_video_hns: i64,
     default_v_dur: i64,
     audio_frames: u64,
+    reader: spill::Reader,
     _com: ComMtaGuard,
 }
 
@@ -3532,6 +3584,7 @@ impl Mp4Writer {
             last_video_hns: -1,
             default_v_dur: (HNS_PER_SEC / f64::from(meta.fps.max(1))).round() as i64,
             audio_frames: 0,
+            reader: spill::Reader::default(),
             _com,
         })
     }
@@ -3544,18 +3597,19 @@ impl Mp4Writer {
     fn write_video(&mut self, pkt: &EncodedPacket) -> Result<()> {
         anyhow::ensure!(pkt.gen == self.meta.gen, "Video stream changed during recording");
         let hns = self.video_time(pkt);
+        let data = self.reader.read(&pkt.data)?;
         let writer = &self.writer;
         let video_stream = self.video_stream;
         let meta = &self.meta;
         // Ensure the very first keyframe carries Annex-B headers inline if missing (H.264 / HEVC)
         let mut prepend_header = false;
         if self.last_video_hns < 0 && meta.codec != VideoCodec::Av1 && !meta.sps_pps.is_empty() {
-            let (_, existing_sp) = inspect_encoded_packet(meta.codec, &pkt.data);
+            let (_, existing_sp) = inspect_encoded_packet(meta.codec, data);
             if existing_sp.is_none() {
                 prepend_header = true;
             }
         }
-        let total_len = pkt.data.len() + if prepend_header { meta.sps_pps.len() } else { 0 };
+        let total_len = data.len() + if prepend_header { meta.sps_pps.len() } else { 0 };
         let buf: IMFMediaBuffer = unsafe { MFCreateMemoryBuffer(total_len as u32)? };
         unsafe {
             let mut ptr = std::ptr::null_mut();
@@ -3563,12 +3617,12 @@ impl Mp4Writer {
             if prepend_header {
                 std::ptr::copy_nonoverlapping(meta.sps_pps.as_ptr(), ptr, meta.sps_pps.len());
                 std::ptr::copy_nonoverlapping(
-                    pkt.data.as_ptr(),
+                    data.as_ptr(),
                     ptr.add(meta.sps_pps.len()),
-                    pkt.data.len(),
+                    data.len(),
                 );
             } else {
-                std::ptr::copy_nonoverlapping(pkt.data.as_ptr(), ptr, pkt.data.len());
+                std::ptr::copy_nonoverlapping(data.as_ptr(), ptr, data.len());
             }
             buf.Unlock()?;
             buf.SetCurrentLength(total_len as u32)?;
@@ -3635,6 +3689,34 @@ impl Mp4Writer {
         Ok(())
     }
 
+    /// Video read back from the drive would otherwise pile up in memory faster than it is written.
+    /// Returns false when waiting doesn't help, so a save can never get stuck here.
+    fn wait_for_queue(&self) -> bool {
+        let queued = || {
+            let mut stats = MF_SINK_WRITER_STATISTICS {
+                cb: std::mem::size_of::<MF_SINK_WRITER_STATISTICS>() as u32,
+                ..Default::default()
+            };
+            unsafe { self.writer.GetStatistics(self.video_stream, &mut stats) }.ok().map(|_| stats.dwByteCountQueued)
+        };
+        let mut since = Instant::now();
+        let mut least = u32::MAX;
+        while let Some(bytes) = queued() {
+            if bytes <= SAVE_QUEUE_BYTES {
+                return true;
+            }
+            if bytes < least {
+                least = bytes;
+                since = Instant::now();
+            }
+            if since.elapsed() > Duration::from_millis(500) {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        false
+    }
+
     fn finish(self) -> Result<()> {
         unsafe { self.writer.Finalize().context("SinkWriter Finalize") }
     }
@@ -3650,6 +3732,7 @@ fn mux_mp4(
     let pcm = audio_pcm.unwrap_or_default();
     let mut writer = Mp4Writer::open(tmp_path, meta, clip_start, !pcm.is_empty())?;
     let mut audio = pcm.chunks(4800 * CHANNELS).peekable();
+    let mut pace = true;
     for pkt in packets {
         while audio.peek().is_some()
             && Mp4Writer::audio_time(writer.audio_frames) < writer.video_time(pkt)
@@ -3657,6 +3740,7 @@ fn mux_mp4(
             writer.write_audio(audio.next().unwrap())?;
         }
         writer.write_video(pkt)?;
+        pace = pace && (!pkt.data.on_drive() || writer.wait_for_queue());
     }
     for chunk in audio {
         writer.write_audio(chunk)?;
@@ -3979,6 +4063,31 @@ fn resample_bgrx_to_rgba(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Clips must have the same colors whichever converter a PC ends up using.
+    #[test]
+    #[ignore = "requires a Windows display and D3D11"]
+    fn cpu_colors_match_the_graphics_card() {
+        let c = DxgiCapturer::new(1).unwrap();
+        let mut conv = BgraToNv12::new(&c, c.width, c.height).unwrap();
+        assert!(conv.uses_gpu_nv12());
+        let (w, h) = (c.width as usize, c.height as usize);
+        let center = |v: &[u8]| {
+            let uv = w * h + w * (h / 4) + w / 2;
+            [v[w * (h / 2) + w / 2], v[uv], v[uv + 1]]
+        };
+        let mut worst = 0;
+        for color in [0xffff0000u32, 0xff00ff00, 0xff0000ff, 0xffffffff, 0xff000000, 0xff808080, 0xffc85028] {
+            let pixels = vec![color; w * h];
+            unsafe { c.context.UpdateSubresource(&c.latest_bgra, 0, None, pixels.as_ptr().cast(), c.width * 4, 0) };
+            let Nv12Frame::CpuBuffer(gpu) = conv.convert_desktop(&c, false).unwrap() else { panic!("expected pixels") };
+            let bytes: Vec<u8> = pixels.iter().flat_map(|p| p.to_le_bytes()).collect();
+            let (gpu, cpu) = (center(&gpu), center(&bgra_to_nv12_cpu(&bytes, w * 4, w, h, w, h)));
+            println!("{color:08x}: graphics card {gpu:?}, processor {cpu:?}");
+            worst = gpu.iter().zip(cpu).map(|(a, b)| a.abs_diff(b)).chain([worst]).max().unwrap();
+        }
+        assert!(worst <= 2, "colors differ by {worst}");
+    }
     use tempfile::tempdir;
 
     #[test]
@@ -4513,7 +4622,7 @@ mod tests {
         let gen = rb.start_stream(VideoCodec::Av1, 640, 360, 30, 2_000_000, vec![], vec![]);
         rb.push(EncodedPacket {
             pts_secs: 1.0, duration_secs: 0.8, is_keyframe: true,
-            gen, data: Arc::new(vec![1]),
+            gen, data: vec![1].into(),
         }, 5.0);
         let (_, saved) = rb.snapshot_window(1.1, 1.4).unwrap();
         assert!((saved[0].duration_secs - 0.4).abs() < 1e-6);
@@ -4599,7 +4708,7 @@ mod tests {
                     duration_secs: 0.5,
                     is_keyframe: s % 2 == 0,
                     gen,
-                    data: Arc::new(vec![1u8; 100]),
+                    data: vec![1u8; 100].into(),
                 },
                 3.0,
             );
@@ -4618,7 +4727,7 @@ mod tests {
         for (pts_secs, is_keyframe) in [(0., true), (25., false), (33., false), (35., true),
             (60., false), (64.9, false), (65., true)] {
             rb.push(EncodedPacket { pts_secs, duration_secs: 1./30., is_keyframe, gen,
-                data: Arc::new(vec![1]) }, 90.);
+                data: vec![1].into() }, 90.);
         }
         assert!(rb.snapshot_window(25., 35.).is_none());
         let (_, packets) = rb.snapshot_window(25., 65.).unwrap();
@@ -4638,7 +4747,7 @@ mod tests {
                     duration_secs: 0.5,
                     is_keyframe,
                     gen,
-                    data: Arc::new(vec![1]),
+                    data: vec![1].into(),
                 },
                 10.0,
             );
@@ -4657,7 +4766,7 @@ mod tests {
         assert_eq!(cfg.keep_secs, 360);
         let mut ring = VideoRingBuffer::default();
         let gen = ring.start_stream(VideoCodec::H264, 1920, 1080, 60, 25_000_000, vec![], vec![]);
-        let data = Arc::new(vec![0; 25_000_000 / 8]);
+        let data = spill::PacketData::from(vec![0; 25_000_000 / 8]);
         for second in 0..430 {
             if second == 370 {
                 ring.retain_since = Some(10.0);
@@ -4667,12 +4776,12 @@ mod tests {
                 duration_secs: 1.0,
                 is_keyframe: true,
                 gen,
-                data: Arc::clone(&data),
+                data: data.clone(),
             }, cfg.keep_secs as f64 + VIDEO_BUFFER_MARGIN);
         }
         let (_, packets) = ring.snapshot_window(10.0, 430.0).unwrap();
         assert_eq!(packets.len(), 420);
-        assert!(Arc::ptr_eq(&packets[0].data, &data));
+        assert!(packets[0].data.shares(&data));
     }
 
     #[test]
@@ -4696,7 +4805,7 @@ mod tests {
             ).unwrap();
             for (pts, duration_secs, is_keyframe, bytes, headers) in packets {
                 let packet = EncodedPacket {
-                    pts_secs: pts + 60., duration_secs, is_keyframe, gen: 7, data: Arc::new(bytes),
+                    pts_secs: pts + 60., duration_secs, is_keyframe, gen: 7, data: bytes.into(),
                 };
                 if writer.is_none() {
                     if !is_keyframe {
@@ -4785,7 +4894,7 @@ mod tests {
                         duration_secs: dur,
                         is_keyframe: kf,
                         gen,
-                        data: Arc::new(bytes),
+                        data: bytes.into(),
                     },
                     10.0,
                 );
@@ -5054,12 +5163,12 @@ mod tests {
         for t in 0..30 {
             if t == 10 { ring.retain_since = None; }
             ring.push(EncodedPacket { gen: 1, pts_secs: t as f64, duration_secs: 1.0,
-                is_keyframe: true, data: Arc::new(vec![0; 64]) }, 5.0);
+                is_keyframe: true, data: vec![0; 64].into() }, 5.0);
         }
         assert_eq!(ring.head_seq, 2);
         ring.manual_since = None;
         ring.push(EncodedPacket { gen: 1, pts_secs: 30.0, duration_secs: 1.0,
-            is_keyframe: true, data: Arc::new(vec![0; 64]) }, 5.0);
+            is_keyframe: true, data: vec![0; 64].into() }, 5.0);
         assert_eq!(ring.head_seq, 25);
     }
 
@@ -5097,7 +5206,7 @@ mod tests {
                     duration_secs: 1.0,
                     is_keyframe: true,
                     gen,
-                    data: Arc::new(vec![0u8; 64]),
+                    data: vec![0u8; 64].into(),
                 },
                 20.0,
             );
@@ -5117,7 +5226,7 @@ mod tests {
                 duration_secs: 1.0,
                 is_keyframe: true,
                 gen,
-                data: Arc::new(vec![0u8; 64]),
+                data: vec![0u8; 64].into(),
             },
             20.0,
         );
@@ -5144,7 +5253,7 @@ mod tests {
                     duration_secs: 0.5,
                     is_keyframe: false,
                     gen,
-                    data: Arc::new(vec![1u8; 32]),
+                    data: vec![1u8; 32].into(),
                 },
                 5.0,
             );
@@ -5159,7 +5268,7 @@ mod tests {
                     duration_secs: 0.5,
                     is_keyframe: step % 2 == 1,
                     gen,
-                    data: Arc::new(vec![2u8; 64]),
+                    data: vec![2u8; 64].into(),
                 },
                 4.0,
             );

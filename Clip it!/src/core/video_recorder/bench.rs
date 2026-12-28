@@ -132,7 +132,7 @@ fn record_synthetic(path: &Path, codec: VideoCodec, (w, h): (u32, u32), fps: u32
             if !enc.user_data.is_empty() {
                 rb.update_user_data(gen, enc.user_data.clone());
             }
-            rb.push(EncodedPacket { pts_secs: pts, duration_secs: d, is_keyframe: key, gen, data: Arc::new(bytes) }, 600.0);
+            rb.push(EncodedPacket { pts_secs: pts, duration_secs: d, is_keyframe: key, gen, data: bytes.into() }, 600.0);
         }
     }
     enc.shutdown();

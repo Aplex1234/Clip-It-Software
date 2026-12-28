@@ -973,13 +973,14 @@ impl VoiceGate {
         self.preroll.push(&self.audio16);
     }
 
-    #[cfg(test)]
-    fn measure_highpass_rms(&mut self) -> f32 {
-        let len = self.audio16.len();
+    /// Loudness of `audio16[range]` with low hum removed. The filter state carries over.
+    #[inline]
+    fn highpass_rms(&mut self, range: std::ops::Range<usize>) -> f32 {
+        let n = range.len();
         let mut prev_x = self.hp_prev_x;
         let mut prev_y = self.hp_prev_y;
         let mut sum_sq = 0.0_f64;
-        for &raw in &self.audio16 {
+        for &raw in &self.audio16[range] {
             let x = if raw.is_finite() { raw } else { 0.0 };
             let y = HP_ALPHA * (prev_y + x - prev_x);
             prev_x = x;
@@ -988,11 +989,7 @@ impl VoiceGate {
         }
         self.hp_prev_x = prev_x;
         self.hp_prev_y = prev_y;
-        if len == 0 {
-            0.0
-        } else {
-            (sum_sq / len as f64).sqrt() as f32
-        }
+        (sum_sq / n as f64).sqrt() as f32
     }
 
     fn update_noise_floor(&mut self, rms: f32, n_samples: usize) {
@@ -1031,20 +1028,8 @@ impl VoiceGate {
         let total = self.audio16.len();
         while offset < total {
             let end = (offset + SUBFRAME_SAMPLES).min(total);
-            let mut prev_x = self.hp_prev_x;
-            let mut prev_y = self.hp_prev_y;
-            let mut sum_sq = 0.0_f64;
-            for &raw in &self.audio16[offset..end] {
-                let x = if raw.is_finite() { raw } else { 0.0 };
-                let y = HP_ALPHA * (prev_y + x - prev_x);
-                prev_x = x;
-                prev_y = y;
-                sum_sq += (y as f64) * (y as f64);
-            }
-            self.hp_prev_x = prev_x;
-            self.hp_prev_y = prev_y;
             let n = end - offset;
-            let rms = (sum_sq / n as f64).sqrt() as f32;
+            let rms = self.highpass_rms(offset..end);
             self.update_noise_floor(rms, n);
             offset = end;
         }
@@ -1077,19 +1062,7 @@ impl VoiceGate {
         while offset < total {
             let end = (offset + SUBFRAME_SAMPLES).min(total);
             let n = end - offset;
-            let mut prev_x = self.hp_prev_x;
-            let mut prev_y = self.hp_prev_y;
-            let mut sum_sq = 0.0_f64;
-            for &raw in &self.audio16[offset..end] {
-                let x = if raw.is_finite() { raw } else { 0.0 };
-                let y = HP_ALPHA * (prev_y + x - prev_x);
-                prev_x = x;
-                prev_y = y;
-                sum_sq += (y as f64) * (y as f64);
-            }
-            self.hp_prev_x = prev_x;
-            self.hp_prev_y = prev_y;
-            let rms = (sum_sq / n as f64).sqrt() as f32;
+            let rms = self.highpass_rms(offset..end);
 
             let wake_th = self.wake_threshold();
             let hold_th = self.hold_threshold();
@@ -1449,6 +1422,7 @@ pub struct VoiceCommands {
     runtime: Mutex<VoiceRuntime>,
     loading: AtomicBool,
     ready: AtomicBool,
+    failed: AtomicBool,
     wanted: AtomicBool,
     active: AtomicBool,
     generation: AtomicU64,
@@ -1469,6 +1443,7 @@ impl VoiceCommands {
             }),
             loading: AtomicBool::new(false),
             ready: AtomicBool::new(false),
+            failed: AtomicBool::new(false),
             wanted: AtomicBool::new(false),
             active: AtomicBool::new(false),
             generation: AtomicU64::new(0),
@@ -1508,6 +1483,11 @@ impl VoiceCommands {
 
     pub fn is_ready(&self) -> bool {
         self.ready.load(Ordering::Relaxed)
+    }
+
+    /// Voice commands are on but their model couldn't be loaded.
+    pub fn load_failed(&self) -> bool {
+        self.failed.load(Ordering::Relaxed) && self.wanted.load(Ordering::Relaxed) && !self.is_loading()
     }
 
     pub fn is_loading(&self) -> bool {
@@ -1691,6 +1671,7 @@ impl VoiceCommands {
                 if rt.mode != mode {
                     continue;
                 }
+                me.failed.store(res.is_err(), Ordering::Relaxed);
                 match res {
                     Ok((loaded, backend)) => {
                         rt.loaded = Some(loaded);
@@ -1704,6 +1685,7 @@ impl VoiceCommands {
             })
             .map(drop)
             .unwrap_or_else(|err| {
+                self.failed.store(true, Ordering::Relaxed);
                 self.loading.store(false, Ordering::Release);
                 log::warn!("Couldn't start voice loader: {}", err);
             });
@@ -2546,10 +2528,10 @@ mod tests {
         // 3. High-pass filter strongly attenuates 60 Hz hum relative to 1 kHz speech.
         let mut hp_low = VoiceGate::new();
         hp_low.audio16 = sine_16k(60.0, 0.05, 800, 0);
-        let rms_60hz = hp_low.measure_highpass_rms();
+        let rms_60hz = hp_low.highpass_rms(0..800);
         let mut hp_voice = VoiceGate::new();
         hp_voice.audio16 = sine_16k(1000.0, 0.05, 800, 0);
-        let rms_1khz = hp_voice.measure_highpass_rms();
+        let rms_1khz = hp_voice.highpass_rms(0..800);
         assert!(
             rms_60hz < rms_1khz * 0.45,
             "expected 60 Hz hum ({rms_60hz}) to be strongly attenuated vs 1 kHz ({rms_1khz})"

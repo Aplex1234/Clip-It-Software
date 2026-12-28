@@ -29,6 +29,9 @@ pub struct Edit {
     /// Largest file to save, in megabytes. 0 means no limit.
     #[serde(default)]
     pub max_mb: u32,
+    /// Cut a long clip exactly where asked, even though that means encoding it again.
+    #[serde(default)]
+    pub exact: bool,
     pub volume: f64,
     pub fade_in: f64,
     pub fade_out: f64,
@@ -471,6 +474,7 @@ fn can_copy_audio_in_mp4(e: &Edit, probe: &ProbeInfo) -> bool {
 /// Plain trims and cuts of a long clip don't change any picture or sound that is kept.
 fn can_quick_cut(e: &Edit, audio_only: bool, probe: &ProbeInfo) -> bool {
     !audio_only
+        && !e.exact
         && e.height == 0
         && e.text.trim().is_empty()
         && e.overlays.is_empty()
@@ -714,6 +718,11 @@ impl Fit {
     }
 }
 
+/// The smaller of the chosen and suggested heights, where 0 means the original.
+fn fit_height(chosen: u32, fit: u32) -> u32 {
+    if chosen == 0 || fit == 0 { chosen.max(fit) } else { chosen.min(fit) }
+}
+
 /// Encode until the result is under `limit` bytes. Easy scenes land well under on the first try.
 fn export_to_fit(
     src: &Path,
@@ -733,9 +742,10 @@ fn export_to_fit(
         }
     }
     let mut target = limit as f64 * 0.97;
+    let chosen = e.height;
     for _ in 0..3 {
         let fit = Fit::new(target, duration, probe.has_audio)?;
-        e.height = fit.height;
+        e.height = fit_height(chosen, fit.height);
         export_reencode(src, output, e, ranges, duration, false, "mp4", "mp4", probe, Some(fit))?;
         let bytes = size()?;
         if bytes <= limit {
@@ -1067,9 +1077,15 @@ pub fn export_into(mut entry: HistoryEntry, mut e: Edit, dir: &Path) -> Result<H
         .into_temp_path();
 
     let limit = if audio_only { 0 } else { u64::from(e.max_mb) * 1_000_000 };
-    let mut copied = try_stream_copy(src, &output, &e, duration, audio_only, muxer, &probe)?;
+    // The clip's own index says how large the kept picture is, so a copy that can't fit is
+    // never written. AV1 frames may each lose two bytes when copied.
+    let too_big = limit > 0 && e.cut.is_none()
+        && trim::plan(src, e.start, e.end, false, false)
+            .is_some_and(|p| p.video.bytes().saturating_sub(2 * p.video.count) > limit);
+    let mut copied = !too_big
+        && try_stream_copy(src, &output, &e, duration, audio_only, muxer, &probe)?;
     if !copied && can_quick_cut(&e, audio_only, &probe) {
-        if let Some(seconds) = cut::copy(src, &output, &ranges) {
+        if let Some(seconds) = cut::copy(src, &output, &ranges, limit) {
             (copied, duration) = (true, seconds);
         }
     }
@@ -1146,6 +1162,7 @@ mod tests {
             cut: None,
             height: 0,
             max_mb: 0,
+            exact: false,
             volume: 1.0,
             fade_in: 0.0,
             fade_out: 0.0,
@@ -1159,6 +1176,15 @@ mod tests {
             center: None,
             style: 0,
         }
+    }
+
+    #[test]
+    fn fitting_never_raises_the_chosen_resolution() {
+        assert_eq!(fit_height(480, 1080), 480);
+        assert_eq!(fit_height(1080, 480), 480);
+        assert_eq!(fit_height(720, 0), 720);
+        assert_eq!(fit_height(0, 720), 720);
+        assert_eq!(fit_height(0, 0), 0);
     }
 
     #[test]

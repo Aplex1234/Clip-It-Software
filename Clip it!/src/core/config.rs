@@ -231,6 +231,8 @@ pub struct Settings {
     pub position: String,
     pub popup_size: String,
     pub popup_seconds: u32,
+    pub quiet_in_games: bool,
+    pub block_notice: bool,
 
     // audio
     pub listen_mic: bool,
@@ -252,6 +254,8 @@ pub struct Settings {
     pub audio_format: String,
     pub video_capture_cursor: bool,
     pub skip_unchanged_frames: bool,
+    /// Labs: buffers over a minute keep their older video on the drive.
+    pub long_buffer_on_drive: bool,
     pub hotkey: String,
     pub auto_clip: bool,
     pub clip_delay: f64,
@@ -261,6 +265,10 @@ pub struct Settings {
     pub voice_lite_mode: bool,
     /// Starting in the tray waits to create the window until it is first opened.
     pub lazy_tray_ui: bool,
+    /// Labs: use the new look. Read once at startup.
+    pub new_look: bool,
+    /// Offer the new look once on Home to people updating from an older version.
+    pub look_card: bool,
     pub exclude_mic_from_clips: bool,
     pub voice_cancel: bool,
     /// Legacy profiles inherit their clip phrase state once at load time.
@@ -277,6 +285,7 @@ pub struct Settings {
     pub editor_undo: String,
     pub editor_redo: String,
     pub screenshot_clipboard: bool,
+    pub clip_clipboard: bool,
     pub pad_button: Option<PadButton>,
     pub pad_mode: String,
 
@@ -303,7 +312,6 @@ pub struct Settings {
     pub active_game: String,
 
     // app
-    pub ui_style: String,
     pub light_mode: bool,
     pub confirm_delete: bool,
     pub setup_done: bool,
@@ -337,7 +345,7 @@ impl Default for Settings {
             outputs: None,
             clip_mode: "video".to_string(),
             audio_clip_length: 30,
-            audio_clip_forward: 15,
+            audio_clip_forward: 0,
             audio_clips_folder: String::new(),
             video_monitor: 1,
             video_display_id: String::new(),
@@ -349,14 +357,17 @@ impl Default for Settings {
             audio_format: "wav".to_string(),
             video_capture_cursor: true,
             skip_unchanged_frames: false,
+            long_buffer_on_drive: false,
             hotkey: "f9".to_string(),
             auto_clip: false,
             clip_delay: 10.0,
             max_wait: 30.0,
-            tray_status_colors: false,
+            tray_status_colors: true,
             voice_always_awake: false,
             voice_lite_mode: false,
             lazy_tray_ui: false,
+            new_look: false,
+            look_card: false,
             exclude_mic_from_clips: false,
             voice_cancel: false,
             voice_screenshot: None,
@@ -371,6 +382,9 @@ impl Default for Settings {
             editor_undo: "ctrl+z".into(),
             editor_redo: "ctrl+y".into(),
             screenshot_clipboard: false,
+            clip_clipboard: false,
+            quiet_in_games: false,
+            block_notice: true,
             pad_button: None,
             pad_mode: "popup".to_string(),
             sound_cue: false,
@@ -386,7 +400,6 @@ impl Default for Settings {
             defaults: DetectionProfile::default(),
             detection_profiles: Default::default(),
             active_game: String::new(),
-            ui_style: "studio".to_string(),
             light_mode: false,
             confirm_delete: true,
             setup_done: false,
@@ -494,7 +507,7 @@ pub fn required_buffer_secs(s: &Settings) -> f64 {
 impl Settings {
 
 
-    /// Parse from raw JSON map with full Python-compatible migrations & clamping.
+    /// Parse from raw JSON map with migrations and clamping.
     pub fn from_json_value(val: &Value) -> Result<Self, String> {
         let obj = val
             .as_object()
@@ -584,6 +597,9 @@ impl Settings {
         if let Some(v) = obj.get("skip_unchanged_frames").and_then(Value::as_bool) {
             s.skip_unchanged_frames = v;
         }
+        if let Some(v) = obj.get("long_buffer_on_drive").and_then(Value::as_bool) {
+            s.long_buffer_on_drive = v;
+        }
         if let Some(v) = obj.get("hotkey").and_then(Value::as_str) {
             s.hotkey = v.to_string();
         }
@@ -596,7 +612,7 @@ impl Settings {
         if let Some(v) = obj.get("max_wait").and_then(as_f64_num) {
             s.max_wait = v.clamp(0.0, 180.0);
         }
-        s.tray_status_colors = obj.get("tray_status_colors").and_then(Value::as_bool).unwrap_or(false);
+        s.tray_status_colors = obj.get("tray_status_colors").and_then(Value::as_bool).unwrap_or(true);
         if let Some(v) = obj.get("voice_always_awake").and_then(Value::as_bool) {
             s.voice_always_awake = v;
         }
@@ -606,6 +622,11 @@ impl Settings {
         if let Some(v) = obj.get("lazy_tray_ui").and_then(Value::as_bool) {
             s.lazy_tray_ui = v;
         }
+        if let Some(v) = obj.get("new_look").and_then(Value::as_bool) {
+            s.new_look = v;
+        }
+        // Saved settings without this key come from before the new look existed.
+        s.look_card = obj.get("look_card").and_then(Value::as_bool).unwrap_or(!s.new_look);
         if let Some(v) = obj.get("exclude_mic_from_clips").and_then(Value::as_bool) {
             s.exclude_mic_from_clips = v;
         }
@@ -671,6 +692,15 @@ impl Settings {
         }
         if let Some(v) = obj.get("screenshot_clipboard").and_then(Value::as_bool) {
             s.screenshot_clipboard = v;
+        }
+        if let Some(v) = obj.get("clip_clipboard").and_then(Value::as_bool) {
+            s.clip_clipboard = v;
+        }
+        if let Some(v) = obj.get("quiet_in_games").and_then(Value::as_bool) {
+            s.quiet_in_games = v;
+        }
+        if let Some(v) = obj.get("block_notice").and_then(Value::as_bool) {
+            s.block_notice = v;
         }
         if let Some(v) = obj.get("pause_hotkey").and_then(Value::as_str) {
             s.pause_hotkey = v.to_string();
@@ -769,11 +799,6 @@ impl Settings {
                 }
             }
         }
-        if let Some(v) = obj.get("ui_style").and_then(Value::as_str) {
-            if v == "studio" || v == "classic" {
-                s.ui_style = v.to_string();
-            }
-        }
         s.confirm_delete = obj.get("confirm_delete").and_then(Value::as_bool).unwrap_or(true);
         s.light_mode = obj.get("light_mode").and_then(Value::as_bool).unwrap_or(false);
         // Migration: existing settings without setup_done count as already set up
@@ -819,7 +844,7 @@ impl Settings {
     }
 
     pub fn to_json_pretty(&self) -> Result<String, serde_json::Error> {
-        // Keep pad_button compatible with Python ({} when None)
+        // Older versions expect {} instead of null
         let mut val = serde_json::to_value(self)?;
         if let Some(obj) = val.as_object_mut() {
             if self.pad_button.is_none() {
@@ -906,18 +931,33 @@ pub fn load() -> (Settings, bool) {
     load_in(&version::data_dir())
 }
 
+/// Backup and antivirus programs can hold a file for a moment at startup.
+fn read_settled(path: &Path) -> std::io::Result<String> {
+    for _ in 0..10 {
+        match fs::read_to_string(path) {
+            Err(e) if !matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData) => {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            other => return other,
+        }
+    }
+    fs::read_to_string(path)
+}
+
 pub fn load_in(data_dir: &Path) -> (Settings, bool) {
     let _ = fs::create_dir_all(data_dir);
     let settings_path = data_dir.join("settings.json");
     let backup_path = data_dir.join("settings.backup.json");
     let bad_path = data_dir.join("settings.bad.json");
 
+    let mut unread = false;
     for path in [settings_path.clone(), backup_path.clone()] {
-        let raw = match fs::read_to_string(&path) {
+        let raw = match read_settled(&path) {
             Ok(s) => s,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => {
                 log::warn!("Couldn't read {}: {}", path.display(), e);
+                unread |= path == settings_path;
                 continue;
             }
         };
@@ -930,7 +970,10 @@ pub fn load_in(data_dir: &Path) -> (Settings, bool) {
                     log::warn!("Settings restored from the backup");
                 }
                 if path != settings_path {
-                    let _ = save_to(&settings, data_dir);
+                    // Never replace a file that only couldn't be opened. It is newer than the backup.
+                    if !unread {
+                        let _ = save_to(&settings, data_dir);
+                    }
                 } else if let Ok(bytes) = fs::read(&path) {
                     let _ = fs::write(&backup_path, bytes);
                 }
@@ -1034,6 +1077,31 @@ pub fn audio_clips_folder(settings: &Settings) -> PathBuf {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn locked_settings_are_never_replaced_by_the_backup() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let mut s = Settings { popup_seconds: 7, ..Settings::default() };
+        save_to(&s, dir.path()).unwrap();
+        assert!(load_in(dir.path()).1); // writes the backup
+        s.popup_seconds = 9;
+        save_to(&s, dir.path()).unwrap();
+
+        // Held for good: use the backup, leave the newer file alone.
+        let lock = |p: &Path| fs::OpenOptions::new().read(true).share_mode(4).open(p).unwrap();
+        let held = lock(&path);
+        assert_eq!(load_in(dir.path()).0.popup_seconds, 7);
+        drop(held);
+        assert_eq!(load_in(dir.path()).0.popup_seconds, 9);
+
+        // Held for a moment: wait for it.
+        let held = lock(&path);
+        let release = std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_millis(250)); drop(held) });
+        assert_eq!(load_in(dir.path()).0.popup_seconds, 9);
+        release.join().unwrap();
+    }
 
     #[test]
     fn settings_from_other_folders_are_ignored() {
@@ -1261,12 +1329,12 @@ mod tests {
     }
 
     #[test]
-    fn tray_status_colors_are_opt_in_and_persist() {
+    fn tray_status_colors_are_on_by_default_and_can_stay_off() {
         let mut settings = Settings::from_json_value(&serde_json::json!({})).unwrap();
-        assert!(!settings.tray_status_colors);
-        settings.tray_status_colors = true;
+        assert!(settings.tray_status_colors);
+        settings.tray_status_colors = false;
         let saved = serde_json::to_value(settings).unwrap();
-        assert!(Settings::from_json_value(&saved).unwrap().tray_status_colors);
+        assert!(!Settings::from_json_value(&saved).unwrap().tray_status_colors);
     }
 
     #[test]
@@ -1349,9 +1417,14 @@ mod tests {
         assert_eq!(def.video_format, "h264");
         assert_eq!(def.audio_format, "wav");
         assert!(def.video_capture_cursor);
-        assert!(!def.skip_unchanged_frames);
+        assert!(!def.skip_unchanged_frames && !def.long_buffer_on_drive);
         assert!(!def.lazy_tray_ui);
         assert!(!migrated.lazy_tray_ui);
+        assert!(!def.new_look && !migrated.new_look);
+        // Only people updating are offered the new look, and only until they answer.
+        assert!(!def.look_card && migrated.look_card);
+        let chosen = Settings::from_json_value(&serde_json::json!({"new_look": true})).unwrap();
+        assert!(!chosen.look_card);
 
         let mut s = def;
         s.video_monitor = 2;
@@ -1362,7 +1435,9 @@ mod tests {
         s.audio_format = "m4a".into();
         s.video_capture_cursor = false;
         s.skip_unchanged_frames = true;
+        s.long_buffer_on_drive = true;
         s.lazy_tray_ui = true;
+        s.new_look = true;
         save_to(&s, dir.path()).unwrap();
 
         let (loaded, existed) = load_in(dir.path());
@@ -1375,8 +1450,9 @@ mod tests {
         assert_eq!(loaded.video_format, "av1");
         assert_eq!(loaded.audio_format, "m4a");
         assert!(!loaded.video_capture_cursor);
-        assert!(loaded.skip_unchanged_frames);
+        assert!(loaded.skip_unchanged_frames && loaded.long_buffer_on_drive);
         assert!(loaded.lazy_tray_ui);
+        assert!(loaded.new_look && !loaded.look_card);
 
         for (saved, want) in [(24, 30), (59, 60), (144, 120), (240, 240), (999, 360)] {
             let s = Settings::from_json_value(&serde_json::json!({ "video_fps": saved })).unwrap();
@@ -1525,6 +1601,10 @@ mod tests {
 
         assert!(!s.screenshot_clipboard && s.screenshot_hotkey.is_empty());
         s.screenshot_clipboard = true;
+        assert!(!s.clip_clipboard && !s.quiet_in_games && s.block_notice);
+        s.clip_clipboard = true;
+        s.quiet_in_games = true;
+        s.block_notice = false;
         assert_eq!(s.editor_undo, "ctrl+z");
         assert_eq!(s.editor_redo, "ctrl+y");
         s.editor_redo.clear();
@@ -1536,7 +1616,7 @@ mod tests {
 
         let (loaded, existed) = load_in(dir.path());
         assert!(existed);
-        assert!(loaded.screenshot_clipboard);
+        assert!(loaded.screenshot_clipboard && loaded.clip_clipboard && loaded.quiet_in_games && !loaded.block_notice);
         assert_eq!(loaded.screenshot_hotkey, "ctrl+f7");
         assert_eq!(loaded.editor_undo, "ctrl+u");
         assert!(loaded.editor_redo.is_empty());

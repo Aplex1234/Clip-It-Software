@@ -629,6 +629,10 @@ mod tests {
             "listening on: [device]"
         );
         assert_eq!(
+            sanitize_log_message("[Headphones (Sony)] process-exclusion active (Clip it! audio excluded)"),
+            "[source] process-exclusion active (Clip it! audio excluded)"
+        );
+        assert_eq!(
             sanitize_log_message("[Headphones (Sony)] audio stopped: device invalidated"),
             "[source] audio stopped: device invalidated"
         );

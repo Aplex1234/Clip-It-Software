@@ -7,7 +7,7 @@ Last updated: December 27, 2026
 - There are no accounts, ads or usage tracking, and your data is never sold or shared.
 
 ## What Clip it! uses on your PC
-- **Screen, microphone and PC sound:** used to record clips and take screenshots. Recent footage is held temporarily and thrown away unless a clip is saved.
+- **Screen, microphone and PC sound:** used to record clips and take screenshots. Recent footage is held temporarily and thrown away unless a clip is saved. It stays in memory unless you turn on "Keep long buffers on your drive" in Recording settings. Then older footage goes into a temporary file on your PC that is deleted when you pause or quit.
 - **Voice commands and sound detection:** listen for your phrases and for sounds like laughter. All of this runs on your PC.
 - **Keyboard and controller:** checked only for the shortcuts you set. What you type is not saved.
 - **Open apps and windows:** checked to tell which game you are playing and when an app blocks recording.

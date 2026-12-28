@@ -35,7 +35,7 @@ https://github.com/user-attachments/assets/1f8c4f50-d0e9-4f6b-869d-27b31e310528
 - **Always-on instant replay buffer + full recording:** Continuously buffers recent gameplay using Windows Desktop Duplication and hardware H.264 GPU encoding (NVIDIA, AMD, or Intel) with multi-source audio (mic, game, and Discord/voice chat via WASAPI loopback). You can also start and stop manual full-length recordings anytime while still saving highlights.
 - **Hands-free offline voice commands ("clip that"):** Built-in local speech recognition works like a wake word on your PC — say **"clip that"**, **"clip it"**, **"save a clip"**, **"screenshot this"**, or your own custom phrases. Phrase boosting helps commands trigger reliably over game audio and at lower mic volume.
 - **Automatic laugh & reaction detection:** Local audio detection catches laughter, cheering, shouting, screaming, and gasping automatically — no third-party bridge or Medal/OBS setup required.
-- **Low CPU and low RAM:** Written in native Rust and designed to stay out of your way in the Windows system tray — under **1% CPU** during 1080p60 recording and around **72 MB RAM** with video recording and Light voice mode enabled.
+- **Low CPU and low RAM:** Written in native Rust and designed to stay out of your way in the Windows system tray — under **1% CPU** during 1080p60 recording. In the tray with a 30-second buffer it uses about **58 MB of RAM** with sound detection and voice commands off, **105 MB** with sound detection and Light voice mode on, and **165 MB** with sound detection and normal voice commands on. A full 6-minute buffer uses about 110 MB on a still screen and 450 MB on a very busy one, and isn't written to your drive unless you turn on "Keep long buffers on your drive" in Settings > Recording.
 - **Built-in clip library, editor & quick sharing:** Search clips, trim, cut out middle sections, crop, add timed text, fade audio, edit screenshots, or choose **Copy clip** and press **Ctrl+V** to paste directly into a chat or folder.
 - **100% local & private:** Free Windows desktop app with no login, no ads, and no telemetry. Voice recognition and sound detection run entirely offline on your PC.
 
@@ -67,9 +67,9 @@ Clip it! keeps a rolling replay buffer while capture is active. A trigger saves 
 
 ## Record, edit and organize
 
-- **Hardware-accelerated recording:** Choose a display, resolution up to 4K where supported, 30/60 FPS frame rate, and cursor visibility — or switch to lightweight audio-only recording when the conversation is what matters.
+- **Hardware-accelerated recording:** Choose a display, resolution up to 4K where supported, frame rate (30 or 60 FPS, plus 120, 240 or 360 if your display supports it), and cursor visibility — or switch to lightweight audio-only recording when the conversation is what matters.
 - **Library & quick sharing:** Press **Ctrl+F** to search. Filter by game, favorites, edits, or screenshots, rename clips inline, or use **Copy clip** from the three-dot menu to paste the file with **Ctrl+V** into Discord, chat, or a folder.
-- **Built-in non-destructive editor:** Trim the ends, cut out a middle section, crop video, add timed text overlays, or adjust/fade audio — plus crop, draw, and add captions to screenshots. Saving creates a new copy so your original stays untouched.
+- **Built-in editor:** Trim the ends, cut out a middle section, crop video, add timed text overlays, or adjust/fade audio — plus crop, draw, and add captions to screenshots. Saving makes a new copy and leaves the original alone, unless you choose **Replace original** for a clip. The old version then goes to the Recycle Bin.
 - **Open any video or picture:** Drag a file onto Clip it!, or right-click it in Windows and choose **Open with**.
 - **Fast trims:** Plain trims and cuts of long clips save in seconds.
 - **Storage & retention:** Automatic cleanup is off by default. Set a cleanup schedule in **Settings > Storage** if you want one; favorited clips and manual recordings stay until you delete them.
@@ -80,8 +80,8 @@ Clip it! keeps a rolling replay buffer while capture is active. A trigger saves 
 | --- | --- |
 | Reduce GPU work on still screens | Turn on **Labs > Skip unchanged frames**. Audio keeps recording while the picture stays still. |
 | Lighter voice commands | **Labs > Light voice mode** uses a small model trained for Clip it!. In our tests it caught more commands than standard voice with half the memory, but it can save a clip by accident now and then. Phrases you add yourself work less reliably. |
-| Use less memory in the background | **Labs > Light tray startup** skips loading the window when Clip it! starts minimized, until you first open it. |
-| See recording status at a glance | Turn on system tray colors in **Labs** and hover over the tray icon to see how long you have been recording. |
+| Use less memory in the background | **General > Light tray startup** skips loading the window when Clip it! starts minimized, until you first open it. |
+| See recording status at a glance | Turn on system tray colors in **General** and hover over the tray icon to see how long you have been recording. |
 | Use voice commands without saving your voice | Turn on **Exclude mic from saved clips** in **Labs**. Your mic still listens for triggers. |
 
 ## Performance tests (Low CPU & Low RAM)

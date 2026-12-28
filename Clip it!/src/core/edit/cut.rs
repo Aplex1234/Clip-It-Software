@@ -227,8 +227,9 @@ fn track_atom(track: &Track, kept: &Kept, chunks: &[(usize, u64)], movie_scale: 
 }
 
 /// Write `ranges` of `src` to `output`. Returns the new length in seconds, or `None` when this
-/// clip needs the exact export.
-pub(super) fn copy(src: &Path, output: &Path, ranges: &[[f64; 2]]) -> Option<f64> {
+/// clip needs the exact export. Nothing is written when the result would pass `limit` bytes
+/// (0 means no limit).
+pub(super) fn copy(src: &Path, output: &Path, ranges: &[[f64; 2]], limit: u64) -> Option<f64> {
     if ranges.iter().map(|[a, b]| b - a).sum::<f64>() < MIN_KEPT {
         return None;
     }
@@ -336,6 +337,9 @@ pub(super) fn copy(src: &Path, output: &Path, ranges: &[[f64; 2]]) -> Option<f64
         let (track, kept) = part(*is_video);
         kept.samples[range.clone()].iter().map(|&i| u64::from(track.sizes[i])).sum::<u64>()
     }).sum();
+    if limit > 0 && base + bytes > limit {
+        return None;
+    }
     let index = index(base)?;
     let write = || -> io::Result<()> {
         let mut input = File::open(src)?;

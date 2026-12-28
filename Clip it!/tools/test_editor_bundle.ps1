@@ -19,7 +19,9 @@ try {
     try {
         $listed = & $probe --ignored --list
         if ($LASTEXITCODE -ne 0) { throw 'Could not list the editor export tests.' }
-        foreach ($name in 'real_exports', 'long_cuts_keep_the_original_frames', 'fit_for_discord_stays_under_the_limit') {
+        & $probe
+        if ($LASTEXITCODE -ne 0) { throw 'Editor checks failed.' }
+        foreach ($name in 'real_exports', 'long_cuts_keep_the_original_frames', 'fit_for_discord_stays_under_the_limit', 'editing_an_outside_file_saves_into_the_clips_folder') {
             if ($listed -notcontains "${name}: test") { throw "Required $name test was not found." }
             & $probe --ignored --exact $name --nocapture
             if ($LASTEXITCODE -ne 0) { throw "Installed editor check failed: $name" }

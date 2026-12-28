@@ -1,13 +1,13 @@
 //! Built-in rolling audio buffer and WAV clip recorder.
 //! Keeps the last N seconds of every active audio source in RAM as interleaved
-//! 48 kHz mono or stereo 16-bit PCM, then mixes and writes a `.wav` clip on trigger.
+//! 48 kHz mono or stereo 16-bit PCM (packed without loss), then mixes and writes a `.wav` clip on trigger.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io::Write;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Once};
 use std::time::Instant;
 
@@ -31,6 +31,7 @@ use windows::Win32::Media::MediaFoundation::{
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
 
 use super::config::{self, Settings};
+use super::pcm_pack;
 use super::winutil;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -409,12 +410,45 @@ struct Chunk {
     end_ts: f64,
     // A mic can change layout mid-recording. Preserve each block's original timing.
     channels: usize,
-    pcm: Arc<[i16]>,
+    frames: usize,
+    data: ChunkData,
+}
+
+#[derive(Clone)]
+enum ChunkData {
+    Packed(Arc<[u8]>),
+    /// Kept as is when packing would not make it smaller.
+    Plain(Arc<[i16]>),
+}
+
+/// Reused while mixing so unpacking a clip does not allocate for every block.
+#[derive(Default)]
+struct Unpacked {
+    pcm: Vec<i16>,
+    scratch: Vec<i32>,
 }
 
 impl Chunk {
+    fn new(end_ts: f64, channels: usize, pcm: &[i16]) -> Self {
+        let data = match pcm_pack::pack(pcm, channels) {
+            Some(packed) => ChunkData::Packed(Arc::from(packed)),
+            None => ChunkData::Plain(Arc::from(pcm)),
+        };
+        Self { end_ts, channels, frames: pcm.len() / channels, data }
+    }
+
     fn frames(&self) -> usize {
-        self.pcm.len() / self.channels
+        self.frames
+    }
+
+    fn pcm<'a>(&'a self, buf: &'a mut Unpacked) -> &'a [i16] {
+        match &self.data {
+            ChunkData::Plain(pcm) => pcm,
+            ChunkData::Packed(data) => {
+                pcm_pack::unpack(data, self.frames, self.channels, &mut buf.pcm, &mut buf.scratch);
+                &buf.pcm
+            }
+        }
     }
 }
 
@@ -486,6 +520,8 @@ pub struct AudioRecorder {
     mic_detectors: Mutex<HashMap<SourceKey, MonoMicDetector>>,
     allowed: Mutex<Option<HashSet<SourceKey>>>,
     pub(super) manual_since: Mutex<Option<f64>>,
+    /// The recording in progress includes the microphone.
+    pub(super) manual_mic: AtomicBool,
     retain_since: Mutex<Option<f64>>,
     override_max: Option<f64>,
 }
@@ -498,6 +534,7 @@ impl AudioRecorder {
             mic_detectors: Mutex::new(HashMap::new()),
             allowed: Mutex::new(None),
             manual_since: Mutex::new(None),
+            manual_mic: AtomicBool::new(false),
             retain_since: Mutex::new(None),
             override_max,
         }
@@ -507,6 +544,16 @@ impl AudioRecorder {
     /// while a delayed prompt or forward clip is waiting to save.
     pub fn set_retain_since(&self, since: Option<f64>) {
         *self.retain_since.lock() = since;
+    }
+
+    /// Forget microphones that clips leave out, so they take no memory. Audio that a clip in
+    /// progress may still use stays until that clip is done.
+    pub(super) fn drop_excluded_mics(&self) {
+        if self.retain_since.lock().is_some() || self.manual_mic.load(Ordering::Acquire) {
+            return;
+        }
+        self.buffers.lock().retain(|k, _| k.kind != SourceKind::Mic);
+        self.mic_detectors.lock().clear();
     }
 
     #[cfg(test)]
@@ -574,7 +621,7 @@ impl AudioRecorder {
         };
         let mono = key.kind == SourceKind::Mic
             && (channels == 1 || mode != MonoCenterMode::Stereo);
-        let pcm = if mono {
+        let pcm: Vec<i16> = if mono {
             // Only omit the duplicate channel that centering would have produced.
             let side = usize::from(mode == MonoCenterMode::UseRight);
             samples
@@ -588,6 +635,7 @@ impl AudioRecorder {
             return;
         }
         let end_ts = now.unwrap_or_else(|| self.now_secs());
+        let chunk = Chunk::new(end_ts, if mono { 1 } else { CHANNELS }, &pcm);
         let keep = self.keep_seconds(clip_length_secs);
         let mut cutoff = end_ts - keep;
         for pin in (*self.retain_since.lock()).into_iter().chain(*self.manual_since.lock()) {
@@ -611,11 +659,7 @@ impl AudioRecorder {
         } else {
             map.entry(key.clone()).or_default()
         };
-        buf.push_back(Chunk {
-            channels: if mono { 1 } else { CHANNELS },
-            end_ts,
-            pcm: Arc::from(pcm),
-        });
+        buf.push_back(chunk);
         while buf.len() > 1 && buf.front().map(|c| c.end_ts < cutoff).unwrap_or(false) {
             buf.pop_front();
         }
@@ -801,6 +845,7 @@ impl AudioRecorder {
             tile_start: usize,
             tile_len: usize,
             tile_buf: &mut [f32],
+            unpacked: &mut Unpacked,
         ) {
             tile_buf.fill(0.0);
             let tile_end = tile_start + tile_len;
@@ -831,7 +876,7 @@ impl AudioRecorder {
                     let take_end = (src_hi - p_start).min(p_frames);
                     let dst_offset = (dst_lo - tile_start) + (p_start + take_start - src_lo);
                     let n_samples = (take_end - take_start) * CHANNELS;
-                    let src_slice = &part.pcm[take_start * part.channels..take_end * part.channels];
+                    let src_slice = &part.pcm(unpacked)[take_start * part.channels..take_end * part.channels];
                     let dst_slice =
                         &mut tile_buf[dst_offset * CHANNELS..dst_offset * CHANNELS + n_samples];
                     if part.channels == 1 {
@@ -857,12 +902,13 @@ impl AudioRecorder {
 
         let mut tile_buf = vec![0.0_f32; TILE_FRAMES.min(total_frames) * CHANNELS];
         let mut cursors = vec![(0usize, 0usize); active_runs.len()];
+        let mut unpacked = Unpacked::default();
         let mut pcm_out = Vec::with_capacity(total_frames * CHANNELS);
 
         for tile_start in (0..total_frames).step_by(TILE_FRAMES) {
             let tile_len = TILE_FRAMES.min(total_frames - tile_start);
             let slice = &mut tile_buf[..tile_len * CHANNELS];
-            mix_tile(&active_runs, &mut cursors, tile_start, tile_len, slice);
+            mix_tile(&active_runs, &mut cursors, tile_start, tile_len, slice, &mut unpacked);
             pcm_out.extend(
                 slice
                     .iter()
@@ -1355,14 +1401,15 @@ mod tests {
                 reference.buffers.lock().entry(mic.clone()).or_default().push_back(Chunk {
                     end_ts: ts,
                     channels: 2,
-                    pcm: Arc::from(legacy),
+                    frames: legacy.len() / 2,
+                    data: ChunkData::Plain(Arc::from(legacy)),
                 });
             }
             {
                 let map = rec.buffers.lock();
-                assert_eq!(map[&mic][0].pcm.len(), 2400);
-                assert_eq!(map[&mic][20].pcm.len(), 2400);
-                assert_eq!(map[&mic][59].pcm.len(), 4800);
+                assert_eq!(map[&mic][0].channels, 1);
+                assert_eq!(map[&mic][20].channels, 1);
+                assert_eq!(map[&mic][59].channels, 2);
             }
             assert_eq!(rec.buffered_seconds(Some(3.0)), reference.buffered_seconds(Some(3.0)));
             for (start, end) in [(0.0, 3.0), (0.413, 2.89)] {
@@ -1705,6 +1752,42 @@ mod tests {
         let desk = to_stereo_pcm16(&stereo_chunk(0.5, 0.0), 2);
         assert!((desk[0] - 16384).abs() <= 2);
         assert_eq!(desk[1], 0);
+    }
+
+    #[test]
+    fn excluded_mic_leaves_memory_only_when_nothing_in_progress_needs_it() {
+        let rec = AudioRecorder::new(Some(10.0));
+        let (mic, out) = (SourceKey::mic("Mic"), SourceKey::out("Speakers"));
+        let start = |mic_ts| {
+            rec.feed(&mic, &vec![0.4; 2400], 1, 10.0, Some(mic_ts));
+            rec.feed(&out, &vec![0.2; 4800], 2, 10.0, Some(mic_ts));
+        };
+        let has_mic = || rec.buffers.lock().contains_key(&mic);
+
+        // A clip that is still finishing keeps the voice it was started with.
+        start(1.0);
+        rec.set_retain_since(Some(0.5));
+        rec.drop_excluded_mics();
+        assert!(has_mic());
+        let with_mic = rec.mix_window_for(0.95, 1.0, true).unwrap().0;
+        assert!((with_mic[100] - 19660).abs() <= 40);
+        rec.set_retain_since(None);
+
+        // So does a recording that includes the mic.
+        rec.manual_mic.store(true, Ordering::Release);
+        rec.drop_excluded_mics();
+        assert!(has_mic());
+        rec.manual_mic.store(false, Ordering::Release);
+
+        // Nothing needs it: the mic goes, other sound stays.
+        rec.drop_excluded_mics();
+        assert!(!has_mic());
+        assert!(rec.buffers.lock().contains_key(&out));
+        assert!(rec.mix_window_for(0.95, 1.0, false).is_some());
+
+        // Including the mic again picks it up from here on.
+        start(1.05);
+        assert!(has_mic());
     }
 
     #[test]

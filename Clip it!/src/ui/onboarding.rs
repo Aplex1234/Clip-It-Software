@@ -1,5 +1,6 @@
 //! The look of the setup guide: glowing waves, Scout flying in and big two-tone headlines.
-//! `app_ui` owns the settings shown on the card.
+//! `app_ui` owns the settings shown on the card. The rest of the app borrows the waves, Scout
+//! and the headlines from here so everything looks like one piece.
 
 use eframe::egui::{
     self, pos2, vec2, Align2, Color32, CornerRadius, FontFamily, FontId, Mesh, Painter, Pos2, Rect,
@@ -11,7 +12,7 @@ use super::theme::{self, col_acc, col_acc_dim, col_line2, col_raise, col_t1, col
 
 const CREAM: Color32 = Color32::from_rgb(0xFF, 0xFA, 0xF3);
 const PEACH: Color32 = Color32::from_rgb(0xFB, 0xB5, 0x84);
-const NIGHT: Color32 = Color32::from_rgb(0x0E, 0x0C, 0x11);
+pub const NIGHT: Color32 = Color32::from_rgb(0x0E, 0x0C, 0x11);
 const EMBER: [f32; 3] = [240., 104., 56.];
 
 /// Seconds into the guide when Scout takes off and lands.
@@ -83,7 +84,6 @@ pub struct Scene {
     lines: [Line; 2],
     /// Windows is set to show fewer animations.
     still: bool,
-    scout: Option<TextureHandle>,
     grain: Option<TextureHandle>,
     /// Where Scout was last drawn, for clicks.
     body: Rect,
@@ -100,7 +100,6 @@ impl Scene {
             forward: true,
             lines: Default::default(),
             still: !crate::core::winutil::animations_enabled(),
-            scout: None,
             grain: None,
             body: Rect::NOTHING,
             poked: None,
@@ -321,13 +320,7 @@ impl Scene {
         }
 
         let ctx = painter.ctx().clone();
-        let texture = self.scout.get_or_insert_with(|| {
-            let art = image::load_from_memory(include_bytes!("../../assets/onboarding/mascot.png"))
-                .expect("bundled picture").into_rgba8();
-            let size = [art.width() as usize, art.height() as usize];
-            ctx.load_texture("setup_scout", egui::ColorImage::from_rgba_unmultiplied(size, &art),
-                TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..TextureOptions::LINEAR })
-        }).id();
+        let texture = scout_texture(&ctx, true);
         if landed < 0. {
             // Fading copies along the path read as speed.
             for i in (0..9).rev() {
@@ -489,22 +482,28 @@ fn sound_bars(painter: &Painter, rect: Rect, center: Pos2, k: f32, t: f32, lande
 }
 
 fn glow(painter: &Painter, center: Pos2, radius: Vec2, color: Color32) {
+    let mut mesh = Mesh::default();
+    add_glow(&mut mesh, center, radius, color);
+    painter.add(mesh);
+}
+
+fn add_glow(mesh: &mut Mesh, center: Pos2, radius: Vec2, color: Color32) {
     const RINGS: u32 = 12;
     const SIDES: u32 = 40;
-    let mut mesh = Mesh::default();
+    let middle = mesh.vertices.len() as u32;
     mesh.colored_vertex(center, color);
     for ring in 1..=RINGS {
         let r = ring as f32 / RINGS as f32;
         let fade = (1. - r * r).powi(2);
         let c = |v: u8| (v as f32 * fade) as u8;
-        let shade = Color32::from_rgba_premultiplied(c(color.r()), c(color.g()), c(color.b()), 0);
+        let shade = Color32::from_rgba_premultiplied(c(color.r()), c(color.g()), c(color.b()), c(color.a()));
         for side in 0..SIDES {
             let dir = Vec2::angled(TAU * side as f32 / SIDES as f32);
             mesh.colored_vertex(center + dir * radius * r, shade);
             let next = (side + 1) % SIDES;
-            let here = 1 + (ring - 1) * SIDES;
+            let here = middle + 1 + (ring - 1) * SIDES;
             if ring == 1 {
-                mesh.add_triangle(0, here + side, here + next);
+                mesh.add_triangle(middle, here + side, here + next);
             } else {
                 let inner = here - SIDES;
                 mesh.add_triangle(inner + side, here + side, here + next);
@@ -512,15 +511,19 @@ fn glow(painter: &Painter, center: Pos2, radius: Vec2, color: Color32) {
             }
         }
     }
-    painter.add(mesh);
 }
 
 /// A sheet of fine lines that fan out and pinch together.
 fn waves(painter: &Painter, rect: Rect, t: f32, reveal: f32, strength: f32, flip_x: bool, flip_y: bool) {
+    let mut mesh = Mesh::default();
+    add_waves(&mut mesh, rect, t, reveal, flip_x, flip_y, |v| light([255., 138., 80.], strength * v));
+    painter.add(mesh);
+}
+
+fn add_waves(mesh: &mut Mesh, rect: Rect, t: f32, reveal: f32, flip_x: bool, flip_y: bool, ink: impl Fn(f32) -> Color32) {
     const LINES: usize = 26;
     const POINTS: u32 = 84;
     let phase = if flip_x { 1.9 } else if flip_y { 4.1 } else { 0. };
-    let mut mesh = Mesh::default();
     for line in 0..LINES {
         let n = line as f32 / LINES as f32;
         let first = mesh.vertices.len() as u32;
@@ -533,7 +536,7 @@ fn waves(painter: &Painter, rect: Rect, t: f32, reveal: f32, strength: f32, flip
             // A streak of light runs along the lines.
             let streak = (-((x + n * 0.12 - (t * 0.16 + phase).fract() * 1.7 + 0.25) / 0.07).powi(2)).exp();
             let edge = ((reveal * 1.25 - x) / 0.25).clamp(0., 1.);
-            let glow = light([255., 138., 80.], strength * edge * (1. - n * 0.55) * (0.8 * hot + 0.6 * streak));
+            let glow = ink(edge * (1. - n * 0.55) * (0.8 * hot + 0.6 * streak));
             let spot = pos2(
                 rect.left() + rect.width() * if flip_x { 1. - x } else { x },
                 rect.top() + rect.height() * if flip_y { 1. - y } else { y },
@@ -551,7 +554,6 @@ fn waves(painter: &Painter, rect: Rect, t: f32, reveal: f32, strength: f32, flip
             }
         }
     }
-    painter.add(mesh);
 }
 
 /// The orange swipe that reveals the app. `p` runs from 0 to 1.
@@ -576,6 +578,7 @@ pub fn swipe(ctx: &egui::Context, p: f32) {
     band(front - w * 1.52 + 2., w * 0.22, NIGHT, NIGHT);
 }
 
+/// The one glowing button on a screen.
 pub fn big_button(ui: &mut Ui, label: &str, size: Vec2) -> Response {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let enabled = ui.is_enabled();
@@ -589,10 +592,10 @@ pub fn big_button(ui: &mut Ui, label: &str, size: Vec2) -> Response {
     let radius = CornerRadius::same((size.y / 2.).min(16.) as u8);
     painter.rect_filled(rect, radius, PEACH.lerp_to_gamma(CREAM, 0.35 * hover));
     let galley = layout(ui.ctx(), label, (size.y * 0.35).clamp(13.5, 17.), true);
-    let arrow = 20.;
-    let left = rect.center().x - (galley.size().x + arrow) / 2.;
+    let extra = 20.;
+    let left = rect.center().x - (galley.size().x + extra) / 2.;
     painter.add(egui::epaint::TextShape::new(pos2(left, rect.center().y - galley.size().y / 2.), galley.clone(), NIGHT));
-    let tip = pos2(left + galley.size().x + arrow - 3. + 3. * hover, rect.center().y + 0.5);
+    let tip = pos2(left + galley.size().x + extra - 3. + 3. * hover, rect.center().y + 0.5);
     painter.add(Shape::line(vec![tip - vec2(5., 5.), tip, tip + vec2(-5., 5.)], Stroke::new(2.2_f32, NIGHT)));
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -708,20 +711,391 @@ pub fn phrases(ui: &mut Ui, phrases: &[&str], t: f32) {
     }
 }
 
-/// A shortcut drawn as a key.
-pub fn keycap(ui: &mut Ui, label: &str) {
-    let galley = layout(ui.ctx(), label, 14., true);
-    let (rect, _) = ui.allocate_exact_size(vec2(galley.size().x.max(16.) + 20., 32.), Sense::hover());
+/// A blank key. Returns the top of it, where the letter goes.
+pub fn key_face(painter: &Painter, rect: Rect, radius: u8, lit: bool) -> Rect {
+    painter.rect_filled(rect, radius, Color32::from_rgb(0xC9, 0x76, 0x48));
+    let face = rect.with_max_y(rect.bottom() - rect.height() * 0.11);
+    painter.rect_filled(face, radius, if lit { Color32::from_rgb(0xFF, 0xD0, 0xAE) } else { PEACH });
+    face
+}
+
+/// A Home action, shaped like a key that goes down when clicked. `held` keeps it down.
+pub fn key_button(ui: &mut Ui, icon: Option<theme::Icon>, label: &str, min_width: f32, main: bool, held: bool) -> Response {
+    const HEIGHT: f32 = 44.;
+    const DEPTH: f32 = 5.;
+    let galley = layout(ui.ctx(), label, 15.5, true);
+    let icon_width = if icon.is_some() { 21. } else { 0. };
+    let width = (galley.size().x + icon_width + if min_width > 0. { 28. } else { 48. }).max(min_width);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, HEIGHT), Sense::click());
+    let enabled = ui.is_enabled();
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
+    let lit = ui.ctx().animate_bool(response.id, response.hovered() || response.has_focus());
+    let down = held || response.is_pointer_button_down_on();
+    let down = ui.ctx().animate_value_with_time(response.id.with("down"), f32::from(u8::from(down)), 0.05);
     let painter = ui.painter();
-    painter.rect_filled(rect, 7, Color32::from_rgb(0xC9, 0x76, 0x48));
-    let face = rect.with_max_y(rect.bottom() - 4.);
-    painter.rect_filled(face, 7, PEACH);
+    let (edge, face, ink) = if main {
+        (Color32::from_rgb(0xC9, 0x76, 0x48), PEACH.lerp_to_gamma(CREAM, 0.35 * lit), NIGHT)
+    } else {
+        (theme::col_line2().lerp_to_gamma(theme::col_line3(), lit), col_raise().lerp_to_gamma(theme::col_hover(), lit), col_t1())
+    };
+    if enabled {
+        let strength = if main { 0.2 + 0.25 * lit } else { 0.16 * lit };
+        glow(painter, rect.center() + vec2(0., 6.), rect.size() * vec2(0.72, 1.25), light(EMBER, strength));
+    }
+    let top = Rect::from_min_size(rect.min + vec2(0., (DEPTH - 1.) * down), vec2(width, HEIGHT - DEPTH));
+    painter.rect_filled(rect.with_min_y(top.top()), 11, edge);
+    painter.rect_filled(top, 11, face);
+    let left = top.center().x - (galley.size().x + icon_width) / 2.;
+    if let Some(icon) = icon {
+        theme::paint_icon(painter, Rect::from_center_size(pos2(left + 7., top.center().y), Vec2::splat(14.)), icon, ink);
+    }
+    painter.add(egui::epaint::TextShape::new(pos2(left + icon_width, top.center().y - galley.size().y / 2.), galley, ink));
+    if response.has_focus() {
+        theme::focus_ring(painter, rect, 11);
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A soft light behind the title of a settings page.
+pub fn header_glow(painter: &Painter, rect: Rect) {
+    let mut mesh = Mesh::default();
+    let color = if theme::light() { Color32::from_rgba_unmultiplied(251, 181, 132, 60) } else { light(EMBER, 0.17) };
+    add_glow(&mut mesh, rect.left_top() + vec2(rect.width() * 0.42, 0.), vec2(rect.width() * 0.46, rect.height()), color);
+    painter.with_clip_rect(rect).add(Shape::mesh(mesh));
+}
+
+/// A shortcut drawn as a key.
+pub fn keycap(ui: &mut Ui, label: &str, height: f32) {
+    let galley = layout(ui.ctx(), label, height * 0.36 + 2.5, true);
+    let (rect, _) = ui.allocate_exact_size(vec2((galley.size().x + height * 0.62).max(height), height), Sense::hover());
+    let painter = ui.painter();
+    let face = key_face(painter, rect, (height * 0.24) as u8, false);
     painter.add(egui::epaint::TextShape::new(face.center() - galley.size() / 2., galley, NIGHT));
+}
+
+// ---------- The same look in the rest of the app ----------
+
+/// The app shows Scout small. Only the setup guide needs the full picture, four times the size.
+fn scout_id(full: bool) -> egui::Id {
+    egui::Id::new(("scout_art", full))
+}
+
+fn scout_texture(ctx: &egui::Context, full: bool) -> egui::TextureId {
+    if let Some(art) = ctx.data(|d| d.get_temp::<TextureHandle>(scout_id(full))) {
+        return art.id();
+    }
+    let mut art = image::load_from_memory(include_bytes!("../../assets/onboarding/mascot.png"))
+        .expect("bundled picture").into_rgba8();
+    if !full {
+        let (width, height) = (art.width() / 2, art.height() / 2);
+        art = image::imageops::resize(&art, width, height, image::imageops::FilterType::CatmullRom);
+    }
+    let size = [art.width() as usize, art.height() as usize];
+    let art = ctx.load_texture("scout", egui::ColorImage::from_rgba_unmultiplied(size, &art),
+        TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..TextureOptions::LINEAR });
+    let id = art.id();
+    ctx.data_mut(|d| d.insert_temp(scout_id(full), art));
+    id
+}
+
+/// The setup guide has closed.
+pub fn release_guide_art(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove::<TextureHandle>(scout_id(true)));
+}
+
+/// Let go of the pictures while the window is hidden. They load again when it opens.
+pub fn release_art(ctx: &egui::Context) {
+    release_guide_art(ctx);
+    ctx.data_mut(|d| {
+        d.remove::<TextureHandle>(scout_id(false));
+        d.remove::<Backdrop>(backdrop_id());
+    });
+}
+
+/// Scout, small and still, as the logo.
+pub fn logo(painter: &Painter, center: Pos2, width: f32) {
+    let texture = scout_texture(painter.ctx(), false);
+    scout(painter, texture, Pose { center, width, tilt: 0., squash: 0. }, 1., Vec2::ZERO, 0.93, Mood::Calm);
+}
+
+type Backdrop = ([i32; 2], bool, std::sync::Arc<Mesh>);
+
+fn backdrop_id() -> egui::Id {
+    egui::Id::new("app_backdrop")
+}
+
+/// The setup guide's glow and waves behind the whole window, turned down so clips stand out.
+/// It holds still, so it is only worked out again when the window changes size.
+pub fn backdrop(ctx: &egui::Context) {
+    let rect = ctx.screen_rect();
+    let day = theme::light();
+    let size = [rect.width() as i32, rect.height() as i32];
+    let saved = ctx.data(|d| d.get_temp::<Backdrop>(backdrop_id()))
+        .filter(|(s, d, _)| *s == size && *d == day);
+    let mesh = saved.map(|(_, _, mesh)| mesh).unwrap_or_else(|| {
+        // Light adds up on black. On a pale background the same shapes have to be painted on.
+        let ink = |rgb: [f32; 3], strength: f32| if day {
+            let a = (strength * 0.5).clamp(0., 1.);
+            let c = |v: f32| (v * a) as u8;
+            Color32::from_rgba_premultiplied(c(rgb[0]), c(rgb[1]), c(rgb[2]), (255. * a) as u8)
+        } else {
+            light(rgb, strength)
+        };
+        let (w, h) = (rect.width(), rect.height());
+        let at = |x: f32, y: f32| rect.min + vec2(x * w, y * h);
+        let mut mesh = Mesh::default();
+        add_glow(&mut mesh, at(0.3, -0.06), vec2(0.5 * w, 0.5 * h), ink(EMBER, 0.18));
+        add_glow(&mut mesh, at(0., 1.05), vec2(0.34 * w, 0.42 * h), ink(EMBER, 0.14));
+        add_glow(&mut mesh, at(1.02, 0.96), vec2(0.42 * w, 0.5 * h), ink([150., 50., 34.], 0.19));
+        for (flip_x, flip_y, strength) in [(false, false, 0.28), (true, true, 0.2)] {
+            add_waves(&mut mesh, rect, 4., 1., flip_x, flip_y, |v| ink([255., 138., 80.], strength * v));
+        }
+        let mesh = std::sync::Arc::new(mesh);
+        ctx.data_mut(|d| d.insert_temp::<Backdrop>(backdrop_id(), (size, day, mesh.clone())));
+        mesh
+    });
+    let painter = ctx.layer_painter(egui::LayerId::background());
+    painter.rect_filled(rect, 0, theme::col_bg());
+    painter.add(Shape::Mesh(mesh));
+}
+
+/// How a two-tone headline is split: the last word gets the color.
+fn two_tones(text: &str) -> (&str, &str) {
+    match text.rfind(' ') {
+        Some(i) => text.split_at(i + 1),
+        None => (text, ""),
+    }
+}
+
+/// A big headline on one line, shrunk if it has to be. Returns where it was drawn.
+pub fn headline(painter: &Painter, left_top: Pos2, width: f32, size: f32, text: &str, accent: Color32) -> Rect {
+    let (first, last) = two_tones(text);
+    let measure = |size: f32| (layout(painter.ctx(), first, size, true), layout(painter.ctx(), last, size, true));
+    let (mut a, mut b) = measure(size);
+    let full = a.size().x + b.size().x;
+    if full > width {
+        (a, b) = measure((size * width / full).max(12.));
+    }
+    let area = Rect::from_min_size(left_top, vec2(a.size().x + b.size().x, a.size().y));
+    let split = left_top + vec2(a.size().x, 0.);
+    painter.add(egui::epaint::TextShape::new(left_top, a, col_t1()));
+    painter.add(egui::epaint::TextShape::new(split, b, accent));
+    area
+}
+
+/// A one-time offer on the standard Home, drawn in the new look's colors in light and dark mode.
+/// Returns true for Try it and false for Not now.
+pub fn look_card(ui: &mut Ui, can_restart: bool) -> Option<bool> {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 88.), Sense::hover());
+    let inside = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    inside.rect_filled(rect, 14, Color32::from_rgb(0x1B, 0x14, 0x1A));
+    let mut mesh = Mesh::default();
+    let spot = pos2(rect.left() + 76., rect.center().y);
+    // Fades out before the rounded corners, which a mesh can't follow.
+    add_glow(&mut mesh, spot, vec2(76., 44.), light(EMBER, 0.34));
+    add_glow(&mut mesh, spot + vec2(150., 0.), vec2(290., 44.), light(EMBER, 0.1));
+    inside.add(Shape::mesh(mesh));
+    ui.painter().rect_stroke(rect, 14, Stroke::new(1_f32, Color32::from_rgb(0x6B, 0x43, 0x31)), StrokeKind::Inside);
+    let art = scout_texture(ui.ctx(), false);
+    scout(&inside, art, Pose { center: spot, width: 88., tilt: -0.05, squash: 0. }, 1., Vec2::ZERO, 1., Mood::Happy);
+
+    let mut answer = None;
+    let buttons = rect.shrink2(vec2(16., 22.));
+    let left = ui.scope_builder(egui::UiBuilder::new().max_rect(buttons).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
+        ui.spacing_mut().item_spacing.x = 10.;
+        let quiet = layout(ui.ctx(), "Not now", 14.5, false);
+        let (area, no) = ui.allocate_exact_size(vec2(quiet.size().x + 24., 40.), Sense::click());
+        no.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Not now"));
+        if no.hovered() || no.has_focus() {
+            ui.painter().rect_filled(area, 10, Color32::from_white_alpha(18));
+        }
+        ui.painter().galley(area.center() - quiet.size() / 2., quiet, Color32::from_rgb(0xD6, 0xCC, 0xCE));
+        if no.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            answer = Some(false);
+        }
+        let yes = ui.add_enabled_ui(can_restart, |ui| key_button(ui, None, "Try it", 104., true, false)).inner
+            .on_disabled_hover_text("Finish your recording first.");
+        if yes.clicked() {
+            answer = Some(true);
+        }
+        yes.rect.left()
+    }).inner;
+
+    let x = rect.left() + 152.;
+    let title = layout(ui.ctx(), "Clip it! has a ", 18., true);
+    let accent = layout(ui.ctx(), "new look.", 18., true);
+    let note = ui.painter().layout("Restarts the app. You can switch back anytime in Settings > Labs.".into(),
+        FontId::proportional(13.), Color32::from_rgb(0xBC, 0xB1, 0xB4), (left - x - 16.).max(80.));
+    let top = rect.center().y - (title.size().y + 4. + note.size().y) / 2.;
+    let (across, down) = (title.size().x, title.size().y);
+    let painter = ui.painter();
+    painter.galley(pos2(x, top), title, CREAM);
+    painter.galley(pos2(x + across, top), accent, PEACH);
+    painter.galley(pos2(x, top + down + 4.), note, Color32::PLACEHOLDER);
+    answer
+}
+
+/// What Scout is doing right now, kept between frames.
+#[derive(Clone, Copy)]
+struct Play {
+    began: f64,
+    trick: usize,
+    was_happy: bool,
+    /// Idle movement only runs while someone is here to see it move smoothly.
+    clock: f32,
+}
+
+/// Scout at home in the app: listening while clips are ready, asleep while paused, and
+/// pleased when one is saved. Returns the sound to play after a click.
+pub fn buddy(ui: &Ui, center: Pos2, width: f32, level: f32, awake: bool, happy: bool) -> Option<&'static str> {
+    let ctx = ui.ctx().clone();
+    let still = !crate::core::winutil::animations_enabled();
+    let now = ctx.input(|i| i.time);
+    let k = width / SCOUT.x;
+    let id = ui.id().with("buddy");
+    let response = ui.interact(Rect::from_center_size(center, SCOUT * k), id, Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Scout"));
+
+    let mut play = ctx.data(|d| d.get_temp::<Play>(id))
+        .unwrap_or(Play { began: f64::NEG_INFINITY, trick: TRICKS.len() - 1, was_happy: happy, clock: 1. });
+    let mut cue = None;
+    if response.clicked() && now - play.began > 0.25 {
+        play = Play { began: now, trick: (play.trick + 1) % TRICKS.len(), ..play };
+        cue = Some(TRICKS[play.trick].1);
+    } else if happy && !play.was_happy {
+        play = Play { began: now, trick: 0, ..play };
+    }
+    play.was_happy = happy;
+    // Away from the window Home redraws rarely, which would make Scout jump. Hold the pose instead.
+    let (focused, pointed) = ctx.input(|i| (i.focused, i.pointer.has_pointer()));
+    let lively = !still && focused && pointed;
+    if lively {
+        play.clock = (play.clock + ctx.input(|i| i.stable_dt).min(0.1)) % 3600.;
+        ctx.request_repaint_after(std::time::Duration::from_millis(33));
+    }
+    let level = if focused { level } else { 0. };
+    ctx.data_mut(|d| d.insert_temp(id, play));
+    let since = (now - play.began).min(1e6) as f32;
+    let playing = since < TRICK_LENGTH;
+    if playing {
+        ctx.request_repaint();
+    }
+
+    let t = play.clock;
+    // The glow reaches past the top of the page, where a scroll area would cut it off.
+    let mut painter = ui.painter().clone();
+    painter.set_clip_rect(ui.clip_rect().expand(28.));
+    let painter = &painter;
+    glow(painter, center + vec2(0., 28. * k), Vec2::splat(width * 1.1),
+        if theme::light() { Color32::TRANSPARENT } else { light([176., 66., 26.], if awake { 0.4 } else { 0.18 }) });
+
+    // The same sound bars as the guide, moving with what the app hears.
+    let gap = (22. * k).max(5.);
+    let reach = (width * 0.84 / gap) as i32;
+    for i in -reach..=reach {
+        let n = i as f32;
+        let fade = 1. - (n.abs() / reach as f32).powi(2);
+        let wave = (0.55 + 0.45 * (n * 0.43 + t * 5.).sin()) * (0.62 + 0.38 * (n * 0.19 - t * 3.1).sin());
+        let half = if awake { width * (0.03 + (0.05 + 0.34 * level) * wave) * (0.4 + 0.6 * fade) } else { 1.5 };
+        let bar = Rect::from_center_size(center + vec2(n * gap, 28. * k), vec2(gap * 0.58, half * 2.));
+        painter.rect_filled(bar, 2, theme::tone(Color32::from_rgb(0xD9, 0x7E, 0x58), PEACH).gamma_multiply(0.55 * fade));
+    }
+
+    if playing && !still {
+        burst(painter, center, width * 0.85, since);
+    }
+    let (lift, turn, squash) = if playing && !still { TRICKS[play.trick].0.pose(since) } else { (0., 0., 0.) };
+    let (pace, sway) = if awake { (1.7, 0.018) } else { (0.9, 0.03) };
+    let pose = Pose {
+        center: center + vec2(0., (t * pace).sin() * 9. * k - lift * width),
+        width,
+        tilt: (t * 0.9).sin() * sway + turn + if awake { 0. } else { 0.07 },
+        squash,
+    };
+    let mood = if happy || playing { Mood::Happy } else { Mood::Calm };
+    let look = ctx.pointer_latest_pos().filter(|_| awake && !still).map_or(Vec2::ZERO, |p| {
+        let d = (p - center) / 420.;
+        vec2(d.x.clamp(-1., 1.), d.y.clamp(-1., 1.))
+    });
+    let blink = (1. - (((t % 3.7) - 2.9).abs() / 0.1)).max(0.);
+    let open = if !awake { 0.09 } else if lively { 1. - blink.min(0.93) } else { 1. };
+    scout(painter, scout_texture(&ctx, false), pose, 1., look, open, mood);
+
+    if !awake && !playing {
+        for i in 0..3 {
+            let p = if !lively { 0.25 + 0.25 * i as f32 } else { (t * 0.28 + i as f32 / 3.).fract() };
+            let spot = center + vec2(width * (0.42 + 0.2 * p), -width * (0.22 + 0.34 * p));
+            painter.text(spot, Align2::CENTER_CENTER, "z", font(&ctx, 11. + 9. * p, true),
+                col_acc().gamma_multiply((PI * p).sin() * 0.8));
+        }
+    }
+    cue
+}
+
+/// A headline where clips would be, under Scout unless Scout is already on the page.
+pub fn empty_state(ui: &mut Ui, title: &str, note: &str, with_scout: bool) {
+    let width = ui.available_width();
+    ui.add_space(26.);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, if with_scout { 178. } else { 82. }), Sense::hover());
+    if with_scout {
+        logo(ui.painter(), rect.center_top() + vec2(0., 48.), 108.);
+    }
+    let top = rect.bottom() - 74.;
+    let full = layout(ui.ctx(), title, 30., true).size().x.min(width);
+    headline(ui.painter(), pos2(rect.center().x - full / 2., top), width, 30., title, col_acc());
+    let note = ui.painter().layout(note.to_owned(), FontId::proportional(14.), col_t2(), width.min(520.));
+    ui.painter().galley(pos2(rect.center().x - note.size().x / 2., top + 48.), note, col_t2());
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn headlines_color_the_last_word_only() {
+        assert_eq!(two_tones("Ready to clip."), ("Ready to ", "clip."));
+        assert_eq!(two_tones("Saving…"), ("Saving…", ""));
+    }
+
+    #[test]
+    fn long_headlines_shrink_to_fit() {
+        let ctx = egui::Context::default();
+        theme::apply_theme(&ctx);
+        for _ in 0..2 {
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                let painter = ctx.layer_painter(egui::LayerId::background());
+                let area = headline(&painter, Pos2::ZERO, 260., 40., "Recording desktop 1:02:03", PEACH);
+                assert!(area.width() <= 262., "{area:?}");
+            });
+        }
+    }
+
+    #[test]
+    fn the_new_look_card_answers_once_clicked_and_waits_for_recordings() {
+        let click = |x: f32, can_restart: bool| {
+            let ctx = egui::Context::default();
+            theme::apply_theme(&ctx);
+            let mut answer = None;
+            let button = |pressed| egui::Event::PointerButton {
+                pos: pos2(x, 52.), button: egui::PointerButton::Primary, pressed, modifiers: Default::default(),
+            };
+            for events in [vec![], vec![egui::Event::PointerMoved(pos2(x, 52.))], vec![button(true)], vec![button(false)]] {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800., 200.))), events, ..Default::default()
+                };
+                let _ = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| answer = answer.or(look_card(ui, can_restart)));
+                });
+            }
+            answer
+        };
+        assert_eq!(click(745., true), Some(false));
+        assert_eq!(click(640., true), Some(true));
+        assert_eq!(click(640., false), None);
+        assert_eq!(click(745., false), Some(false));
+        assert_eq!(click(300., true), None);
+    }
 
     #[test]
     fn scout_tricks_end_at_rest_and_have_their_own_sounds() {

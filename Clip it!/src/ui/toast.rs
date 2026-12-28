@@ -152,32 +152,40 @@ fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
 
 const BLACK: Rgba = hex(0x000000);
 const WHITE: Rgba = hex(0xFFFFFF);
-const CARD_TOP: Rgba = hex(0x18181D);
-const CARD_BOT: Rgba = hex(0x121216);
-const BORDER: Rgba = hex(0x2D2D36);
-const T1: Rgba = hex(0xF3F3F5);
-const T2: Rgba = hex(0xA3A3AD);
-const T3: Rgba = hex(0x8C8C96);
-const ACC: Rgba = hex(0xE8A27C);
-const ACC2: Rgba = hex(0xF2BC9C);
-const ACC_PRESS: Rgba = hex(0xD38F6B);
+/// Colors with a version for each look: the new one, then the standard one.
+macro_rules! shades {
+    ($($name:ident $new:literal $standard:literal;)*) => {
+        $(fn $name() -> Rgba { super::theme::look(hex($new), hex($standard)) })*
+    };
+}
+shades! {
+    card_top 0x1C171F 0x18181D;
+    card_bot 0x120F15 0x121216;
+    border 0x3A2F36 0x2D2D36;
+    ink1 0xFFFAF3 0xF3F3F5;
+    ink2 0xBDB4B4 0xA3A3AD;
+    ink3 0x9A8F94 0x8C8C96;
+    acc 0xFBB584 0xE8A27C;
+    acc2 0xFFC79F 0xF2BC9C;
+    acc_press 0xE39A68 0xD38F6B;
+    raise 0x201C24 0x1C1C22;
+    hover 0x2B252E 0x25252C;
+    press 0x352D37 0x2E2E36;
+    line2 0x393139 0x31313A;
+    line_hover 0x4C414A 0x3E3E48;
+    track 0x2A252D 0x26262E;
+}
 const ACC_TEXT: Rgba = hex(0x110E0C);
 const WARN: Rgba = hex(0xE4B062);
 const OK_GREEN: Rgba = hex(0x52C482);
 const DANGER: Rgba = hex(0xE58E8E);
-const RAISE: Rgba = hex(0x1C1C22);
-const HOVER: Rgba = hex(0x25252C);
-const PRESS: Rgba = hex(0x2E2E36);
-const LINE2: Rgba = hex(0x31313A);
-const LINE_HOVER: Rgba = hex(0x3E3E48);
-const TRACK: Rgba = hex(0x26262E);
 
 fn mode_accent(mode: ToastMode) -> Rgba {
     match mode {
         ToastMode::Pending => WARN,
         ToastMode::Saved | ToastMode::ClipAck | ToastMode::ScreenshotAck => OK_GREEN,
         ToastMode::Failed => DANGER,
-        ToastMode::Ask | ToastMode::Saving | ToastMode::Info => ACC,
+        ToastMode::Ask | ToastMode::Saving | ToastMode::Info => acc(),
     }
 }
 
@@ -435,6 +443,17 @@ impl Painter {
             });
     }
 
+    /// The surface every popup sits on: soft shadows of (offset, blur, strength), a subtle
+    /// vertical gradient, a hairline border and a faint highlight along the top.
+    fn card(&mut self, w: f32, h: f32, r: f32, shadows: &[(f32, f32, f32)], sheen: f32) {
+        for &(dy, blur, alpha) in shadows {
+            self.shadow(0.0, 0.0, w, h, r, dy, blur, alpha);
+        }
+        self.fill_rrect_vgrad(0.0, 0.0, w, h, r, card_top(), card_bot());
+        self.stroke_rrect_inner(0.0, 0.0, w, h, r, 1.0, border());
+        self.polyline(&[(r, 1.5), (w - r, 1.5)], 1.0, WHITE.with_alpha(sheen));
+    }
+
     /// Soft drop shadow of a rounded rect, offset `dy` down, fading out over `blur`.
     fn shadow(
         &mut self,
@@ -630,15 +649,7 @@ fn paint_toast(t: &ToastState, v: &ToastView, s: f32) -> (Painter, Vec<TextItem>
         let mut p = Painter::new(w, h, s, (MX * s).round(), (MT * s).round());
         let mut texts = Vec::new();
 
-        p.shadow(0.0, 0.0, width, height, MINI_RADIUS, 5.0, 14.0, 0.30);
-        p.shadow(0.0, 0.0, width, height, MINI_RADIUS, 1.0, 4.0, 0.36);
-        p.fill_rrect_vgrad(0.0, 0.0, width, height, MINI_RADIUS, CARD_TOP, CARD_BOT);
-        p.stroke_rrect_inner(0.0, 0.0, width, height, MINI_RADIUS, 1.0, BORDER);
-        p.polyline(
-            &[(MINI_RADIUS, 1.5), (width - MINI_RADIUS, 1.5)],
-            1.0,
-            WHITE.with_alpha(0.045),
-        );
+        p.card(width, height, MINI_RADIUS, &[(5.0, 14.0, 0.30), (1.0, 4.0, 0.36)], 0.045);
 
         let accent = mode_accent(t.mode);
         let (bx, by) = (20., height * 0.5);
@@ -658,7 +669,7 @@ fn paint_toast(t: &ToastState, v: &ToastView, s: f32) -> (Painter, Vec<TextItem>
             text: t.title.clone(),
             rect: (bx + 17., by - 15., width - 10., by + 15.),
             font: FontKind::Button,
-            color: T1,
+            color: ink1(),
             flags: DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
         });
         return (p, texts);
@@ -669,16 +680,7 @@ fn paint_toast(t: &ToastState, v: &ToastView, s: f32) -> (Painter, Vec<TextItem>
     let mut p = Painter::new(w, h, s, (MX * s).round(), (MT * s).round());
     let mut texts = Vec::new();
 
-    // Card: layered soft shadow, subtle vertical gradient, crisp hairline border + top sheen.
-    p.shadow(0.0, 0.0, CARD_W, CARD_H, RADIUS, 7.0, 20.0, 0.34);
-    p.shadow(0.0, 0.0, CARD_W, CARD_H, RADIUS, 1.5, 5.0, 0.40);
-    p.fill_rrect_vgrad(0.0, 0.0, CARD_W, CARD_H, RADIUS, CARD_TOP, CARD_BOT);
-    p.stroke_rrect_inner(0.0, 0.0, CARD_W, CARD_H, RADIUS, 1.0, BORDER);
-    p.polyline(
-        &[(RADIUS, 1.5), (CARD_W - RADIUS, 1.5)],
-        1.0,
-        WHITE.with_alpha(0.045),
-    );
+    p.card(CARD_W, CARD_H, RADIUS, &[(7.0, 20.0, 0.34), (1.5, 5.0, 0.40)], 0.045);
 
     // Status badge
     let accent = mode_accent(t.mode);
@@ -705,21 +707,21 @@ fn paint_toast(t: &ToastState, v: &ToastView, s: f32) -> (Painter, Vec<TextItem>
         text: t.title.clone(),
         rect: (TEXT_L, title_y.0, text_r, title_y.1),
         font: FontKind::Title,
-        color: T1,
+        color: ink1(),
         flags: line,
     });
     texts.push(TextItem {
         text: t.subtitle.clone(),
         rect: (TEXT_L, sub_y.0, text_r, sub_y.1),
         font: FontKind::Sub,
-        color: T2,
+        color: ink2(),
         flags: line,
     });
 
     // Auto-save countdown bar
     if let Some(frac) = bar {
         let (y0, y1) = (57.0, 60.0);
-        p.fill_rrect(TEXT_L, y0, text_r, y1, 1.5, TRACK);
+        p.fill_rrect(TEXT_L, y0, text_r, y1, 1.5, track());
         let fw = (text_r - TEXT_L) * frac.clamp(0.0, 1.0);
         if fw > 0.25 {
             p.fill_rrect(TEXT_L, y0, TEXT_L + fw.max(3.0), y1, 1.5, WARN);
@@ -728,7 +730,7 @@ fn paint_toast(t: &ToastState, v: &ToastView, s: f32) -> (Painter, Vec<TextItem>
 
     if actions {
         // Primary pill: warm peach with dark label
-        let fill = mix(mix(ACC, ACC2, v.hover[0]), ACC_PRESS, v.press[0]);
+        let fill = mix(mix(acc(), acc2(), v.hover[0]), acc_press(), v.press[0]);
         let (l, tp, r, b) = CLIP_R;
         p.fill_rrect(l, tp, r, b, (b - tp) * 0.5, fill);
         p.polyline(
@@ -746,21 +748,21 @@ fn paint_toast(t: &ToastState, v: &ToastView, s: f32) -> (Painter, Vec<TextItem>
 
         // Not funny: dark circular button with stroke thumbs-down
         let (nx, ny) = NF_C;
-        let bg = mix(mix(RAISE, HOVER, v.hover[1]), PRESS, v.press[1]);
-        let border = mix(LINE2, LINE_HOVER, v.hover[1]);
+        let bg = mix(mix(raise(), hover(), v.hover[1]), press(), v.press[1]);
+        let border = mix(line2(), line_hover(), v.hover[1]);
         p.fill_circle(nx, ny, NF_RAD, bg);
         p.stroke_circle(nx, ny, NF_RAD - 0.5, 1.0, border);
-        thumbs_down(&mut p, nx, ny + 0.5, 16.5, 1.45, mix(T2, T1, v.hover[1]));
+        thumbs_down(&mut p, nx, ny + 0.5, 16.5, 1.45, mix(ink2(), ink1(), v.hover[1]));
     }
 
     // Close ×
     let (cx, cy) = CLOSE_C;
     let ch = v.hover[2].max(v.press[2]);
     if ch > 0.0 {
-        let bg = mix(HOVER, PRESS, v.press[2]);
+        let bg = mix(hover(), press(), v.press[2]);
         p.fill_circle(cx, cy, CLOSE_RAD, bg.with_alpha(ch));
     }
-    close_glyph(&mut p, cx, cy, mix(T3, T1, ch));
+    close_glyph(&mut p, cx, cy, mix(ink3(), ink1(), ch));
 
     (p, texts)
 }
@@ -1528,28 +1530,25 @@ fn paint_display_badge(mon: &MonitorRect, s: f32) -> (Painter, Vec<TextItem>) {
     let o = (BADGE_M * s).round();
     let mut p = Painter::new(w, h, s, o, o);
     let r = 30.0;
-    p.shadow(0.0, 0.0, BADGE_W, BADGE_H, r, 6.0, 16.0, 0.38);
-    p.fill_rrect_vgrad(0.0, 0.0, BADGE_W, BADGE_H, r, CARD_TOP, CARD_BOT);
-    p.stroke_rrect_inner(0.0, 0.0, BADGE_W, BADGE_H, r, 1.0, BORDER);
-    p.polyline(&[(r, 1.5), (BADGE_W - r, 1.5)], 1.0, WHITE.with_alpha(0.05));
+    p.card(BADGE_W, BADGE_H, r, &[(6.0, 16.0, 0.38)], 0.05);
 
     let mut texts = vec![TextItem {
         text: mon.index.to_string(),
         rect: (0.0, 14.0, BADGE_W, 132.0),
         font: FontKind::Title,
-        color: T1,
+        color: ink1(),
         flags: DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
     }];
     if mon.primary {
         // Peach-tinted "Main display" pill
         let (l, tp, rr, b) = (40.0, 136.0, BADGE_W - 40.0, 162.0);
-        p.fill_rrect(l, tp, rr, b, 13.0, ACC.with_alpha(0.13));
-        p.stroke_rrect_inner(l, tp, rr, b, 13.0, 1.0, ACC.with_alpha(0.32));
+        p.fill_rrect(l, tp, rr, b, 13.0, acc().with_alpha(0.13));
+        p.stroke_rrect_inner(l, tp, rr, b, 13.0, 1.0, acc().with_alpha(0.32));
         texts.push(TextItem {
             text: "Main display".to_string(),
             rect: (l, tp, rr, b - 0.5),
             font: FontKind::Sub,
-            color: ACC,
+            color: acc(),
             flags: DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
         });
     } else {
@@ -1557,7 +1556,7 @@ fn paint_display_badge(mon: &MonitorRect, s: f32) -> (Painter, Vec<TextItem>) {
             text: "Display".to_string(),
             rect: (0.0, 136.0, BADGE_W, 162.0),
             font: FontKind::Sub,
-            color: T2,
+            color: ink2(),
             flags: DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
         });
     }
@@ -1701,6 +1700,7 @@ mod tests {
             laughing: true,
             level: 0.5,
             is_test: true,
+            quiet: false,
             expires_at: None,
         }
     }
@@ -1767,8 +1767,8 @@ mod tests {
     #[test]
     fn premultiplied_invariant_holds() {
         let mut p = Painter::new(30, 30, 1.0, 0.0, 0.0);
-        p.fill_circle(15.0, 15.0, 10.0, ACC);
-        p.polyline(&[(3.0, 3.0), (27.0, 20.0)], 1.6, T1.with_alpha(0.7));
+        p.fill_circle(15.0, 15.0, 10.0, acc());
+        p.polyline(&[(3.0, 3.0), (27.0, 20.0)], 1.6, ink1().with_alpha(0.7));
         for px in p.c.px.chunks(4) {
             assert!(px[0] <= px[3] && px[1] <= px[3] && px[2] <= px[3]);
         }

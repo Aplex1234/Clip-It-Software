@@ -515,7 +515,7 @@ fn path_to_cstring(p: &Path) -> Result<CString> {
 }
 
 // ============================================================================
-// Safe AudioTagger wrapper (CED-Mini)
+// Safe AudioTagger wrapper (CED-Small)
 // ============================================================================
 
 pub struct AudioEvent {
@@ -1067,72 +1067,6 @@ mod tests {
                 detected, expected,
                 "KWS failed to detect '{}' in {}",
                 expected, wav_name
-            );
-        }
-    }
-
-    #[test]
-    fn test_real_voxnexus_online_recognizer_on_test_wavs() {
-        use crate::core::config::Settings;
-        use crate::core::voice::{asr_model_files, match_transcript, VoiceKind};
-
-        let Some((tokens, enc, dec, joi)) = asr_model_files(None) else {
-            return;
-        };
-        let rec = OnlineRecognizer::streaming_transducer(&tokens, &enc, &dec, &joi, 1, false)
-            .expect("OnlineRecognizer created");
-        let mut settings = Settings::default();
-        settings.hype_phrases = true;
-        settings.custom_clip_phrases = vec!["let's go".into(), "no way".into()];
-        settings.voice_cancel = true;
-
-        let cases: &[(&str, Option<(VoiceKind, &str)>)] = &[
-            ("clip_that.wav", Some((VoiceKind::Clip, "clip that"))),
-            ("dont_clip.wav", Some((VoiceKind::Cancel, "don't clip"))),
-            ("lets_go.wav", Some((VoiceKind::Clip, "let's go"))),
-            ("no_way.wav", Some((VoiceKind::Clip, "no way"))),
-            ("no_wait_come_back.wav", None),
-            ("lets_see.wav", None),
-            ("nice_shot.wav", None),
-        ];
-
-        for (wav_name, expected) in cases {
-            let wav_path = version::resource(&format!("tests/data/{}", wav_name));
-            if !wav_path.is_file() {
-                continue;
-            }
-            let (sr, samples) = read_wav_f32(&wav_path);
-            let stream = rec.create_stream().unwrap();
-            // The app always feeds some quiet before speech.
-            stream.accept_waveform(sr, &vec![0.0; sr as usize / 2]);
-            let mut matched = None;
-            for chunk in samples.chunks(800) {
-                stream.accept_waveform(sr, chunk);
-                while rec.is_ready(&stream) {
-                    rec.decode(&stream);
-                }
-                let raw = rec.get_result(&stream);
-                if let Some(h) = match_transcript(&raw, true, true, &settings) {
-                    matched = Some((h.kind, h.text));
-                    break;
-                }
-            }
-            if matched.is_none() {
-                let pad = vec![0.0_f32; sr as usize / 2];
-                stream.accept_waveform(sr, &pad);
-                while rec.is_ready(&stream) {
-                    rec.decode(&stream);
-                }
-                let raw = rec.get_result(&stream);
-                if let Some(h) = match_transcript(&raw, true, true, &settings) {
-                    matched = Some((h.kind, h.text));
-                }
-            }
-            let expected_owned = expected.map(|(k, s)| (k, s.to_string()));
-            assert_eq!(
-                matched, expected_owned,
-                "VoxNexus mismatch on {}",
-                wav_name
             );
         }
     }

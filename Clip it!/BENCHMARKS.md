@@ -7,7 +7,7 @@
 
 ## Snapshot: Python v0.1.0 → Rust v0.9.0 → Clip it! v2.8.0
 
-| Category | Metric (Plain English) | Python v0.1.0 | Rust v0.9.0 | **Clip it! v2.8.0 (Now)** | Change vs Python | Change vs Rust v0.9.0 |
+| Category | Metric (Plain English) | Python v0.1.0 | Rust v0.9.0 | **Clip it! v2.8.0** | Change vs Python | Change vs Rust v0.9.0 |
 | :--- | :--- | ---: | ---: | ---: | :--- | :--- |
 | **App Size** | Total folder size | 208.29 MiB | 47.29 MiB | **122.43 MiB** | **-41.2%** (-85.9 MiB) | +75.1 MiB *(upgraded AI models)* |
 | **App Size** | App executable (`clip-it.exe`) | 10.32 MiB | 9.42 MiB | **10.44 MiB** | ~Same | +1.02 MiB *(video + UI + updater)* |
@@ -156,6 +156,7 @@
 | 2026-12-14 | **Clip it! v2.21.0** | **139.55 MiB** *(7.78 MiB exe, +19.6 MiB FFmpeg)* | — | — | **446.5 MiB** *(live 1080p AV1+AI)* | **0.521%** *(live all-in)* | **16.70 ms** | Pre-overhaul baseline: bundled FFmpeg editor, 6-min lookback, high-FPS capture, multi-format video |
 | 2026-12-14 | **Clip it! v2.23.0** | — | — | **21–26 MiB** *(paused)* / **70–107 MiB** *(1080p30)* / **93–99 MiB** *(1080p60)* | — | **0.44%–0.75%** *(1080p60 tray)* | — | Major performance overhaul: silence-gated voice AI, shared `Arc<Settings>`, GPU capture optimizations, cached Library & storage worker |
 | 2026-12-16 | **Clip it! v2.26.0 (Dev)** | — | — | **72.3 MB** *(Light voice, laughs off)* / **~110 MB** *(Light voice + laughs on)* | — | **0%** *(Task Manager, 6.0% GPU)* | — | Labs **Light voice mode** (3.3M Keyword Spotter vs 65.7M full ASR): **-84% RAM vs v2.21**, inside NVIDIA ShadowPlay's range while keeping live voice clipping |
+| 2026-12-27 | **Clip it! v2.37.0** | — | **38 ms** | **41 MiB** *(1080p60, 30 s)* / **452 MiB** *(busy 6 min)* | **53 MiB** *(recording)* / **74 MiB** *(new look)* | — | — | Lossless sound packing in the replay buffer: -22% RAM at 6 minutes, -23% in the tray vs v2.35. Excluded mic no longer buffered. New look is a Labs option |
 
 ---
 
@@ -230,3 +231,104 @@
 | SteelSeries Moments (GG) | 400–800 MB | Bundled inside SteelSeries GG suite |
 | Medal.tv | 400–1,000+ MB | Electron UI + `MedalEncoder` |
 
+---
+
+## 8. v2.35 vs v2.37, and the 6-minute buffer (2026-12-27)
+
+> **Build:** `--release` with the isolated test profile. 1080p60 H.264 at 8 Mbps, mic plus PC audio, sound and voice detection off, NVIDIA encoder. Memory is private working set (active) and private bytes (reserved), in MiB.
+
+### Everyday use, 30-second buffer
+v2.35 is the median of three runs, the others the average of two.
+
+| Metric | v2.35 | Now | Now, new look |
+| :--- | ---: | ---: | ---: |
+| Active / reserved RAM, tray | 53 / 217 | **41 / 199** | 41 / 197 |
+| Active / reserved RAM, window open | 65 / 227 | **53 / 210** | 74 / 236 |
+| CPU, whole PC, tray / window | 0.2% / 0.5% | 0.2% / 0.6% | 0.2% / 0.7% |
+| GPU 3D, window open | 1.0% | 1.0% | 1.5% |
+| Video memory, window open | 65 | 65 | 73 |
+| Start to tray | 33 ms | 38 ms | 42 ms |
+| Save a 30 s clip | 0.12 s | 0.14 s | 0.16 s |
+
+### Full replay buffer, in the tray
+| Active RAM | v2.35 | Before sound packing | Now |
+| :--- | ---: | ---: | ---: |
+| 30 s, busy screen | 72 | 69 | **57** |
+| 6 min, busy screen | 583 | 584 | **452** |
+| 6 min, still screen | not run | 263 | **113** |
+| Save a 6 min clip | 1.8 s | 1.4 s | 1.5 s |
+
+- "Busy" is constantly moving noise, the worst case: the encoder went to about 9.6 Mbps. GPU encode was 9% in every run and CPU stayed under 1% of the whole PC.
+- Almost no sound was playing, which packs to nearly nothing. On eight real clips (229 s) sound packed to 38% of its size and came back identical, so expect roughly 480 to 505 with game sound (estimate, not measured).
+- Saving a full 6-minute clip briefly needs about 260 to 500 more, depending on how fast the disk takes it. This was already so in v2.35 (about 300).
+- Long-buffer figures are one to four runs each.
+
+### How much RAM does a longer buffer use?
+Active RAM while a 6-minute buffer fills, so the earlier rows approximate shorter buffers.
+
+| Buffered so far | Before, busy screen | Now, busy screen | Now, still screen |
+| :--- | ---: | ---: | ---: |
+| 1 min | 108 | 87 | 34 |
+| 2 min | 202 | 160 | 48 |
+| 3 min | 296 | 231 | 63 |
+| 4 min | 390 | 303 | 78 |
+| 5 min | 482 | 374 | 92 |
+| 6 min, full | 584 | **452** | **113** |
+| 6 min, full (reserved RAM) | 750 | 618 | 273 |
+
+**In plain English:** a full 6-minute buffer uses about 110 MB on a still screen and 450 MB on a very busy one, recording 1080p at 60 FPS with sound and voice detection off. Game sound can add up to about 50 MB (estimated). CPU stays under 1%, GPU video encoding is about 9%, and the buffer is not written to the drive unless the Recording setting below is on.
+
+### Paused in the tray (medians of three)
+| | v2.35 | Before sound packing |
+| :--- | ---: | ---: |
+| Active / reserved RAM | 12 / 89 | 11 / 83 |
+| CPU and GPU | 0% | 0% |
+
+### With detection on (30 s buffer, busy screen, tray, one run each)
+| | Active / reserved RAM | CPU, whole PC |
+| :--- | ---: | ---: |
+| Sound detection + Light voice mode | 105 / 351 | 0.4% |
+| Sound detection + normal voice commands | 165 / 345 | 0.8% |
+
+Default 8 Mbps, `dev-fast` build. Someone may have been talking during these runs, which wakes the voice model.
+
+## 9. Clip it! vs Medal (2026-12-27)
+
+> **Setup:** same PC (Windows 11, Ryzen 5 5500, RTX 4060, 16 GB), one after the other, one run each. Both in the tray, set to 1080p60 H.264 at 10 Mbps with mic and PC audio, same constantly moving test picture, almost no sound playing, voice and sound detection off. Clip it! is a v2.37 build from before release. Medal is all 8 of its processes added together.
+
+| Metric | Clip it!, 30 s | Medal, 30 s | Clip it!, 6 min | Medal, 6 min |
+| :--- | ---: | ---: | ---: | ---: |
+| Active RAM (MiB) | **58** | 548 | 466 | **292** |
+| Reserved RAM (MiB) | **220** | 986 | **630** | 956 |
+| CPU, whole PC | **0.3%** | 1.0% | **0.7%** | 0.9% |
+| GPU 3D | **0.4%** | 12.4% | **0.4%** | 16.3% |
+| GPU video encoder | **8.9%** | 11.0% | **9.0%** | 10.9% |
+| Video memory (MiB) | **59** | 276 | **59** | 278 |
+| Written to the drive while buffering | 0 | 0 | **0** | 6.8 GB per hour |
+
+**With Clip it! features on, 30-second buffer:**
+
+| | Active RAM (MiB) | CPU, whole PC |
+| :--- | ---: | ---: |
+| Clip it!, recording only | 58 | 0.3% |
+| Clip it!, sound detection + Light voice mode | 105 | 0.4% |
+| Clip it!, sound detection + normal voice commands | 165 | 0.8% |
+| Medal, recording | 548 | 1.0% |
+
+The two runs with features on used 8 Mbps instead of 10 and a `dev-fast` build.
+
+**6-minute buffer with "Keep long buffers on your drive" on (Settings > Recording, off by default):**
+
+| | Clip it!, switch on | Clip it!, normal | Medal |
+| :--- | ---: | ---: | ---: |
+| Active RAM (MiB) | **66** | 466 | 292 |
+| Reserved RAM (MiB) | **230** | 630 | 956 |
+| CPU, whole PC | **0.4%** | 0.7% | 0.9% |
+| Written to the drive while buffering | 4.7 GB per hour | **0** | 6.8 GB per hour |
+
+One run, `dev-fast` build, same scene and settings. RAM peaked at 89 after the first minute, then stayed at 60 to 68. Saving the full 6-minute clip took 1.7 s and peaked at 204 active. AV1 with sound detection and normal voice commands on, 90-second buffer: 146 active, 2.6 GB per hour.
+
+- At 6 minutes Medal keeps its buffer on the drive instead of in RAM, so its active RAM is lower than Clip it! at default settings. Only claim less RAM than Medal at 6 minutes when saying that switch is on and that it writes to the drive.
+- Medal's recorder process alone used 249 active at 30 s and 141 at 6 min.
+- Medal's settings were chosen in its own settings page. Its real codec and bitrate could not be confirmed from its logs.
+- Game sound can add up to about 50 to Clip it! at 6 minutes (estimate).
