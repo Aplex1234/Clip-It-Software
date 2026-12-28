@@ -230,7 +230,7 @@ cargo build --locked --release
 
 To build the installer, install [Inno Setup 6](https://jrsoftware.org/isinfo.php) and run `tools/package_release.ps1`.
 
-Bug reports, ideas and pull requests are welcome. Please open an issue first for bigger changes.
+Found a bug or have an idea? [Opening an issue](https://github.com/Aplex1234/Clip-It-Software/issues/new/choose) is the best way to help. Pull requests are okay too, but please open an issue first. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ### Project Layout
 
