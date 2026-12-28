@@ -1,38 +1,35 @@
 ---
 name: Bug report
-about: Create a report to help us improve
+about: Something in Clip it! isn't working
 title: ''
 labels: ''
 assignees: ''
 
 ---
 
-**Describe the bug**
-A clear and concise description of what the bug is.
+**What happened?**
 
-**To Reproduce**
-Steps to reproduce the behavior:
-1. Go to '...'
-2. Click on '....'
-3. Scroll down to '....'
-4. See error
 
-**Expected behavior**
-A clear and concise description of what you expected to happen.
+**What did you expect to happen?**
 
-**Screenshots**
-If applicable, add screenshots to help explain your problem.
 
-**Desktop (please complete the following information):**
- - OS: [e.g. iOS]
- - Browser [e.g. chrome, safari]
- - Version [e.g. 22]
+**How can I make it happen again?**
+1. 
+2. 
+3. 
 
-**Smartphone (please complete the following information):**
- - Device: [e.g. iPhone6]
- - OS: [e.g. iOS8.1]
- - Browser [e.g. stock browser, safari]
- - Version [e.g. 22]
+**Does it happen every time?**
 
-**Additional context**
-Add any other context about the problem here.
+
+**Your setup**
+- Clip it! version:
+- Windows version (10 or 11):
+- Graphics card:
+- Game or app you were recording:
+
+**Diagnostics**
+In Clip it!, go to Settings > General > Copy Diagnostics, then paste the result below. It can include the names of games and apps you use, so read it over and remove anything you don't want public.
+
+
+**Screenshots or clips**
+Optional. Please check that they don't show or play anything private.
