@@ -328,7 +328,9 @@ unsafe extern "system" fn ll_keyboard_proc(code: i32, wparam: WPARAM, lparam: LP
             let mods = current_modifiers();
             let mut st = HOOK_STATE.lock();
             // Windows calls the hook before updating async state. A released key means we missed key-up.
-            if !key_down(VIRTUAL_KEY(vk)) { st.on_key_up(vk); }
+            if !key_down(VIRTUAL_KEY(vk)) {
+                st.on_key_up(vk);
+            }
             if let Some(ev) = st.on_key_down(vk, mods) {
                 if let Some(tx) = &st.tx {
                     let _ = tx.send(ev);
@@ -361,13 +363,14 @@ impl HotkeyManager {
             .spawn(move || unsafe {
                 let tid = windows::Win32::System::Threading::GetCurrentThreadId();
                 *tid_clone.lock() = Some(tid);
-                let mut hhook = match SetWindowsHookExW(WH_KEYBOARD_LL, Some(ll_keyboard_proc), None, 0) {
-                    Ok(h) => Some(h),
-                    Err(_) => {
-                        log::warn!("SetWindowsHookExW(WH_KEYBOARD_LL) failed");
-                        None
-                    }
-                };
+                let mut hhook =
+                    match SetWindowsHookExW(WH_KEYBOARD_LL, Some(ll_keyboard_proc), None, 0) {
+                        Ok(h) => Some(h),
+                        Err(_) => {
+                            log::warn!("SetWindowsHookExW(WH_KEYBOARD_LL) failed");
+                            None
+                        }
+                    };
                 let mut msg = MSG::default();
                 while !stop_clone.load(Ordering::Relaxed)
                     && GetMessageW(&mut msg, None, 0, 0).as_bool()
@@ -515,7 +518,10 @@ mod tests {
         };
 
         let shot_mods = (true, false, true, false);
-        assert_eq!(st.on_key_down(0x76, shot_mods), Some(HotkeyEvent::Screenshot));
+        assert_eq!(
+            st.on_key_down(0x76, shot_mods),
+            Some(HotkeyEvent::Screenshot)
+        );
         assert_eq!(st.on_key_down(0x76, shot_mods), None);
         st.on_key_up(0x76);
         let f8 = 0x77;

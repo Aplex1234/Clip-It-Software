@@ -54,11 +54,20 @@ pub struct ReleaseInfo {
 #[derive(Debug, Clone)]
 pub enum UpdateState {
     Idle,
-    Unsupported { manual: bool },
-    Checking { manual: bool },
-    UpToDate { manual: bool },
+    Unsupported {
+        manual: bool,
+    },
+    Checking {
+        manual: bool,
+    },
+    UpToDate {
+        manual: bool,
+    },
     Available(ReleaseInfo),
-    Downloading { version: String, progress: u32 },
+    Downloading {
+        version: String,
+        progress: u32,
+    },
     ReadyToInstall {
         startup_ready: bool,
         path: String,
@@ -66,8 +75,13 @@ pub enum UpdateState {
         page: String,
         is_installer: bool,
     },
-    Installing { version: String },
-    Error { manual: bool, message: String },
+    Installing {
+        version: String,
+    },
+    Error {
+        manual: bool,
+        message: String,
+    },
 }
 
 impl UpdateState {
@@ -145,7 +159,9 @@ pub fn parse_version(v: &str) -> (u32, u32, u32) {
 fn is_plain_version(v: &str) -> bool {
     let parts: Vec<_> = v.split('.').collect();
     parts.len() == 3
-        && parts.iter().all(|p| (1..=6).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()))
+        && parts
+            .iter()
+            .all(|p| (1..=6).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn clean_version_tag(raw: &str) -> String {
@@ -181,7 +197,9 @@ pub fn verify_pe_x64_header(path: &Path) -> Result<()> {
     let mut f = File::open(path)?;
     let file_len = f.metadata()?.len();
     if file_len < 0x40 + 24 {
-        return Err(anyhow!("update file is too small to be a Windows executable"));
+        return Err(anyhow!(
+            "update file is too small to be a Windows executable"
+        ));
     }
     let mut dos = [0u8; 0x40];
     f.read_exact(&mut dos)?;
@@ -600,10 +618,9 @@ fn validate_asset_url(url: &str, feed: &UpdateFeedConfig) -> Result<()> {
                 ))
             }
         }
-        UpdateFeedConfig::BlockedOriginalRepo { repo } => Err(anyhow!(
-            "blocked legacy upstream repository '{}'",
-            repo
-        )),
+        UpdateFeedConfig::BlockedOriginalRepo { repo } => {
+            Err(anyhow!("blocked legacy upstream repository '{}'", repo))
+        }
         UpdateFeedConfig::Unconfigured => Err(anyhow!("update feed is not configured")),
     }
 }
@@ -716,9 +733,7 @@ fn web_client(url: &str) -> reqwest::blocking::ClientBuilder {
 
 fn fetch_companion_text(url: &str, feed: &UpdateFeedConfig) -> Result<String> {
     validate_asset_url(url, feed)?;
-    let client = web_client(url)
-        .timeout(Duration::from_secs(15))
-        .build()?;
+    let client = web_client(url).timeout(Duration::from_secs(15)).build()?;
     let text = client
         .get(url)
         .header("User-Agent", "ClipIt")
@@ -823,10 +838,7 @@ fn parse_release_info_for_feed(
             }
         }
         UpdateFeedConfig::BlockedOriginalRepo { repo } => {
-            return Err(anyhow!(
-                "blocked legacy upstream repository '{}'",
-                repo
-            ));
+            return Err(anyhow!("blocked legacy upstream repository '{}'", repo));
         }
         UpdateFeedConfig::Unconfigured => {
             return Err(anyhow!("update feed is not configured"));
@@ -1018,10 +1030,7 @@ fn download_release(
 }
 
 fn check_directory_writable(dir: &Path) -> Result<()> {
-    let probe = dir.join(format!(
-        ".clip-it-write-probe-{}.tmp",
-        std::process::id()
-    ));
+    let probe = dir.join(format!(".clip-it-write-probe-{}.tmp", std::process::id()));
     let mut f = File::create(&probe).map_err(|e| {
         anyhow!(
             "cannot write to installation directory '{}': {}",
@@ -1107,11 +1116,26 @@ pub fn spawn_verified_update_and_restart(
 
     if info.is_installer {
         if is_inno_setup_install() {
-            startup::start_installer(&staging_dir(), update_path, &std::env::current_exe()?, info, false, std::process::id())?;
+            startup::start_installer(
+                &staging_dir(),
+                update_path,
+                &std::env::current_exe()?,
+                info,
+                false,
+                std::process::id(),
+            )?;
             startup::forget_pending(&info.version);
         } else {
             // A portable-to-installed migration has no existing installation to restore.
-            Command::new(update_path).args(["/SP-", "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"]).spawn()?;
+            Command::new(update_path)
+                .args([
+                    "/SP-",
+                    "/SILENT",
+                    "/SUPPRESSMSGBOXES",
+                    "/NORESTART",
+                    "/CLOSEAPPLICATIONS",
+                ])
+                .spawn()?;
         }
         Ok(())
     } else {
@@ -1222,7 +1246,9 @@ impl Updater {
     #[cfg(test)]
     pub(crate) fn stage_for_test(&self, path: &Path, info: ReleaseInfo) {
         *self.staged.lock() = Some(VerifiedStagedUpdate {
-            path: path.to_path_buf(), info, required_signer_thumbprint: None,
+            path: path.to_path_buf(),
+            info,
+            required_signer_thumbprint: None,
         });
     }
 
@@ -1246,8 +1272,12 @@ impl Updater {
         let worker = std::thread::Builder::new()
             .name("clip-it-update-check".to_string())
             .spawn(move || {
-                log::info!("Checking for updates from v{} (manual={}, local={})",
-                    version::VERSION, manual, matches!(feed, UpdateFeedConfig::LocalManifest { .. }));
+                log::info!(
+                    "Checking for updates from v{} (manual={}, local={})",
+                    version::VERSION,
+                    manual,
+                    matches!(feed, UpdateFeedConfig::LocalManifest { .. })
+                );
                 let _ = tx.send(UpdateState::Checking { manual });
                 let waits: &[u64] = if manual { &[] } else { RETRY_WAITS_SECS };
                 let mut result = Err(anyhow!("not attempted"));
@@ -1270,13 +1300,21 @@ impl Updater {
                         ) {
                             Ok(Some(info)) => {
                                 *latest.lock() = Some((info.clone(), feed.clone()));
-                                log::info!(
-                                    "Update v{} found ({}); starting background download",
-                                    info.version,
-                                    info.asset_name
-                                );
-                                let _ = tx.send(UpdateState::Available(info.clone()));
-                                download_and_stage(info, &feed, &tx, &staged, manual);
+                                if version::is_portable() {
+                                    log::info!(
+                                        "Update v{} found (portable mode: notify only)",
+                                        info.version
+                                    );
+                                    let _ = tx.send(UpdateState::Available(info));
+                                } else {
+                                    log::info!(
+                                        "Update v{} found ({}); starting background download",
+                                        info.version,
+                                        info.asset_name
+                                    );
+                                    let _ = tx.send(UpdateState::Available(info.clone()));
+                                    download_and_stage(info, &feed, &tx, &staged, manual);
+                                }
                             }
                             Ok(None) => {
                                 log::info!("No newer release found for v{}", version::VERSION);
@@ -1303,17 +1341,32 @@ impl Updater {
             });
         if worker.is_err() {
             self.busy.store(false, Ordering::Release);
-            let _ = self.tx.send(UpdateState::Error { manual, message: "Couldn't start the update check. Try again.".into() });
+            let _ = self.tx.send(UpdateState::Error {
+                manual,
+                message: "Couldn't start the update check. Try again.".into(),
+            });
         }
     }
 
     /// Manually retry downloading the previously discovered release.
     pub fn download_latest(&self) {
+        if version::is_portable() {
+            return;
+        }
         let Some((info, feed)) = self.latest.lock().clone() else {
             self.check(true);
             return;
         };
         self.start_download(info, feed);
+    }
+
+    /// URL to open when a portable user clicks to download a newer release.
+    pub fn release_page_url(info: &ReleaseInfo) -> String {
+        if info.page.starts_with("https://") {
+            info.page.clone()
+        } else {
+            format!("https://github.com/{}/releases/latest", version::DEFAULT_REPO)
+        }
     }
 
     pub(crate) fn start_download(&self, info: ReleaseInfo, feed: UpdateFeedConfig) -> bool {
@@ -1348,7 +1401,11 @@ fn download_and_stage(
 ) {
     match download_release(&info, feed, tx) {
         Ok(dest) => {
-            log::info!("Update v{} downloaded and verified at {}", info.version, dest.display());
+            log::info!(
+                "Update v{} downloaded and verified at {}",
+                info.version,
+                dest.display()
+            );
             let startup_ready = startup::remember(&info, feed);
             *staged.lock() = Some(VerifiedStagedUpdate {
                 path: dest.clone(),
@@ -1365,7 +1422,10 @@ fn download_and_stage(
         }
         Err(e) => {
             log::warn!("Update download/verify failed: {}", e);
-            let _ = tx.send(UpdateState::Error { manual, message: e.to_string() });
+            let _ = tx.send(UpdateState::Error {
+                manual,
+                message: e.to_string(),
+            });
         }
     }
 }
@@ -1397,14 +1457,14 @@ fn fetch_release(feed: &UpdateFeedConfig, timeout: Duration) -> Result<Value> {
             Ok(serde_json::from_str(&raw)?)
         }
         UpdateFeedConfig::ManifestUrl { url, .. } => {
-            let client = web_client(url)
-                .timeout(timeout)
-                .build()?;
+            let client = web_client(url).timeout(timeout).build()?;
             let resp = client
                 .get(url)
                 .header("User-Agent", "ClipIt")
                 .send()
-                .map_err(|_| anyhow!("Couldn't reach the update server. Check your internet connection."))?;
+                .map_err(|_| {
+                    anyhow!("Couldn't reach the update server. Check your internet connection.")
+                })?;
             let status = resp.status();
             if !status.is_success() {
                 return Err(anyhow!(
@@ -1419,15 +1479,10 @@ fn fetch_release(feed: &UpdateFeedConfig, timeout: Duration) -> Result<Value> {
         }
         UpdateFeedConfig::GitHubReleases { repo, .. } => {
             if version::is_original_repo(repo) {
-                return Err(anyhow!(
-                    "blocked original Clip it! repository '{}'",
-                    repo
-                ));
+                return Err(anyhow!("blocked original Clip it! repository '{}'", repo));
             }
             let url = format!("https://api.github.com/repos/{}/releases/latest", repo);
-            let client = web_client(&url)
-                .timeout(timeout)
-                .build()?;
+            let client = web_client(&url).timeout(timeout).build()?;
             let resp = client
                 .get(&url)
                 .header("Accept", "application/vnd.github+json")
@@ -1452,10 +1507,9 @@ fn fetch_release(feed: &UpdateFeedConfig, timeout: Duration) -> Result<Value> {
                 .map_err(|_| anyhow!("Couldn't read release details from GitHub."))?;
             Ok(val)
         }
-        UpdateFeedConfig::BlockedOriginalRepo { repo } => Err(anyhow!(
-            "blocked legacy upstream repository '{}'",
-            repo
-        )),
+        UpdateFeedConfig::BlockedOriginalRepo { repo } => {
+            Err(anyhow!("blocked legacy upstream repository '{}'", repo))
+        }
         UpdateFeedConfig::Unconfigured => Err(anyhow!("update feed is not configured")),
     }
 }
@@ -1506,8 +1560,9 @@ mod tests {
                 }
             ]
         });
-        let err = parse_release_info_for_feed(&foreign_release, true, &gh_feed(), "2.8.0", true, false)
-            .unwrap_err();
+        let err =
+            parse_release_info_for_feed(&foreign_release, true, &gh_feed(), "2.8.0", true, false)
+                .unwrap_err();
         assert!(err.to_string().contains("cross-channel"));
 
         // Wrong channel field in manifest is rejected
@@ -1589,10 +1644,15 @@ mod tests {
                 "sha256": sha
             }]
         });
-        assert!(
-            parse_release_info_for_feed(&file_asset_from_https, true, &mfeed, "2.8.0", false, false)
-                .is_err()
-        );
+        assert!(parse_release_info_for_feed(
+            &file_asset_from_https,
+            true,
+            &mfeed,
+            "2.8.0",
+            false,
+            false
+        )
+        .is_err());
     }
 
     #[test]
@@ -1624,10 +1684,9 @@ mod tests {
         assert_eq!(inst.asset_name, "ClipIt-Setup-9.9.9.exe");
         assert!(inst.is_installer);
 
-        let portable =
-            parse_release_info_for_feed(&data, false, &gh_feed(), "2.8.0", false, false)
-                .unwrap()
-                .expect("should select standalone for portable install");
+        let portable = parse_release_info_for_feed(&data, false, &gh_feed(), "2.8.0", false, false)
+            .unwrap()
+            .expect("should select standalone for portable install");
         assert_eq!(portable.version, "9.9.9");
         assert_eq!(portable.asset_name, "ClipIt-9.9.9.exe");
         assert!(!portable.is_installer);
@@ -1856,12 +1915,21 @@ mod tests {
     #[test]
     fn signature_checks_work_with_any_quote_in_the_path() {
         let tmp = tempfile::tempdir().unwrap();
-        for name in ["it's", "it\u{2019}s", "\u{2018};exit 9;\u{201a}", "$(exit 9)`"] {
+        for name in [
+            "it's",
+            "it\u{2019}s",
+            "\u{2018};exit 9;\u{201a}",
+            "$(exit 9)`",
+        ] {
             let dir = tmp.path().join(name);
             fs::create_dir_all(&dir).unwrap();
             let exe = dir.join("app.exe");
             fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
-            assert_eq!(query_authenticode(&exe).unwrap().status, "NotSigned", "{name}");
+            assert_eq!(
+                query_authenticode(&exe).unwrap().status,
+                "NotSigned",
+                "{name}"
+            );
         }
     }
 
@@ -1870,7 +1938,16 @@ mod tests {
         for good in ["2.36.0", "10.0.12"] {
             assert!(is_plain_version(good), "{good}");
         }
-        for bad in ["", "2.36", "2.36.0.1", "2.36.0-beta", "2.36.0';calc;'", "2..0", "2.36.\u{0663}", "2.36.1234567"] {
+        for bad in [
+            "",
+            "2.36",
+            "2.36.0.1",
+            "2.36.0-beta",
+            "2.36.0';calc;'",
+            "2..0",
+            "2.36.\u{0663}",
+            "2.36.1234567",
+        ] {
             assert!(!is_plain_version(bad), "{bad}");
         }
     }

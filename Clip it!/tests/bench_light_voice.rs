@@ -29,8 +29,18 @@ struct ProcessMemoryCountersEx {
 #[link(name = "kernel32")]
 extern "system" {
     fn GetCurrentProcess() -> isize;
-    fn GetProcessTimes(process: isize, start: *mut u64, end: *mut u64, kernel: *mut u64, user: *mut u64) -> i32;
-    fn K32GetProcessMemoryInfo(process: isize, counters: *mut ProcessMemoryCountersEx, cb: u32) -> i32;
+    fn GetProcessTimes(
+        process: isize,
+        start: *mut u64,
+        end: *mut u64,
+        kernel: *mut u64,
+        user: *mut u64,
+    ) -> i32;
+    fn K32GetProcessMemoryInfo(
+        process: isize,
+        counters: *mut ProcessMemoryCountersEx,
+        cb: u32,
+    ) -> i32;
 }
 
 fn mem_mib() -> (f64, f64) {
@@ -38,17 +48,24 @@ fn mem_mib() -> (f64, f64) {
         cb: std::mem::size_of::<ProcessMemoryCountersEx>() as u32,
         ..Default::default()
     };
-    assert_ne!(unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut pmc, pmc.cb) }, 0);
+    assert_ne!(
+        unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut pmc, pmc.cb) },
+        0
+    );
     let mib = |b: usize| b as f64 / (1024.0 * 1024.0);
     (mib(pmc.working_set_size), mib(pmc.private_usage))
 }
 
 fn read_wav_48k(name: &str) -> Vec<f32> {
-    let mut reader = hound::WavReader::open(version::resource(&format!("tests/data/{name}"))).unwrap();
+    let mut reader =
+        hound::WavReader::open(version::resource(&format!("tests/data/{name}"))).unwrap();
     let spec = reader.spec();
     assert_eq!(spec.sample_rate, 16_000);
     let scale = (1_i64 << (spec.bits_per_sample - 1)) as f32;
-    let samples: Vec<f32> = reader.samples::<i32>().map(|s| s.unwrap() as f32 / scale).collect();
+    let samples: Vec<f32> = reader
+        .samples::<i32>()
+        .map(|s| s.unwrap() as f32 / scale)
+        .collect();
     samples
         .chunks(spec.channels as usize)
         .flat_map(|c| [c.iter().sum::<f32>() / c.len() as f32; 3])
@@ -57,7 +74,18 @@ fn read_wav_48k(name: &str) -> Vec<f32> {
 
 fn cpu_ms() -> f64 {
     let (mut start, mut end, mut kernel, mut user) = (0, 0, 0, 0);
-    assert_ne!(unsafe { GetProcessTimes(GetCurrentProcess(), &mut start, &mut end, &mut kernel, &mut user) }, 0);
+    assert_ne!(
+        unsafe {
+            GetProcessTimes(
+                GetCurrentProcess(),
+                &mut start,
+                &mut end,
+                &mut kernel,
+                &mut user,
+            )
+        },
+        0
+    );
     (kernel + user) as f64 / 10000.0
 }
 
@@ -72,7 +100,10 @@ fn run(mode: VoiceMode) {
     let t = Instant::now();
     voice.load();
     while !voice.is_ready() {
-        assert!(voice.is_loading() || voice.is_ready(), "model failed to load");
+        assert!(
+            voice.is_loading() || voice.is_ready(),
+            "model failed to load"
+        );
         assert!(t.elapsed() < Duration::from_secs(60), "model did not load");
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -90,7 +121,15 @@ fn run(mode: VoiceMode) {
     let mut feed_ms = Vec::new();
     let mut results = Vec::new();
     let cpu_start = cpu_ms();
-    for name in ["clip_that.wav", "dont_clip.wav", "lets_go.wav", "no_way.wav", "nice_shot.wav", "lets_see.wav", "no_wait_come_back.wav"] {
+    for name in [
+        "clip_that.wav",
+        "dont_clip.wav",
+        "lets_go.wav",
+        "no_way.wav",
+        "nice_shot.wav",
+        "lets_see.wav",
+        "no_wait_come_back.wav",
+    ] {
         let audio = read_wav_48k(name);
         voice.reset_stream_and_preroll();
         let mut feed = |buf: &[f32]| {
@@ -109,7 +148,10 @@ fn run(mode: VoiceMode) {
         for _ in 0..50 {
             feed(&zero);
         }
-        let heard: Vec<String> = rx.try_iter().map(|h| format!("{:?} \"{}\"", h.kind, h.text)).collect();
+        let heard: Vec<String> = rx
+            .try_iter()
+            .map(|h| format!("{:?} \"{}\"", h.kind, h.text))
+            .collect();
         results.push((name, heard));
     }
     let (ws2, pr2) = mem_mib();
@@ -120,10 +162,21 @@ fn run(mode: VoiceMode) {
     let total = cpu_ms() - cpu_start;
     let audio_secs = feed_ms.len() as f64 * 0.05;
 
-    println!("\n=== {mode:?} voice mode ({}) ===", voice.diagnostics().backend);
+    println!(
+        "\n=== {mode:?} voice mode ({}) ===",
+        voice.diagnostics().backend
+    );
     println!("Load time:                {load_ms:.1} ms");
-    println!("RAM after load:           WS {:+.2} MiB | Private {:+.2} MiB", ws1 - ws0, pr1 - pr0);
-    println!("RAM after listening:      WS {:+.2} MiB | Private {:+.2} MiB", ws2 - ws0, pr2 - pr0);
+    println!(
+        "RAM after load:           WS {:+.2} MiB | Private {:+.2} MiB",
+        ws1 - ws0,
+        pr1 - pr0
+    );
+    println!(
+        "RAM after listening:      WS {:+.2} MiB | Private {:+.2} MiB",
+        ws2 - ws0,
+        pr2 - pr0
+    );
     println!(
         "50 ms chunk cost:         mean {mean:.3} ms | median {median:.3} ms | p95 {p95:.3} ms ({} chunks)",
         feed_ms.len()
@@ -134,7 +187,14 @@ fn run(mode: VoiceMode) {
         total / audio_secs / 10.0
     );
     for (name, heard) in results {
-        println!("  {name:<24} -> {}", if heard.is_empty() { "(nothing)".into() } else { heard.join(", ") });
+        println!(
+            "  {name:<24} -> {}",
+            if heard.is_empty() {
+                "(nothing)".into()
+            } else {
+                heard.join(", ")
+            }
+        );
     }
     voice.unload();
 }
@@ -194,7 +254,10 @@ mod switching {
     fn retained_memory() {
         let (tx, rx) = crossbeam_channel::unbounded();
         let v = VoiceCommands::new(tx);
-        let cfg = VoiceSettings::from_settings(&Settings { hype_phrases: true, ..Settings::default() });
+        let cfg = VoiceSettings::from_settings(&Settings {
+            hype_phrases: true,
+            ..Settings::default()
+        });
         let pcm = command();
         for cycle in 1..=10 {
             for mode in [VoiceMode::Full, VoiceMode::Light] {
@@ -211,7 +274,10 @@ mod switching {
             assert_eq!(v.diagnostics().backend, "unloaded");
             let before = mem_mib().1;
             compact_test_heap();
-            println!("cycle {cycle} private MiB unloaded {before:.2}, after heap release {:.2}", mem_mib().1);
+            println!(
+                "cycle {cycle} private MiB unloaded {before:.2}, after heap release {:.2}",
+                mem_mib().1
+            );
         }
         v.set_mode(VoiceMode::Light);
         v.load();
@@ -231,9 +297,13 @@ mod switching {
     #[ignore = "interactive Windows desktop, GLFW, and AV1 required"]
     fn fullscreen_switch() {
         let settings = Settings {
-            clip_mode: "video".into(), video_format: "av1".into(),
-            video_resolution: "1080p".into(), video_fps: 30,
-            skip_unchanged_frames: true, hype_phrases: true, ..Settings::default()
+            clip_mode: "video".into(),
+            video_format: "av1".into(),
+            video_resolution: "1080p".into(),
+            video_fps: 30,
+            skip_unchanged_frames: true,
+            hype_phrases: true,
+            ..Settings::default()
         };
         let cfg = VoiceSettings::from_settings(&settings);
         let (tx, rx) = crossbeam_channel::unbounded();
@@ -244,7 +314,10 @@ mod switching {
         let audio = AudioRecorder::new(Some(25.0));
         let video = VideoRecorder::new(audio.epoch(), &settings);
         video.sync(true, &settings);
-        let mut pattern = Command::new("python").args(["-u", "tools/fullscreen_qa.py", "--exclusive"]).spawn().unwrap();
+        let mut pattern = Command::new("python")
+            .args(["-u", "tools/fullscreen_qa.py", "--exclusive"])
+            .spawn()
+            .unwrap();
         let mic = SourceKey::mic("test");
         let mut hits = Vec::new();
         let mut switched = false;
@@ -263,7 +336,7 @@ mod switching {
                     let pos = (tick - start) * 2400;
                     if pos < pcm.len() {
                         let n = (pcm.len() - pos).min(block.len());
-                        block[..n].copy_from_slice(&pcm[pos..pos+n]);
+                        block[..n].copy_from_slice(&pcm[pos..pos + n]);
                     }
                 }
             }
@@ -274,37 +347,80 @@ mod switching {
                 hits.push((t, v.diagnostics().backend));
             }
             tick += 1;
-            std::thread::sleep(Duration::from_secs_f64((tick as f64 * 0.05 - audio.now_secs()).max(0.0)));
+            std::thread::sleep(Duration::from_secs_f64(
+                (tick as f64 * 0.05 - audio.now_secs()).max(0.0),
+            ));
         }
         assert!(pattern.wait().unwrap().success());
         let end = audio.now_secs();
-        println!("hits {hits:?}, buffered {:.2} of {end:.2}s", video.buffered_seconds(None));
+        println!(
+            "hits {hits:?}, buffered {:.2} of {end:.2}s",
+            video.buffered_seconds(None)
+        );
         assert_eq!(hits.len(), 2);
         assert_eq!(hits[0].1, "Zipformer-KWS (light mode)");
         assert_eq!(hits[1].1, "VoxNexus 24M");
         assert!(video.buffered_seconds(None) > 12.0);
-        let (path, _) = video.save_clip_window(&audio, &settings, 0.0, end, Some(dir.path()), "test", "QA").unwrap().unwrap();
+        let (path, _) = video
+            .save_clip_window(&audio, &settings, 0.0, end, Some(dir.path()), "test", "QA")
+            .unwrap()
+            .unwrap();
         video.stop();
-        let ffmpeg = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("native/ffmpeg/ffmpeg.exe");
-        let decoded = Command::new(&ffmpeg).args(["-v","error","-xerror","-i",&path,"-an","-vf","fps=2,scale=8:8","-c:v","png","-f","image2pipe","pipe:1"]).output().unwrap();
-        assert!(decoded.status.success(), "{}", String::from_utf8_lossy(&decoded.stderr));
+        let ffmpeg =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("native/ffmpeg/ffmpeg.exe");
+        let decoded = Command::new(&ffmpeg)
+            .args([
+                "-v",
+                "error",
+                "-xerror",
+                "-i",
+                &path,
+                "-an",
+                "-vf",
+                "fps=2,scale=8:8",
+                "-c:v",
+                "png",
+                "-f",
+                "image2pipe",
+                "pipe:1",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            decoded.status.success(),
+            "{}",
+            String::from_utf8_lossy(&decoded.stderr)
+        );
         let mut green = Vec::new();
         let mut remaining = decoded.stdout.as_slice();
         while !remaining.is_empty() {
-            let end = remaining.windows(8).position(|s| s == b"IEND\xaeB`\x82").unwrap() + 8;
-            let rgb = image::load_from_memory(&remaining[..end]).unwrap().to_rgb8();
+            let end = remaining
+                .windows(8)
+                .position(|s| s == b"IEND\xaeB`\x82")
+                .unwrap()
+                + 8;
+            let rgb = image::load_from_memory(&remaining[..end])
+                .unwrap()
+                .to_rgb8();
             green.push(rgb.get_pixel(4, 4)[1]);
             remaining = &remaining[end..];
         }
         println!("green at 2 fps: {green:?}");
         assert!(green.len() >= 26);
         for start in [4, 18] {
-            assert!(green[start+6] > green[start].saturating_add(12));
+            assert!(green[start + 6] > green[start].saturating_add(12));
         }
-        let sound = Command::new(ffmpeg).args(["-v","error","-i",&path,"-vn","-ac","1","-ar","16000","-f","s16le","pipe:1"]).output().unwrap();
+        let sound = Command::new(ffmpeg)
+            .args([
+                "-v", "error", "-i", &path, "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le",
+                "pipe:1",
+            ])
+            .output()
+            .unwrap();
         assert!(sound.status.success());
         for second in [1, 9] {
-            assert!(sound.stdout[second*32000..(second+4)*32000].chunks_exact(2)
+            assert!(sound.stdout[second * 32000..(second + 4) * 32000]
+                .chunks_exact(2)
                 .any(|b| i16::from_le_bytes([b[0], b[1]]).unsigned_abs() > 500));
         }
     }

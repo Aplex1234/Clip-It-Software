@@ -165,11 +165,24 @@ fn write_image(
 /// Save one video frame beside the other screenshots, at the video's own size.
 pub(crate) fn save_frame(settings: &Settings, png: &[u8]) -> Result<PathBuf> {
     let image = image::load_from_memory_with_format(png, image::ImageFormat::Png)?.into_rgb8();
-    let name = Local::now().format("Screenshot %Y-%m-%d %H-%M-%S-%3f").to_string();
-    Ok(store(&config::screenshots_folder(settings), &name, image, settings)?.path)
+    let name = Local::now()
+        .format("Screenshot %Y-%m-%d %H-%M-%S-%3f")
+        .to_string();
+    Ok(store(
+        &config::screenshots_folder(settings),
+        &name,
+        image,
+        settings,
+    )?
+    .path)
 }
 
-fn store(folder: &Path, name: &str, image: RgbImage, settings: &Settings) -> Result<SavedScreenshot> {
+fn store(
+    folder: &Path,
+    name: &str,
+    image: RgbImage,
+    settings: &Settings,
+) -> Result<SavedScreenshot> {
     // JPEG quality follows the screenshot preset. Max preserves every pixel.
     let jpeg_quality = match config::quality_preset(settings.screenshot_quality) {
         2 => Some(75),

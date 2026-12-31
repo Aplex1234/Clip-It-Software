@@ -107,7 +107,12 @@ fn render(name: &str) -> Vec<f64> {
         }
         "sparkle" => {
             let n = (sr * 0.85) as usize;
-            let glass = [(1.0, 1.0, 0.0), (2.0, 0.22, 4.0), (3.0, 0.10, 8.0), (4.0, 0.04, 14.0)];
+            let glass = [
+                (1.0, 1.0, 0.0),
+                (2.0, 0.22, 4.0),
+                (3.0, 0.10, 8.0),
+                (4.0, 0.04, 14.0),
+            ];
             let a = note(n, 0.0, 880.0, 0.18, &glass, 0.004);
             let b = note(n, 0.075, 1108.73, 0.20, &glass, 0.004);
             let c = note(n, 0.15, 1318.51, 0.28, &glass, 0.004);
@@ -369,7 +374,11 @@ pub fn play_chime(volume: u32, device: &str, name: &str) {
             if let Err(e) = wasapi::play_mono_f32(&dev, SR, &mono) {
                 log::warn!(
                     "Couldn't play sound on {} ({}); falling back to PlaySoundW",
-                    if dev.is_empty() { "default output" } else { &dev },
+                    if dev.is_empty() {
+                        "default output"
+                    } else {
+                        &dev
+                    },
                     e
                 );
                 let wav = encode_wav(&mono);

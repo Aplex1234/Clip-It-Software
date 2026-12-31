@@ -1,5 +1,8 @@
 use super::bridge::AppBridge;
-use crate::core::{clips::HistoryEntry, config, controller::Controller, edit, screenshot, version, winutil};
+use crate::core::{
+    clips::HistoryEntry, config, controller::Controller, edit, screenshot, subtitles, version,
+    winutil,
+};
 use crossbeam_channel::{Receiver, Sender};
 use eframe::egui;
 use parking_lot::Mutex;
@@ -10,7 +13,7 @@ use std::{
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, OnceLock, Weak,
     },
     time::{Duration, SystemTime},
@@ -28,9 +31,10 @@ pub const SUSPEND_ACK_TIMEOUT: Duration = Duration::from_millis(600);
 const MAX_FILMSTRIP_ENTRIES: usize = 8;
 const MAX_FILMSTRIP_BYTES: usize = 1024 * 1024;
 const MAX_SINGLE_FILMSTRIP_BYTES: usize = 256 * 1024;
-const MAX_DRAFT_BYTES: usize = 64 * 1024;
-// Each of the 32 undo snapshots can contain 16 captions and 16 covers.
-const MAX_HISTORY_BYTES: usize = 512 * 1024;
+// Drafts can carry multiple copies of a long clip's subtitle track.
+const MAX_DRAFT_BYTES: usize = 2 * 1024 * 1024;
+// Undo snapshots can include subtitles as well as up to 16 captions and 16 covers.
+const MAX_HISTORY_BYTES: usize = 4 * 1024 * 1024;
 
 pub enum Action {
     Stay,
@@ -77,7 +81,10 @@ fn replace_original(
     edited: &HistoryEntry,
     recycle: impl FnOnce(&Path) -> std::io::Result<()>,
 ) -> Result<(HistoryEntry, bool), &'static str> {
-    let original = ctrl.lock().replaceable_clip(id).ok_or("The original isn't available to replace.")?;
+    let original = ctrl
+        .lock()
+        .replaceable_clip(id)
+        .ok_or("The original isn't available to replace.")?;
     let path = PathBuf::from(&original.file);
     if !ClipIdentity::from_path(&path).is_ok_and(|now| opened.matches(&now)) {
         return Err("The original changed while saving.");
@@ -258,7 +265,9 @@ pub fn resolve_suspended_entry(
     let by_file_id = identity.file_id.as_ref().and_then(|fid| {
         history
             .iter()
-            .find(|e| e.runtime_id == entry.runtime_id && e.file_id.as_deref() == Some(fid.as_str()))
+            .find(|e| {
+                e.runtime_id == entry.runtime_id && e.file_id.as_deref() == Some(fid.as_str())
+            })
             .or_else(|| {
                 history
                     .iter()
@@ -627,10 +636,15 @@ pub struct Player {
     save_failed_during_suspend: bool,
     /// Set once the open clip was replaced. The window then reopens on the new version.
     replaced: Option<HistoryEntry>,
+    sub_cancel: Option<Arc<AtomicBool>>,
+    sub_gen_id: u64,
 }
 
 impl Drop for Player {
     fn drop(&mut self) {
+        if let Some(cancel) = self.sub_cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
         self.suspend_signal.lock().cancel();
         // Tear down the embedded WebView2 before restoring focus so its child window
         // cannot clear Win32 keyboard focus after `SetFocus` runs.
@@ -688,7 +702,11 @@ fn player_page(new_look: bool) -> String {
         return page.to_owned();
     }
     page.replacen("<html lang=\"en\">", "<html lang=\"en\" class=\"new\">", 1)
-        .replacen("</style>", concat!(include_str!("player_new.css"), "</style>"), 1)
+        .replacen(
+            "</style>",
+            concat!(include_str!("player_new.css"), "</style>"),
+            1,
+        )
 }
 
 fn serve(media: &Media, req: Request<Vec<u8>>) -> anyhow::Result<Response<Vec<u8>>> {
@@ -699,8 +717,12 @@ fn serve(media: &Media, req: Request<Vec<u8>>) -> anyhow::Result<Response<Vec<u8
  .body(player_page(super::theme::fresh()).into_bytes())?);
     }
     let font: Option<&[u8]> = match req.uri().path() {
-        "/brand-600.ttf" => Some(include_bytes!("../../assets/onboarding/Manrope-SemiBold.ttf")),
-        "/brand-800.ttf" => Some(include_bytes!("../../assets/onboarding/Manrope-ExtraBold.ttf")),
+        "/brand-600.ttf" => Some(include_bytes!(
+            "../../assets/onboarding/Manrope-SemiBold.ttf"
+        )),
+        "/brand-800.ttf" => Some(include_bytes!(
+            "../../assets/onboarding/Manrope-ExtraBold.ttf"
+        )),
         _ => None,
     };
     if let Some(font) = font {
@@ -751,7 +773,13 @@ fn serve(media: &Media, req: Request<Vec<u8>>) -> anyhow::Result<Response<Vec<u8
     Ok(res.body(data)?)
 }
 /// Save a frame the player drew. The page already added any text and covers.
-fn save_frame(png: Vec<u8>, game: String, bridge: &AppBridge, reply: Sender<String>, ctx: egui::Context) {
+fn save_frame(
+    png: Vec<u8>,
+    game: String,
+    bridge: &AppBridge,
+    reply: Sender<String>,
+    ctx: egui::Context,
+) {
     let ctrl = bridge.ctrl.clone();
     let failed = reply.clone();
     let started = bridge.start_export(move || {
@@ -808,7 +836,9 @@ impl Player {
             .with_devtools(false)
             // The player covers the window, so it has to pass on files dropped over it.
             .with_drag_drop_handler(move |event| {
-                if let (wry::DragDropEvent::Drop { paths, .. }, Some(bridge)) = (event, drops.upgrade()) {
+                if let (wry::DragDropEvent::Drop { paths, .. }, Some(bridge)) =
+                    (event, drops.upgrade())
+                {
                     bridge.open_files(paths);
                 }
                 true
@@ -817,12 +847,24 @@ impl Player {
                 if req.uri().path() == "/frame" && req.method() == "POST" {
                     let (bridge, tx, ctx) = &frames;
                     if let Some(bridge) = bridge.upgrade() {
-                        save_frame(req.into_body(), game.clone(), &bridge, tx.clone(), ctx.clone());
+                        save_frame(
+                            req.into_body(),
+                            game.clone(),
+                            &bridge,
+                            tx.clone(),
+                            ctx.clone(),
+                        );
                     }
-                    return Response::builder().status(204).body(Vec::new().into()).unwrap();
+                    return Response::builder()
+                        .status(204)
+                        .body(Vec::new().into())
+                        .unwrap();
                 }
                 let Some(media) = source.upgrade() else {
-                    return Response::builder().status(410).body(Vec::new().into()).unwrap();
+                    return Response::builder()
+                        .status(410)
+                        .body(Vec::new().into())
+                        .unwrap();
                 };
                 serve(&media, req)
                     .unwrap_or_else(|_| Response::builder().status(500).body(vec![]).unwrap())
@@ -875,8 +917,13 @@ impl Player {
     ) -> anyhow::Result<Self> {
         let media = Arc::new(Media::open(Path::new(&entry.file))?);
         entry.file_id = media.identity.file_id.clone().or(entry.file_id);
-        let (view, parent_hwnd, tx, rx, suspend_signal) =
-            Self::build_webview_with_media(frame, Arc::clone(&media), entry.game.clone(), ctx, bridge)?;
+        let (view, parent_hwnd, tx, rx, suspend_signal) = Self::build_webview_with_media(
+            frame,
+            Arc::clone(&media),
+            entry.game.clone(),
+            ctx,
+            bridge,
+        )?;
         Ok(Self {
             view: Some(view),
             media,
@@ -902,6 +949,8 @@ impl Player {
             suspend_stayed: false,
             save_failed_during_suspend: false,
             replaced: None,
+            sub_cancel: None,
+            sub_gen_id: 0,
         })
     }
 
@@ -926,13 +975,18 @@ impl Player {
         if !suspended.identity.matches(&media.identity) {
             return Err((RestoreFailure::Replaced, suspended));
         }
-        let (view, parent_hwnd, tx, rx, suspend_signal) =
-            match Self::build_webview_with_media(frame, Arc::clone(&media), suspended.entry.game.clone(), ctx, bridge) {
-                Ok(built) => built,
-                Err(err) => {
-                    return Err((RestoreFailure::WebViewFailed(err.to_string()), suspended));
-                }
-            };
+        let (view, parent_hwnd, tx, rx, suspend_signal) = match Self::build_webview_with_media(
+            frame,
+            Arc::clone(&media),
+            suspended.entry.game.clone(),
+            ctx,
+            bridge,
+        ) {
+            Ok(built) => built,
+            Err(err) => {
+                return Err((RestoreFailure::WebViewFailed(err.to_string()), suspended));
+            }
+        };
         suspended.entry.file_id = media.identity.file_id.clone().or(suspended.entry.file_id);
         Ok(Self {
             view: Some(view),
@@ -959,6 +1013,8 @@ impl Player {
             suspend_stayed: false,
             save_failed_during_suspend: false,
             replaced: None,
+            sub_cancel: None,
+            sub_gen_id: 0,
         })
     }
 
@@ -967,7 +1023,10 @@ impl Player {
     }
 
     pub fn take_replacement(&mut self) -> Option<(HistoryEntry, String)> {
-        Some((self.replaced.take()?, self.pending_notice.take().unwrap_or_default()))
+        Some((
+            self.replaced.take()?,
+            self.pending_notice.take().unwrap_or_default(),
+        ))
     }
 
     /// Show a message once the page has loaded.
@@ -1021,11 +1080,10 @@ impl Player {
         let token = NEXT_SUSPEND_TOKEN.fetch_add(1, Ordering::Relaxed);
         let (cancel_tx, cancel_rx) = crossbeam_channel::bounded::<()>(0);
         self.suspend_signal.lock().arm(token, cancel_tx);
-        if self
-            .view
-            .as_ref()
-            .is_none_or(|v| v.evaluate_script(&format!("prepareSuspend({token})")).is_err())
-        {
+        if self.view.as_ref().is_none_or(|v| {
+            v.evaluate_script(&format!("prepareSuspend({token})"))
+                .is_err()
+        }) {
             self.suspend_signal.lock().cancel();
             self.pause();
             return None;
@@ -1063,7 +1121,8 @@ impl Player {
             if let Some(view) = self.view.as_ref() {
                 if save_failed {
                     if let Some(msg) = self.pending_notice.take() {
-                        let _ = view.evaluate_script(&format!("message({})", serde_json::json!(msg)));
+                        let _ =
+                            view.evaluate_script(&format!("message({})", serde_json::json!(msg)));
                     }
                     let _ = view.evaluate_script("saving(false)");
                 }
@@ -1107,10 +1166,7 @@ impl Player {
                 if payload.len() <= MAX_DRAFT_BYTES {
                     if let Ok(val) = serde_json::from_str::<Value>(payload) {
                         if val.is_object() {
-                            self.dirty = val
-                                .get("dirty")
-                                .and_then(Value::as_bool)
-                                .unwrap_or(true);
+                            self.dirty = val.get("dirty").and_then(Value::as_bool).unwrap_or(true);
                             self.confirm_leave = val.get("confirmLeave").and_then(Value::as_bool);
                             if let Some(t) = val
                                 .get("time")
@@ -1190,7 +1246,8 @@ impl Player {
         let replaced_files = bridge.replaced_files.clone();
         let ctrl = bridge.ctrl.clone();
         // Edits of a file from elsewhere on the PC belong with the other clips.
-        let folder = (!source.in_library()).then(|| config::audio_clips_folder(&ctrl.lock().settings_arc()));
+        let folder =
+            (!source.in_library()).then(|| config::audio_clips_folder(&ctrl.lock().settings_arc()));
         let ctx = ctx.clone();
         let results = bridge.exports_done.clone();
         if let Err(message) = bridge.start_export(move || {
@@ -1211,7 +1268,8 @@ impl Player {
                         replaced_files.lock().push(new.file.clone());
                         replaced = Some(new);
                         if saved {
-                            "Replaced the original. The old version is in the Recycle Bin.".to_string()
+                            "Replaced the original. The old version is in the Recycle Bin."
+                                .to_string()
                         } else {
                             "Replaced the original, but could not update Library.".to_string()
                         }
@@ -1237,6 +1295,116 @@ impl Player {
             self.active_export = None;
             self.apply_save_failure(message, live_view);
         }
+    }
+
+    fn start_subtitle_generation(&mut self, payload: &str, ctx: &egui::Context) {
+        #[derive(serde::Deserialize)]
+        struct Req {
+            ranges: Vec<[f64; 2]>,
+        }
+        let Ok(req) = serde_json::from_str::<Req>(payload) else {
+            self.notify("Could not start subtitle generation.");
+            return;
+        };
+        if let Some(prev) = self.sub_cancel.take() {
+            prev.store(true, Ordering::Relaxed);
+        }
+        self.sub_gen_id = self.sub_gen_id.wrapping_add(1);
+        let gen_id = self.sub_gen_id;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.sub_cancel = Some(Arc::clone(&cancel));
+
+        let file = PathBuf::from(&self.entry.file);
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+
+        std::thread::spawn(move || {
+            let mut on_progress = |p: subtitles::Progress| {
+                let msg = serde_json::json!({
+                    "id": gen_id,
+                    "stage": p.stage,
+                    "message": p.message,
+                    "fraction": p.fraction,
+                });
+                let _ = tx.send(format!("sub_prog:{msg}"));
+                ctx.request_repaint();
+            };
+            let result =
+                subtitles::generate_for_ranges(&file, &req.ranges, &cancel, &mut on_progress);
+            let cancelled = cancel.load(Ordering::Relaxed);
+            let done = match result {
+                Ok(cues) => serde_json::json!({
+                    "id": gen_id,
+                    "ok": true,
+                    "cues": cues,
+                    "modelReady": subtitles::is_model_installed(),
+                    "cancelled": false,
+                }),
+                Err(err) => {
+                    if !cancelled {
+                        log::warn!("Subtitle generation failed: {err:#}");
+                    }
+                    serde_json::json!({
+                        "id": gen_id,
+                        "ok": false,
+                        "cancelled": cancelled,
+                        "modelReady": subtitles::is_model_installed(),
+                        "error": if cancelled { String::new() } else { format!("{err}") },
+                    })
+                }
+            };
+            let _ = tx.send(format!("sub_done:{done}"));
+            ctx.request_repaint();
+        });
+    }
+
+    fn export_srt(&self, payload: &str, ctx: &egui::Context) {
+        #[derive(serde::Deserialize)]
+        struct Req {
+            track: subtitles::SubtitleTrack,
+            ranges: Vec<[f64; 2]>,
+            speed: f64,
+        }
+        let Ok(req) = serde_json::from_str::<Req>(payload) else {
+            self.notify("Could not prepare .srt subtitles.");
+            return;
+        };
+        let srt = subtitles::to_srt(&req.track, &req.ranges, req.speed);
+        if srt.trim().is_empty() {
+            self.notify("No subtitles inside the kept clip range.");
+            return;
+        }
+        let src = PathBuf::from(&self.entry.file);
+        let default_dir = src.parent().map(Path::to_path_buf);
+        let default_name = format!(
+            "{}.srt",
+            src.file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("subtitles")
+        );
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let mut dialog = rfd::FileDialog::new()
+                .add_filter("SubRip Subtitles", &["srt"])
+                .set_file_name(&default_name);
+            if let Some(dir) = default_dir {
+                dialog = dialog.set_directory(dir);
+            }
+            if let Some(dest) = dialog.save_file() {
+                let note = match std::fs::write(&dest, srt.as_bytes()) {
+                    Ok(()) => format!(
+                        "Saved subtitles to {}.",
+                        dest.file_name()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("subtitles.srt")
+                    ),
+                    Err(e) => format!("Could not save .srt file: {e}"),
+                };
+                let _ = tx.send(format!("sub_srt_done:{note}"));
+                ctx.request_repaint();
+            }
+        });
     }
 
     fn deliver_export_result(&mut self, bridge: &AppBridge) {
@@ -1434,6 +1602,9 @@ impl Player {
                         "restoreHistory": self.history,
                         "restoreTime": self.playback_time,
                         "filmstrip": filmstrip,
+                        "subtitlesEnabled": settings.subtitles_lab,
+                        "subModelReady": subtitles::is_model_installed(),
+                        "subModelMb": subtitles::PARAKEET_DOWNLOAD_MB,
                     });
                     let _ = self.view().evaluate_script(&format!("init({data})"));
                 }
@@ -1496,7 +1667,11 @@ impl Player {
                 }
                 "close" => return Action::Close,
                 "delete" if self.active_export.is_none() => return Action::Delete,
-                "open" => if !winutil::open_file(&self.entry.file) { self.notify("Couldn't open this file.") },
+                "open" => {
+                    if !winutil::open_file(&self.entry.file) {
+                        self.notify("Couldn't open this file.")
+                    }
+                }
                 "folder" => winutil::reveal(&self.entry.file),
                 "favorite" => match ctrl.lock().toggle_favorite(self.entry.runtime_id) {
                     Ok(value) => {
@@ -1519,6 +1694,35 @@ impl Player {
                 }
                 _ if msg.starts_with("save:") && self.active_export.is_none() => {
                     self.start_save(&msg[5..], ctx, bridge, true);
+                }
+                _ if msg.starts_with("sub_gen:") => {
+                    self.start_subtitle_generation(&msg[8..], ctx);
+                }
+                "sub_cancel" => {
+                    if let Some(cancel) = self.sub_cancel.take() {
+                        cancel.store(true, Ordering::Relaxed);
+                    }
+                }
+                _ if msg.starts_with("sub_prog:") => {
+                    if let Ok(val) = serde_json::from_str::<Value>(&msg[9..]) {
+                        if val.get("id").and_then(Value::as_u64) == Some(self.sub_gen_id) {
+                            let _ = self.view().evaluate_script(&format!("subProgress({val})"));
+                        }
+                    }
+                }
+                _ if msg.starts_with("sub_done:") => {
+                    if let Ok(val) = serde_json::from_str::<Value>(&msg[9..]) {
+                        if val.get("id").and_then(Value::as_u64) == Some(self.sub_gen_id) {
+                            self.sub_cancel = None;
+                            let _ = self.view().evaluate_script(&format!("subDone({val})"));
+                        }
+                    }
+                }
+                _ if msg.starts_with("sub_srt:") => {
+                    self.export_srt(&msg[8..], ctx);
+                }
+                _ if msg.starts_with("sub_srt_done:") => {
+                    self.notify(&msg[13..]);
                 }
                 _ => {}
             }
@@ -1618,16 +1822,25 @@ mod tests {
 
         // Reject invalid prefix, bad characters, or oversized payloads.
         cache.put(stamp("bad1.mp4", 10), "data:image/png;base64,AAAA".into());
-        cache.put(stamp("bad2.mp4", 10), "data:image/jpeg;base64,not valid!".into());
+        cache.put(
+            stamp("bad2.mp4", 10),
+            "data:image/jpeg;base64,not valid!".into(),
+        );
         cache.put(
             stamp("big.mp4", 10),
-            format!("data:image/jpeg;base64,{}", "A".repeat(MAX_SINGLE_FILMSTRIP_BYTES)),
+            format!(
+                "data:image/jpeg;base64,{}",
+                "A".repeat(MAX_SINGLE_FILMSTRIP_BYTES)
+            ),
         );
         assert!(cache.entries.is_empty());
 
         // Cache hit updates LRU order; different file size misses.
         cache.put(stamp("a.mp4", 100), valid.clone());
-        assert_eq!(cache.get(&stamp("a.mp4", 100)).as_deref(), Some(valid.as_str()));
+        assert_eq!(
+            cache.get(&stamp("a.mp4", 100)).as_deref(),
+            Some(valid.as_str())
+        );
         assert!(cache.get(&stamp("a.mp4", 101)).is_none());
 
         // Evicts least-recently-used entries past MAX_FILMSTRIP_ENTRIES.
@@ -1680,6 +1893,8 @@ mod tests {
             suspend_stayed: false,
             save_failed_during_suspend: false,
             replaced: None,
+            sub_cancel: None,
+            sub_gen_id: 0,
         };
         (player, tx)
     }
@@ -1714,15 +1929,26 @@ mod tests {
         };
         assert!(base.can_exit_without_confirm());
         assert!(!base.has_unsaved_work());
-        assert!(!(SuspendedEditor { dirty: true, ..base.clone() }).can_exit_without_confirm());
-        assert!((SuspendedEditor { dirty: true, ..base.clone() }).has_unsaved_work());
-        assert!(
-            !(SuspendedEditor { confirm_leave: Some(false), ..base.clone() })
-                .can_exit_without_confirm()
-        );
-        assert!(
-            !(SuspendedEditor { pending_leave: true, ..base.clone() }).can_exit_without_confirm()
-        );
+        assert!(!(SuspendedEditor {
+            dirty: true,
+            ..base.clone()
+        })
+        .can_exit_without_confirm());
+        assert!((SuspendedEditor {
+            dirty: true,
+            ..base.clone()
+        })
+        .has_unsaved_work());
+        assert!(!(SuspendedEditor {
+            confirm_leave: Some(false),
+            ..base.clone()
+        })
+        .can_exit_without_confirm());
+        assert!(!(SuspendedEditor {
+            pending_leave: true,
+            ..base.clone()
+        })
+        .can_exit_without_confirm());
         let mut exporting = SuspendedEditor {
             dirty: true,
             export_id: Some(7),
@@ -1749,7 +1975,10 @@ mod tests {
         std::fs::write(&made, b"new").unwrap();
         // The player keeps the original open during the swap.
         let media = Media::open(&clip).unwrap();
-        let ctrl = Mutex::new(Controller::new(config::Settings { running: false, ..Default::default() }));
+        let ctrl = Mutex::new(Controller::new(config::Settings {
+            running: false,
+            ..Default::default()
+        }));
         let original = test_entry(&clip, 77);
         let edited = test_entry(&made, 77);
         ctrl.lock().history = vec![original.clone()];
@@ -1757,8 +1986,15 @@ mod tests {
             replace_original(&ctrl, 77, opened, &edited, recycle)
         };
 
-        assert!(swap(&|_| Err(std::io::ErrorKind::PermissionDenied.into()), &media.identity).is_err());
-        let changed = ClipIdentity { size: 1, ..media.identity.clone() };
+        assert!(swap(
+            &|_| Err(std::io::ErrorKind::PermissionDenied.into()),
+            &media.identity
+        )
+        .is_err());
+        let changed = ClipIdentity {
+            size: 1,
+            ..media.identity.clone()
+        };
         assert!(swap(&|_| panic!("a changed file must stay"), &changed).is_err());
         assert_eq!(std::fs::read(&clip).unwrap(), b"original");
         assert_eq!(std::fs::read(&made).unwrap(), b"new");
@@ -1775,7 +2011,13 @@ mod tests {
         let mut suspended = player.into_suspended(false);
         suspended.show_replacement(entry, "Replaced".into());
         assert!(suspended.can_exit_without_confirm() && suspended.draft.is_none());
-        assert!(resolve_suspended_entry(&suspended.entry, &suspended.identity, &ctrl.lock().history, None).is_ok());
+        assert!(resolve_suspended_entry(
+            &suspended.entry,
+            &suspended.identity,
+            &ctrl.lock().history,
+            None
+        )
+        .is_ok());
     }
 
     #[test]
@@ -1794,7 +2036,11 @@ mod tests {
         // Queued save, pos, history, and final draft arrive before matching ack 2.
         tx.send(r#"save:{"start":1.0,"end":4.0}"#.into()).unwrap();
         tx.send("pos:2.75".into()).unwrap();
-        tx.send(r#"history:{"past":[{"edit":{"start":0}}],"future":[],"current":{"edit":{"start":1}}}"#.into()).unwrap();
+        tx.send(
+            r#"history:{"past":[{"edit":{"start":0}}],"future":[],"current":{"edit":{"start":1}}}"#
+                .into(),
+        )
+        .unwrap();
         tx.send(r#"draft:{"edit":{"start":1},"savedEdit":{"start":0},"dirty":true,"time":2.75,"exporting":{"start":1},"notice":"Saving…"}"#.into()).unwrap();
         tx.send("suspend_ack:2".into()).unwrap();
 
@@ -1844,10 +2090,7 @@ mod tests {
         assert_eq!(suspended.export_id, None);
         assert_eq!(suspended.pending_notice(), Some("Export blocked."));
         assert_eq!(
-            suspended
-                .draft
-                .as_ref()
-                .and_then(|d| d.get("exporting")),
+            suspended.draft.as_ref().and_then(|d| d.get("exporting")),
             Some(&Value::Null)
         );
     }
@@ -1920,9 +2163,13 @@ mod tests {
         hist_entry.favorite = true;
 
         // 1. Unchanged file syncs updated title/favorite.
-        let (resolved, changed) =
-            resolve_suspended_entry(&entry, &identity, std::slice::from_ref(&hist_entry), Some(&clips))
-                .unwrap();
+        let (resolved, changed) = resolve_suspended_entry(
+            &entry,
+            &identity,
+            std::slice::from_ref(&hist_entry),
+            Some(&clips),
+        )
+        .unwrap();
         assert!(!changed);
         assert_eq!(resolved.title, "Updated Title");
         assert!(resolved.favorite);
@@ -1931,9 +2178,13 @@ mod tests {
         let renamed = sub.join("clip_renamed.mp4");
         std::fs::rename(&original, &renamed).unwrap();
         std::fs::write(&original, b"WRONG REPLACEMENT FILE XXXX").unwrap();
-        let (resolved, changed) =
-            resolve_suspended_entry(&entry, &identity, std::slice::from_ref(&hist_entry), Some(&clips))
-                .unwrap();
+        let (resolved, changed) = resolve_suspended_entry(
+            &entry,
+            &identity,
+            std::slice::from_ref(&hist_entry),
+            Some(&clips),
+        )
+        .unwrap();
         assert!(changed);
         assert_eq!(Path::new(&resolved.file), renamed);
 
@@ -1941,25 +2192,39 @@ mod tests {
         let moved_out = outside.join("away.mp4");
         std::fs::rename(&renamed, &moved_out).unwrap();
         assert_eq!(
-            resolve_suspended_entry(&entry, &identity, std::slice::from_ref(&hist_entry), Some(&clips))
-                .unwrap_err(),
+            resolve_suspended_entry(
+                &entry,
+                &identity,
+                std::slice::from_ref(&hist_entry),
+                Some(&clips)
+            )
+            .unwrap_err(),
             RestoreFailure::Replaced
         );
 
         // 4. Remove replacement too -> Missing!
         std::fs::remove_file(&original).unwrap();
         assert_eq!(
-            resolve_suspended_entry(&entry, &identity, std::slice::from_ref(&hist_entry), Some(&clips))
-                .unwrap_err(),
+            resolve_suspended_entry(
+                &entry,
+                &identity,
+                std::slice::from_ref(&hist_entry),
+                Some(&clips)
+            )
+            .unwrap_err(),
             RestoreFailure::Missing
         );
 
         // 5. Return original into a different subfolder under clips -> Retry follows identity!
         let returned = clips.join("Returned.mp4");
         std::fs::rename(&moved_out, &returned).unwrap();
-        let (resolved, changed) =
-            resolve_suspended_entry(&entry, &identity, std::slice::from_ref(&hist_entry), Some(&clips))
-                .unwrap();
+        let (resolved, changed) = resolve_suspended_entry(
+            &entry,
+            &identity,
+            std::slice::from_ref(&hist_entry),
+            Some(&clips),
+        )
+        .unwrap();
         assert!(changed);
         assert_eq!(Path::new(&resolved.file), returned);
     }

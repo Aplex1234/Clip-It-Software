@@ -10,7 +10,11 @@ use std::path::PathBuf;
 /// Shorter buffers never touch the drive.
 pub(super) const START_SECS: f64 = 60.0;
 const RECENT_SECS: f64 = 30.0;
-const BLOCK: usize = if cfg!(test) { 512 * 1024 } else { 4 * 1024 * 1024 };
+const BLOCK: usize = if cfg!(test) {
+    512 * 1024
+} else {
+    4 * 1024 * 1024
+};
 const PAGE: usize = 4096;
 const KEEP_FREE: u64 = 4 * 1024 * 1024 * 1024;
 const NO_BUFFERING: u32 = 0x2000_0000;
@@ -20,7 +24,12 @@ const NOT_INDEXED: u32 = 0x2000;
 /// Local, so it never syncs with a roaming profile or a cloud-backed clips folder.
 pub(crate) fn folder() -> Option<PathBuf> {
     let name = crate::core::version::data_dir().file_name()?.to_owned();
-    Some(directories::BaseDirs::new()?.data_local_dir().join(name).join("replay-buffer"))
+    Some(
+        directories::BaseDirs::new()?
+            .data_local_dir()
+            .join(name)
+            .join("replay-buffer"),
+    )
 }
 
 /// Windows deletes the file when it closes. Only a power cut can leave one behind.
@@ -45,7 +54,9 @@ fn new_buffer() -> Vec<Page> {
 }
 
 fn as_bytes(buffer: &mut [Page]) -> &mut [u8] {
-    unsafe { std::slice::from_raw_parts_mut(buffer.as_mut_ptr().cast(), std::mem::size_of_val(buffer)) }
+    unsafe {
+        std::slice::from_raw_parts_mut(buffer.as_mut_ptr().cast(), std::mem::size_of_val(buffer))
+    }
 }
 
 #[derive(Debug)]
@@ -60,7 +71,9 @@ impl Drop for SpillFile {
     fn drop(&mut self) {
         // Closing also deletes the file, which must never hold up recording.
         let file = unsafe { ManuallyDrop::take(&mut self.file) };
-        let _ = std::thread::Builder::new().name("replay-buffer-close".into()).spawn(move || drop(file));
+        let _ = std::thread::Builder::new()
+            .name("replay-buffer-close".into())
+            .spawn(move || drop(file));
     }
 }
 
@@ -69,7 +82,11 @@ impl SpillFile {
         fs::create_dir_all(folder)?;
         sweep(folder);
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let name = format!("replay-{}-{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        let name = format!(
+            "replay-{}-{}.tmp",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
         // Skipping the Windows file cache keeps the video from simply moving to other memory.
         let file = fs::OpenOptions::new()
             .read(true)
@@ -79,7 +96,11 @@ impl SpillFile {
             .attributes(NOT_INDEXED)
             .custom_flags(NO_BUFFERING | DELETE_ON_CLOSE)
             .open(folder.join(name))?;
-        Ok(Arc::new(Self { file: ManuallyDrop::new(file), folder: folder.to_owned(), slots: Mutex::default() }))
+        Ok(Arc::new(Self {
+            file: ManuallyDrop::new(file),
+            folder: folder.to_owned(),
+            slots: Mutex::default(),
+        }))
     }
 
     fn store(self: &Arc<Self>, batch: &[Arc<Vec<u8>>], buffer: &mut [Page]) -> Result<Arc<Block>> {
@@ -103,7 +124,11 @@ impl SpillFile {
             len += data.len();
         }
         // Dropping the block frees its slot, on a failed write too.
-        let block = Arc::new(Block { file: Arc::clone(self), slot, len: len.next_multiple_of(PAGE) });
+        let block = Arc::new(Block {
+            file: Arc::clone(self),
+            slot,
+            len: len.next_multiple_of(PAGE),
+        });
         let written = self.file.seek_write(&bytes[..block.len], block.at())?;
         anyhow::ensure!(written == block.len, "the drive is full");
         Ok(block)
@@ -134,7 +159,11 @@ impl Drop for Block {
 #[derive(Debug, Clone)]
 pub(super) enum PacketData {
     Ram(Arc<Vec<u8>>),
-    Drive { block: Arc<Block>, offset: u32, len: u32 },
+    Drive {
+        block: Arc<Block>,
+        offset: u32,
+        len: u32,
+    },
 }
 
 impl From<Vec<u8>> for PacketData {
@@ -180,9 +209,15 @@ impl Reader {
         let bytes = as_bytes(&mut self.buffer);
         if !self.block.as_ref().is_some_and(|b| Arc::ptr_eq(b, block)) {
             self.block = None;
-            let read = block.file.file.seek_read(&mut bytes[..block.len], block.at())
+            let read = block
+                .file
+                .file
+                .seek_read(&mut bytes[..block.len], block.at())
                 .context("Couldn't read the replay buffer from the drive")?;
-            anyhow::ensure!(read == block.len, "The replay buffer on the drive is incomplete");
+            anyhow::ensure!(
+                read == block.len,
+                "The replay buffer on the drive is incomplete"
+            );
             self.block = Some(Arc::clone(block));
         }
         Ok(&bytes[offset..offset + len])
@@ -204,24 +239,31 @@ impl Spill {
     fn start(folder: PathBuf) -> Result<Self> {
         let (batches, work) = unbounded::<Batch>();
         let (done, stored) = unbounded();
-        std::thread::Builder::new().name("replay-buffer".into()).spawn(move || {
-            let mut open: Option<(Arc<SpillFile>, Vec<Page>)> = None;
-            while let Ok(batch) = work.recv() {
-                let result = match &mut open {
-                    Some((file, buffer)) => file.store(&batch, buffer),
-                    None => SpillFile::create(&folder).and_then(|file| {
-                        let (file, buffer) = open.insert((file, new_buffer()));
-                        file.store(&batch, buffer)
-                    }),
-                };
-                drop(batch);
-                let failed = result.is_err();
-                if done.send(result).is_err() || failed {
-                    break;
+        std::thread::Builder::new()
+            .name("replay-buffer".into())
+            .spawn(move || {
+                let mut open: Option<(Arc<SpillFile>, Vec<Page>)> = None;
+                while let Ok(batch) = work.recv() {
+                    let result = match &mut open {
+                        Some((file, buffer)) => file.store(&batch, buffer),
+                        None => SpillFile::create(&folder).and_then(|file| {
+                            let (file, buffer) = open.insert((file, new_buffer()));
+                            file.store(&batch, buffer)
+                        }),
+                    };
+                    drop(batch);
+                    let failed = result.is_err();
+                    if done.send(result).is_err() || failed {
+                        break;
+                    }
                 }
-            }
-        })?;
-        Ok(Self { batches, stored, writing: None, next_seq: 0 })
+            })?;
+        Ok(Self {
+            batches,
+            stored,
+            writing: None,
+            next_seq: 0,
+        })
     }
 }
 
@@ -251,11 +293,17 @@ impl VideoRingBuffer {
         if self.spill_failed {
             return;
         }
-        let (Some(folder), Some(newest)) = (&self.spill_folder, self.packets.back().map(|p| p.pts_secs)) else {
+        let (Some(folder), Some(newest)) =
+            (&self.spill_folder, self.packets.back().map(|p| p.pts_secs))
+        else {
             return;
         };
         if self.spill.is_none() {
-            if self.packets.front().is_none_or(|p| newest - p.pts_secs <= START_SECS) {
+            if self
+                .packets
+                .front()
+                .is_none_or(|p| newest - p.pts_secs <= START_SECS)
+            {
                 return;
             }
             match Spill::start(folder.clone()) {
@@ -299,14 +347,24 @@ impl VideoRingBuffer {
     }
 
     fn finish_spill(&mut self, block: Arc<Block>) {
-        let Some((first, batch)) = self.spill.as_mut().and_then(|s| s.writing.take()) else { return };
+        let Some((first, batch)) = self.spill.as_mut().and_then(|s| s.writing.take()) else {
+            return;
+        };
         let mut offset = 0;
         for (seq, data) in (first..).zip(batch) {
             let len = data.len() as u32;
             // Old video can leave the buffer while it is being written.
-            let packet = seq.checked_sub(self.head_seq).and_then(|i| self.packets.get_mut(i as usize));
-            if let Some(packet) = packet.filter(|p| matches!(&p.data, PacketData::Ram(d) if Arc::ptr_eq(d, &data))) {
-                packet.data = PacketData::Drive { block: Arc::clone(&block), offset, len };
+            let packet = seq
+                .checked_sub(self.head_seq)
+                .and_then(|i| self.packets.get_mut(i as usize));
+            if let Some(packet) =
+                packet.filter(|p| matches!(&p.data, PacketData::Ram(d) if Arc::ptr_eq(d, &data)))
+            {
+                packet.data = PacketData::Drive {
+                    block: Arc::clone(&block),
+                    offset,
+                    len,
+                };
                 self.drive_bytes += len as usize;
             }
             offset += len;
@@ -334,11 +392,21 @@ mod tests {
 
     fn noise(seed: u64, len: usize) -> Vec<u8> {
         let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
-        (0..len).map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x as u8 }).collect()
+        (0..len)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                x as u8
+            })
+            .collect()
     }
 
     fn ring(folder: &Path) -> (VideoRingBuffer, u64) {
-        let mut ring = VideoRingBuffer { spill_folder: Some(folder.to_owned()), ..Default::default() };
+        let mut ring = VideoRingBuffer {
+            spill_folder: Some(folder.to_owned()),
+            ..Default::default()
+        };
         let gen = ring.start_stream(VideoCodec::H264, 1280, 720, 4, 8_000_000, vec![], vec![]);
         (ring, gen)
     }
@@ -347,13 +415,20 @@ mod tests {
     fn record(ring: &mut VideoRingBuffer, gen: u64, seconds: Range<u64>, size: usize, keep: f64) {
         for second in seconds {
             for quarter in 0..4 {
-                ring.push(EncodedPacket {
-                    pts_secs: second as f64 + quarter as f64 * 0.25,
-                    duration_secs: 0.25,
-                    is_keyframe: quarter == 0,
-                    gen,
-                    data: noise(second * 4 + quarter, size + (second * 4 + quarter) as usize % 97).into(),
-                }, keep);
+                ring.push(
+                    EncodedPacket {
+                        pts_secs: second as f64 + quarter as f64 * 0.25,
+                        duration_secs: 0.25,
+                        is_keyframe: quarter == 0,
+                        gen,
+                        data: noise(
+                            second * 4 + quarter,
+                            size + (second * 4 + quarter) as usize % 97,
+                        )
+                        .into(),
+                    },
+                    keep,
+                );
             }
             while ring.spill.as_ref().is_some_and(|s| s.writing.is_some()) {
                 std::thread::sleep(Duration::from_millis(1));
@@ -366,7 +441,10 @@ mod tests {
         let mut reader = Reader::default();
         for p in packets {
             let n = (p.pts_secs * 4.).round() as u64;
-            assert!(reader.read(&p.data).unwrap() == noise(n, size + n as usize % 97), "packet {n}");
+            assert!(
+                reader.read(&p.data).unwrap() == noise(n, size + n as usize % 97),
+                "packet {n}"
+            );
         }
     }
 
@@ -377,7 +455,10 @@ mod tests {
     fn wait_until_empty(folder: &Path) {
         let since = Instant::now();
         while files(folder) > 0 {
-            assert!(since.elapsed() < Duration::from_secs(5), "the buffer file must delete itself");
+            assert!(
+                since.elapsed() < Duration::from_secs(5),
+                "the buffer file must delete itself"
+            );
             std::thread::sleep(Duration::from_millis(5));
         }
     }
@@ -387,13 +468,30 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (mut ring, gen) = ring(dir.path());
         record(&mut ring, gen, 0..60, 25_000, KEEP);
-        assert_eq!((ring.drive_bytes, files(dir.path())), (0, 0), "the first minute stays in memory");
+        assert_eq!(
+            (ring.drive_bytes, files(dir.path())),
+            (0, 0),
+            "the first minute stays in memory"
+        );
         record(&mut ring, gen, 60..120, 25_000, KEEP);
         assert_eq!(files(dir.path()), 1);
         let in_ram = ring.total_bytes - ring.drive_bytes;
-        assert!((30 * 100_000..30 * 100_000 + BLOCK + 200_000).contains(&in_ram), "{in_ram}");
-        assert!(ring.packets.iter().rev().take(119).all(|p| !p.data.on_drive()));
-        let on_drive: usize = ring.packets.iter().filter(|p| p.data.on_drive()).map(|p| p.data.len()).sum();
+        assert!(
+            (30 * 100_000..30 * 100_000 + BLOCK + 200_000).contains(&in_ram),
+            "{in_ram}"
+        );
+        assert!(ring
+            .packets
+            .iter()
+            .rev()
+            .take(119)
+            .all(|p| !p.data.on_drive()));
+        let on_drive: usize = ring
+            .packets
+            .iter()
+            .filter(|p| p.data.on_drive())
+            .map(|p| p.data.len())
+            .sum();
         assert_eq!(on_drive, ring.drive_bytes);
         let (_, all) = ring.snapshot_window(0., 120.).unwrap();
         assert_eq!(all.len(), 480);
@@ -416,10 +514,14 @@ mod tests {
         record(&mut ring, gen, 75..400, 25_000, keep);
         check(&clip, 25_000);
         check(&ring.snapshot_window(330., 400.).unwrap().1, 25_000);
-        let size = ring.packets.iter().find_map(|p| match &p.data {
-            PacketData::Drive { block, .. } => Some(block.file.slots.lock().1),
-            _ => None,
-        }).unwrap();
+        let size = ring
+            .packets
+            .iter()
+            .find_map(|p| match &p.data {
+                PacketData::Drive { block, .. } => Some(block.file.slots.lock().1),
+                _ => None,
+            })
+            .unwrap();
         assert!(size < 30, "blocks are reused: {size}");
         ring.start_stream(VideoCodec::H264, 1280, 720, 4, 8_000_000, vec![], vec![]);
         check(&clip, 25_000);
@@ -448,7 +550,11 @@ mod tests {
             let (mut ring, gen) = ring(dir.path());
             record(&mut ring, gen, 0..100, 25_000, KEEP);
             assert!(ring.drive_bytes > 0);
-            let keep = if shorten { 60. + VIDEO_BUFFER_MARGIN } else { KEEP };
+            let keep = if shorten {
+                60. + VIDEO_BUFFER_MARGIN
+            } else {
+                KEEP
+            };
             if !shorten {
                 ring.spill_folder = None;
             }
@@ -500,9 +606,23 @@ mod tests {
         // A writer that never answers.
         let (batches, _work) = unbounded();
         let (_done, stored) = unbounded();
-        ring.spill = Some(Spill { batches, stored, writing: Some((0, vec![])), next_seq: 0 });
+        ring.spill = Some(Spill {
+            batches,
+            stored,
+            writing: Some((0, vec![])),
+            next_seq: 0,
+        });
         for second in 60..200 {
-            ring.push(EncodedPacket { pts_secs: second as f64, duration_secs: 1., is_keyframe: true, gen, data: noise(second * 4, 1000).into() }, KEEP);
+            ring.push(
+                EncodedPacket {
+                    pts_secs: second as f64,
+                    duration_secs: 1.,
+                    is_keyframe: true,
+                    gen,
+                    data: noise(second * 4, 1000).into(),
+                },
+                KEEP,
+            );
         }
         assert!(ring.drive_bytes == 0 && !ring.spill_failed);
         assert_eq!(ring.packets.len(), 380);
@@ -514,13 +634,26 @@ mod tests {
         let (mut ring, gen) = ring(dir.path());
         for second in 0..120u64 {
             let size = if second == 20 { BLOCK + 1 } else { 125_000 };
-            ring.push(EncodedPacket { pts_secs: second as f64, duration_secs: 1., is_keyframe: true, gen, data: noise(second, size).into() }, KEEP);
+            ring.push(
+                EncodedPacket {
+                    pts_secs: second as f64,
+                    duration_secs: 1.,
+                    is_keyframe: true,
+                    gen,
+                    data: noise(second, size).into(),
+                },
+                KEEP,
+            );
             while ring.spill.as_ref().is_some_and(|s| s.writing.is_some()) {
                 std::thread::sleep(Duration::from_millis(1));
                 ring.spill_older(KEEP, false);
             }
         }
-        assert!(!ring.packets[20].data.on_drive() && ring.packets[19].data.on_drive() && ring.packets[21].data.on_drive());
+        assert!(
+            !ring.packets[20].data.on_drive()
+                && ring.packets[19].data.on_drive()
+                && ring.packets[21].data.on_drive()
+        );
         let mut reader = Reader::default();
         for (i, p) in ring.packets.iter().enumerate() {
             assert!(reader.read(&p.data).unwrap() == noise(i as u64, p.data.len()));
@@ -535,7 +668,11 @@ mod tests {
         }
         let open = SpillFile::create(dir.path()).unwrap();
         sweep(dir.path());
-        assert_eq!(files(dir.path()), 3, "the old one is gone, the open one is still in use");
+        assert_eq!(
+            files(dir.path()),
+            3,
+            "the old one is gone, the open one is still in use"
+        );
         drop(open);
         let since = Instant::now();
         while files(dir.path()) != 2 {

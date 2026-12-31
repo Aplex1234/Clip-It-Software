@@ -46,7 +46,9 @@ fn a_crash_in_one_pass_does_not_end_the_loop() {
     run_guarded(
         || {
             pass += 1;
-            if matches!(pass, 2 | 3 | 5) { panic!("test crash") }
+            if matches!(pass, 2 | 3 | 5) {
+                panic!("test crash")
+            }
             pass == 7
         },
         |n| seen.push(n),
@@ -126,7 +128,13 @@ const EMBEDDED_ICON_PNG: &[u8] = include_bytes!("../assets/icon-dev.png");
 const EMBEDDED_ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
 
 fn load_window_icon() -> Option<egui::IconData> {
-    let icon_rel = if version::PREVIEW { "assets/icon-preview.png" } else if version::DEV_BUILD { "assets/icon-dev.png" } else { "assets/icon.png" };
+    let icon_rel = if version::PREVIEW {
+        "assets/icon-preview.png"
+    } else if version::DEV_BUILD {
+        "assets/icon-dev.png"
+    } else {
+        "assets/icon.png"
+    };
     let path = version::resource(icon_rel);
     let img = image::open(&path)
         .or_else(|_| image::load_from_memory(EMBEDDED_ICON_PNG))
@@ -232,17 +240,30 @@ fn check_package() -> anyhow::Result<()> {
             )?);
         } else {
             // Same decoder and boosting path as live listening.
-            let voice = core::sherpa::OnlineRecognizer::streaming_transducer(&tokens, &enc, &dec, &join, 1, true)?;
+            let voice = core::sherpa::OnlineRecognizer::streaming_transducer(
+                &tokens, &enc, &dec, &join, 1, true,
+            )?;
             let words = core::voice::load_token_set(&tokens);
-            drop(voice.create_stream_with_hotwords(&core::voice::encode_asr_hotwords(&["clip that".into()], &words))?);
+            drop(
+                voice.create_stream_with_hotwords(&core::voice::encode_asr_hotwords(
+                    &["clip that".into()],
+                    &words,
+                ))?,
+            );
         }
     }
     Ok(())
 }
 
 fn main() {
-    if std::env::args_os().nth(1).is_some_and(|a| a == "--check-package") {
-        if let Err(err) = check_package() { eprintln!("{err:#}"); std::process::exit(1); }
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == "--check-package")
+    {
+        if let Err(err) = check_package() {
+            eprintln!("{err:#}");
+            std::process::exit(1);
+        }
         return;
     }
     #[cfg(debug_assertions)]
@@ -289,22 +310,29 @@ fn main() {
     log::info!("{} {} (Rust) starting", version::APP_NAME, version::VERSION);
     let (settings, loaded_existing) = config::load();
     let first_run = !loaded_existing;
-    ui::theme::set_fresh(settings.new_look);
+    ui::theme::set_fresh(true);
     if version::ALLOW_RELEASE_UPDATES && version::is_packaged() {
         winutil::migrate_startup();
     }
 
-    let show_setup = first_run || !settings.setup_done
+    let show_setup = first_run
+        || !settings.setup_done
         || (version::LOCAL_TEST && std::env::args_os().any(|a| a == "--show-setup"));
     let start_minimized_arg = std::env::args_os().any(|a| a == "--minimized")
         || (version::STORE && core::store::launched_at_sign_in());
     let timed_test = version::LOCAL_TEST && std::env::args_os().any(|a| a == "--five-minute-test");
-    let start_hidden = !timed_test && !restarted && !show_setup && file.is_none() && (start_minimized_arg || settings.start_minimized);
+    let start_hidden = !timed_test
+        && !restarted
+        && !show_setup
+        && file.is_none()
+        && (start_minimized_arg || settings.start_minimized);
 
     // Only a fresh process can install. Tray restores and relaunch IPC never get here.
     // The relaunch would forget a file to open, so that update waits for the next start.
     if core::updater::startup::installing()
-        || (!show_setup && file.is_none() && settings.install_on_startup()
+        || (!show_setup
+            && file.is_none()
+            && settings.install_on_startup()
             && core::updater::startup::apply_if_ready(start_hidden))
     {
         return;
@@ -315,7 +343,9 @@ fn main() {
         winutil::set_dpi_aware();
     }
     core::crashlog::begin_session();
-    let _ = std::thread::Builder::new().name("open-with".into()).spawn(winutil::register_open_with);
+    let _ = std::thread::Builder::new()
+        .name("open-with".into())
+        .spawn(winutil::register_open_with);
     let ctrl = Arc::new(Mutex::new(Controller::startup(settings)));
     let toast_action_tx = ctrl.lock().toast_action_tx.clone();
     let toast_overlay = ToastOverlay::start(toast_action_tx);
@@ -351,43 +381,52 @@ fn main() {
         std::thread::Builder::new()
             .name("tray-dispatch".to_string())
             .spawn(move || {
-                run_guarded(|| {
-                    let Ok(cmd) = tray_cmd_rx.recv() else { return true };
-                    if b.is_quitting() {
-                        return true;
-                    }
-                    if b.exit_pending() {
-                        // Choosing Quit again is how someone asks what is taking so long.
-                        if matches!(cmd, TrayCommand::OpenWindow | TrayCommand::Quit) {
-                            b.show_window();
+                run_guarded(
+                    || {
+                        let Ok(cmd) = tray_cmd_rx.recv() else {
+                            return true;
+                        };
+                        if b.is_quitting() {
+                            return true;
                         }
-                        return false;
-                    }
-                    match cmd {
-                        TrayCommand::OpenWindow => {
-                            b.show_window();
+                        if b.exit_pending() {
+                            // Choosing Quit again is how someone asks what is taking so long.
+                            if matches!(cmd, TrayCommand::OpenWindow | TrayCommand::Quit) {
+                                b.show_window();
+                            }
+                            return false;
                         }
-                        TrayCommand::StartRecording(desktop) => {
-                            let mut c = b.ctrl.lock();
-                            if build_tray_state(&c).desktop == desktop { c.start_manual(); }
+                        match cmd {
+                            TrayCommand::OpenWindow => {
+                                b.show_window();
+                            }
+                            TrayCommand::StartRecording(desktop) => {
+                                let mut c = b.ctrl.lock();
+                                if build_tray_state(&c).desktop == desktop {
+                                    c.start_manual();
+                                }
+                            }
+                            TrayCommand::StopRecording => b.ctrl.lock().stop_manual(),
+                            TrayCommand::TogglePause => {
+                                b.ctrl.lock().toggle_pause();
+                                b.sync_tray_now();
+                            }
+                            TrayCommand::TestToast => {
+                                b.try_test_notification();
+                            }
+                            TrayCommand::RestartToUpdate => {
+                                b.schedule_exit(ui::bridge::ExitAction::Restart);
+                            }
+                            TrayCommand::Quit => {
+                                b.schedule_exit(ui::bridge::ExitAction::Quit);
+                            }
                         }
-                        TrayCommand::StopRecording => b.ctrl.lock().stop_manual(),
-                        TrayCommand::TogglePause => {
-                            b.ctrl.lock().toggle_pause();
-                            b.sync_tray_now();
-                        }
-                        TrayCommand::TestToast => {
-                            b.try_test_notification();
-                        }
-                        TrayCommand::RestartToUpdate => {
-                            b.schedule_exit(ui::bridge::ExitAction::Restart);
-                        }
-                        TrayCommand::Quit => {
-                            b.schedule_exit(ui::bridge::ExitAction::Quit);
-                        }
-                    }
-                    false
-                }, |crashes| log::error!("The tray menu recovered from a crash ({crashes} in a row)"));
+                        false
+                    },
+                    |crashes| {
+                        log::error!("The tray menu recovered from a crash ({crashes} in a row)")
+                    },
+                );
             })
             .ok();
     }
@@ -402,96 +441,129 @@ fn main() {
                 let wait_paused = b.ctrl.lock().paused_waiter();
                 let mut draining = false;
                 let mut tray_timer = None::<std::time::Instant>;
-                let mut deadline = timed_test.then(|| std::time::Instant::now() + Duration::from_secs(300));
+                let mut deadline =
+                    timed_test.then(|| std::time::Instant::now() + Duration::from_secs(300));
                 let mut asked_to_close = false;
-                run_guarded(|| {
-                    if b.is_quitting() {
-                        return true;
-                    }
-                    if deadline.is_some_and(|end| std::time::Instant::now() >= end) {
-                        deadline = None;
-                        b.schedule_exit(ui::bridge::ExitAction::Quit);
-                    }
-                    let vis = b.is_visible();
-                    let (toast_update, tray_update, want_quit, idle, open_shot, restart, pressed) = {
-                        let mut c = b.ctrl.lock();
-                        let presses = c.hotkey_presses;
-                        if b.exit_pending() {
-                            if !draining && c.manual_exit_ready() {
-                                c.end_capture_session();
-                                draining = true;
+                run_guarded(
+                    || {
+                        if b.is_quitting() {
+                            return true;
+                        }
+                        if deadline.is_some_and(|end| std::time::Instant::now() >= end) {
+                            deadline = None;
+                            b.schedule_exit(ui::bridge::ExitAction::Quit);
+                        }
+                        let vis = b.is_visible();
+                        let (
+                            toast_update,
+                            tray_update,
+                            want_quit,
+                            idle,
+                            open_shot,
+                            restart,
+                            pressed,
+                        ) = {
+                            let mut c = b.ctrl.lock();
+                            let presses = c.hotkey_presses;
+                            if b.exit_pending() {
+                                if !draining && c.manual_exit_ready() {
+                                    c.end_capture_session();
+                                    draining = true;
+                                }
+                            } else {
+                                draining = false;
+                                c.tick(vis);
                             }
-                        } else {
-                            draining = false;
-                            c.tick(vis);
+
+                            let tu = if c.toast_dirty {
+                                c.toast_dirty = false;
+                                let s = c.snapshot_settings();
+                                Some((
+                                    c.visible_toast(),
+                                    s.monitor,
+                                    s.position.clone(),
+                                    s.popup_size.clone(),
+                                ))
+                            } else {
+                                None
+                            };
+
+                            let tru = if c.tray_dirty
+                                || tray_timer.is_some_and(|t| t.elapsed() >= Duration::from_secs(1))
+                            {
+                                c.tray_dirty = false;
+                                let state = build_tray_state(&c);
+                                tray_timer = state
+                                    .recording_label
+                                    .as_ref()
+                                    .map(|_| std::time::Instant::now());
+                                Some(state)
+                            } else {
+                                None
+                            };
+
+                            let restart = !draining && c.take_update_restart();
+                            (
+                                tu,
+                                tru,
+                                c.quit_requested,
+                                !vis && !draining && !restart && c.can_idle_in_tray(),
+                                c.open_screenshot.take(),
+                                restart,
+                                c.hotkey_presses != presses,
+                            )
+                        };
+
+                        if pressed && vis {
+                            b.repaint();
+                        }
+                        if let Some((toast, mon, pos, size)) = toast_update {
+                            b.toast.sync(toast, mon, &pos, &size);
+                        }
+                        if let Some(entry) = open_shot {
+                            *b.open_screenshot.lock() = Some(entry);
+                            b.show_window();
+                        }
+                        if let Some(ts) = tray_update {
+                            b.tray.update(ts);
+                        }
+                        if restart && !want_quit {
+                            b.schedule_exit(ui::bridge::ExitAction::Restart);
+                        }
+                        if want_quit || (draining && b.exit_ready()) {
+                            ipc_stop_bg.store(true, Ordering::SeqCst);
+                            b.request_quit();
+                            return true;
+                        }
+                        if !b.exit_pending() {
+                            asked_to_close = false;
+                        } else if !asked_to_close && b.is_hidden() && b.exit_slow() {
+                            // Quit from the tray has no window to show the choice in.
+                            asked_to_close = true;
+                            b.show_window();
                         }
 
-                        let tu = if c.toast_dirty {
-                            c.toast_dirty = false;
-                            let s = c.snapshot_settings();
-                            Some((c.visible_toast(), s.monitor, s.position.clone(), s.popup_size.clone()))
+                        if idle {
+                            wait_paused();
                         } else {
-                            None
-                        };
-
-                        let tru = if c.tray_dirty || tray_timer.is_some_and(|t| t.elapsed() >= Duration::from_secs(1)) {
-                            c.tray_dirty = false;
-                            let state = build_tray_state(&c);
-                            tray_timer = state.recording_label.as_ref().map(|_| std::time::Instant::now());
-                            Some(state)
-                        } else {
-                            None
-                        };
-
-                        let restart = !draining && c.take_update_restart();
-                        (tu, tru, c.quit_requested, !vis && !draining && !restart && c.can_idle_in_tray(), c.open_screenshot.take(), restart, c.hotkey_presses != presses)
-                    };
-
-                    if pressed && vis {
-                        b.repaint();
-                    }
-                    if let Some((toast, mon, pos, size)) = toast_update {
-                        b.toast.sync(toast, mon, &pos, &size);
-                    }
-                    if let Some(entry) = open_shot {
-                        *b.open_screenshot.lock() = Some(entry);
-                        b.show_window();
-                    }
-                    if let Some(ts) = tray_update {
-                        b.tray.update(ts);
-                    }
-                    if restart && !want_quit {
-                        b.schedule_exit(ui::bridge::ExitAction::Restart);
-                    }
-                    if want_quit || (draining && b.exit_ready()) {
-                        ipc_stop_bg.store(true, Ordering::SeqCst);
-                        b.request_quit();
-                        return true;
-                    }
-                    if !b.exit_pending() {
-                        asked_to_close = false;
-                    } else if !asked_to_close && b.is_hidden() && b.exit_slow() {
-                        // Quit from the tray has no window to show the choice in.
-                        asked_to_close = true;
-                        b.show_window();
-                    }
-
-                    if idle {
-                        wait_paused();
-                    } else {
-                        std::thread::sleep(Duration::from_millis(50));
-                    }
-                    false
-                }, |crashes| {
-                    log::error!("The main loop recovered from a crash ({crashes} in a row)");
-                    std::thread::sleep(Duration::from_millis(250 * u64::from(crashes.min(20))));
-                    if crashes == 5 {
-                        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            b.ctrl.lock().show_info("Clip it! hit a problem", "Restart it if clips stop saving");
-                            b.sync_toast_now();
-                        }));
-                    }
-                });
+                            std::thread::sleep(Duration::from_millis(50));
+                        }
+                        false
+                    },
+                    |crashes| {
+                        log::error!("The main loop recovered from a crash ({crashes} in a row)");
+                        std::thread::sleep(Duration::from_millis(250 * u64::from(crashes.min(20))));
+                        if crashes == 5 {
+                            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                b.ctrl.lock().show_info(
+                                    "Clip it! hit a problem",
+                                    "Restart it if clips stop saving",
+                                );
+                                b.sync_toast_now();
+                            }));
+                        }
+                    },
+                );
             })
             .ok()
     };
@@ -535,7 +607,14 @@ fn main() {
         );
         if let Err(e) = result {
             open_failed = !window_ready.load(Ordering::SeqCst);
-            log::error!("The window {}: {e}", if open_failed { "couldn't open" } else { "stopped" });
+            log::error!(
+                "The window {}: {e}",
+                if open_failed {
+                    "couldn't open"
+                } else {
+                    "stopped"
+                }
+            );
         }
     }
 

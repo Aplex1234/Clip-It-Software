@@ -242,19 +242,35 @@ mod tests {
             ((200., 150.), (190., 180.), (200., 100.), (600., 360.)),
             ((300., 75.), (250., 75.), (200., 100.), (500., 300.)),
         ] {
-            let mut crop = Crop { rect: start, drag: None };
+            let mut crop = Crop {
+                rect: start,
+                drag: None,
+            };
             drag(&mut crop, from.into(), to.into());
-            assert_eq!(crop.rect, Rect::from_min_max(min.into(), max.into()), "from {from:?}");
+            assert_eq!(
+                crop.rect,
+                Rect::from_min_max(min.into(), max.into()),
+                "from {from:?}"
+            );
         }
     }
 
     #[test]
     fn corners_and_moving_still_work() {
         let start = Rect::from_min_max(Pos2::new(200., 100.), Pos2::new(600., 300.));
-        let mut crop = Crop { rect: start, drag: None };
+        let mut crop = Crop {
+            rect: start,
+            drag: None,
+        };
         drag(&mut crop, Pos2::new(100., 50.), Pos2::new(50., 25.));
-        assert_eq!(crop.rect, Rect::from_min_max(Pos2::new(100., 50.), start.max));
-        let mut crop = Crop { rect: start, drag: None };
+        assert_eq!(
+            crop.rect,
+            Rect::from_min_max(Pos2::new(100., 50.), start.max)
+        );
+        let mut crop = Crop {
+            rect: start,
+            drag: None,
+        };
         drag(&mut crop, Pos2::new(200., 100.), Pos2::new(220., 110.));
         assert_eq!(crop.rect, start.translate(Vec2::new(40., 20.)));
     }

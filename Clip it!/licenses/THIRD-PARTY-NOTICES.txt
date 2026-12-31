@@ -48,6 +48,11 @@ AI MODELS (models folder)
                                See models\voxnexus\LICENSE and models\voxnexus\NOTICE.
                                Companies that make commercial use of this model must
                                register first: https://voxnexus.ai/community-license/register
+  Parakeet TDT 0.6B Ultra      Optional on-demand offline subtitle model (downloaded only
+  (downloaded on demand)       when requested by the user). Derived from NVIDIA
+                               parakeet-tdt-0.6b-v3 and post-trained by Moondream,
+                               quantized for sherpa-onnx. CC BY 4.0.
+                               https://creativecommons.org/licenses/by/4.0/
 
 FONT (setup guide)
   Manrope                      Copyright 2018 The Manrope Project Authors.

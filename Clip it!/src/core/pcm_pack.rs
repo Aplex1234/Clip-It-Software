@@ -108,7 +108,10 @@ fn predict(order: usize, last: [i32; MAX_ORDER]) -> i32 {
         0 => 0,
         1 => last[0],
         2 => last[0].wrapping_mul(2).wrapping_sub(last[1]),
-        _ => last[0].wrapping_sub(last[1]).wrapping_mul(3).wrapping_add(last[2]),
+        _ => last[0]
+            .wrapping_sub(last[1])
+            .wrapping_mul(3)
+            .wrapping_add(last[2]),
     }
 }
 
@@ -156,8 +159,15 @@ fn write_channel(w: &mut Writer, samples: &[i32], order: usize) {
         }
         let errors = &errors[..block.len()];
         let guess = (sum / block.len() as u64).max(1).ilog2();
-        let size = |k: u32| errors.iter().map(|&e| (e >> k) as u64 + 1 + k as u64).sum::<u64>();
-        let k = (guess.saturating_sub(1)..=guess + 1).min_by_key(|&k| size(k)).unwrap();
+        let size = |k: u32| {
+            errors
+                .iter()
+                .map(|&e| (e >> k) as u64 + 1 + k as u64)
+                .sum::<u64>()
+        };
+        let k = (guess.saturating_sub(1)..=guess + 1)
+            .min_by_key(|&k| size(k))
+            .unwrap();
         w.put(k, 5);
         for &e in errors {
             w.put_rice(e, k);
@@ -175,7 +185,11 @@ fn read_channel(r: &mut Reader, frames: usize, emit: impl FnMut(usize, i32)) {
     }
 }
 
-fn read_samples<const ORDER: usize>(r: &mut Reader, frames: usize, mut emit: impl FnMut(usize, i32)) {
+fn read_samples<const ORDER: usize>(
+    r: &mut Reader,
+    frames: usize,
+    mut emit: impl FnMut(usize, i32),
+) {
     let start = ORDER.min(frames);
     let mut last = [0i32; MAX_ORDER];
     for i in 0..start {
@@ -199,7 +213,11 @@ fn read_samples<const ORDER: usize>(r: &mut Reader, frames: usize, mut emit: imp
 
 /// Pack interleaved mono or stereo samples. `None` when packing would not make them smaller.
 pub(super) fn pack(pcm: &[i16], channels: usize) -> Option<Vec<u8>> {
-    let mut w = Writer { out: Vec::with_capacity(pcm.len()), acc: 0, n: 0 };
+    let mut w = Writer {
+        out: Vec::with_capacity(pcm.len()),
+        acc: 0,
+        n: 0,
+    };
     let mut a: Vec<i32> = pcm.iter().step_by(channels).map(|&s| s as i32).collect();
     if channels == 1 {
         let (order, _) = best_order(&a);
@@ -226,10 +244,21 @@ pub(super) fn pack(pcm: &[i16], channels: usize) -> Option<Vec<u8>> {
 }
 
 /// Exact inverse of [`pack`]. `out` is overwritten; `scratch` only avoids repeated allocations.
-pub(super) fn unpack(data: &[u8], frames: usize, channels: usize, out: &mut Vec<i16>, scratch: &mut Vec<i32>) {
+pub(super) fn unpack(
+    data: &[u8],
+    frames: usize,
+    channels: usize,
+    out: &mut Vec<i16>,
+    scratch: &mut Vec<i32>,
+) {
     out.clear();
     out.resize(frames * channels, 0);
-    let mut r = Reader { data, pos: 0, acc: 0, n: 0 };
+    let mut r = Reader {
+        data,
+        pos: 0,
+        acc: 0,
+        n: 0,
+    };
     if channels == 1 {
         read_channel(&mut r, frames, |i, x| out[i] = x as i16);
         return;
@@ -269,7 +298,13 @@ mod tests {
         let packed = pack(pcm, channels)?;
         assert!(packed.len() < pcm.len() * 2);
         let (mut out, mut scratch) = (vec![7; 5], vec![9; 5]);
-        unpack(&packed, pcm.len() / channels, channels, &mut out, &mut scratch);
+        unpack(
+            &packed,
+            pcm.len() / channels,
+            channels,
+            &mut out,
+            &mut scratch,
+        );
         assert!(out == pcm, "{channels} channels, {} samples", pcm.len());
         Some(packed.len())
     }
@@ -284,8 +319,24 @@ mod tests {
                 check(&vec![i16::MIN; n], channels);
                 check(&vec![i16::MAX; n], channels);
                 // Largest possible jumps, opposite in each ear.
-                check(&(0..n).map(|i| if i % 2 == 0 { i16::MIN } else { i16::MAX }).collect::<Vec<_>>(), channels);
-                check(&(0..n).map(|i| if (i / channels + i % channels) % 2 == 0 { i16::MIN } else { i16::MAX }).collect::<Vec<_>>(), channels);
+                check(
+                    &(0..n)
+                        .map(|i| if i % 2 == 0 { i16::MIN } else { i16::MAX })
+                        .collect::<Vec<_>>(),
+                    channels,
+                );
+                check(
+                    &(0..n)
+                        .map(|i| {
+                            if (i / channels + i % channels) % 2 == 0 {
+                                i16::MIN
+                            } else {
+                                i16::MAX
+                            }
+                        })
+                        .collect::<Vec<_>>(),
+                    channels,
+                );
                 // One loud click in silence, at every kind of position.
                 for at in [0, n / 3, n - 1] {
                     let mut click = vec![0; n];
@@ -293,12 +344,17 @@ mod tests {
                     check(&click, channels);
                 }
                 for bits in 1..=16 {
-                    let noise: Vec<i16> = (0..n).map(|_| ((rng.next() as i32) >> (32 - bits)) as i16).collect();
+                    let noise: Vec<i16> = (0..n)
+                        .map(|_| ((rng.next() as i32) >> (32 - bits)) as i16)
+                        .collect();
                     check(&noise, channels);
                 }
                 for amp in [3.0, 900.0, 32767.0] {
                     let tone: Vec<i16> = (0..n)
-                        .map(|i| (((i / channels) as f32 * 0.03 + (i % channels) as f32).sin() * amp) as i16)
+                        .map(|i| {
+                            (((i / channels) as f32 * 0.03 + (i % channels) as f32).sin() * amp)
+                                as i16
+                        })
                         .collect();
                     check(&tone, channels);
                 }
@@ -340,7 +396,10 @@ mod tests {
         let doubled: Vec<i16> = voice.iter().flat_map(|&s| [s, s]).collect();
         let (one, two) = (check(&voice, 1).unwrap(), check(&doubled, 2).unwrap());
         assert!(one < 2400 * 2 * 6 / 10, "{one}");
-        assert!(two < one + 32, "the second copy of the same mic should cost almost nothing");
+        assert!(
+            two < one + 32,
+            "the second copy of the same mic should cost almost nothing"
+        );
         let noise: Vec<i16> = (0..4800).map(|_| rng.next() as i16).collect();
         assert!(pack(&noise, 2).is_none());
     }
@@ -362,14 +421,31 @@ mod tests {
         let mut rng = Rng(8);
         for amp in [30.0f32, 3000.0] {
             let pcm: Vec<i16> = (0..4800)
-                .map(|i| (((i / 2) as f32 * 0.05).sin() * amp * 4.0 + (rng.next() % 1000) as f32 * amp / 1000.0) as i16)
+                .map(|i| {
+                    (((i / 2) as f32 * 0.05).sin() * amp * 4.0
+                        + (rng.next() % 1000) as f32 * amp / 1000.0) as i16
+                })
                 .collect();
             let t = std::time::Instant::now();
-            for _ in 0..1200 { std::hint::black_box(pack(&pcm, 2)); }
+            for _ in 0..1200 {
+                std::hint::black_box(pack(&pcm, 2));
+            }
             let (packing, packed) = (t.elapsed(), pack(&pcm, 2).unwrap());
             let (mut out, mut scratch, t) = (Vec::new(), Vec::new(), std::time::Instant::now());
-            for _ in 0..1200 { unpack(std::hint::black_box(&packed), 2400, 2, &mut out, &mut scratch); }
-            println!("one minute of stereo: pack {packing:?}, unpack {:?}, {}% of the size", t.elapsed(), packed.len() * 100 / 9600);
+            for _ in 0..1200 {
+                unpack(
+                    std::hint::black_box(&packed),
+                    2400,
+                    2,
+                    &mut out,
+                    &mut scratch,
+                );
+            }
+            println!(
+                "one minute of stereo: pack {packing:?}, unpack {:?}, {}% of the size",
+                t.elapsed(),
+                packed.len() * 100 / 9600
+            );
         }
     }
 }

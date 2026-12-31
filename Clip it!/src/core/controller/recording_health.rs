@@ -9,7 +9,7 @@ struct Incidents {
 }
 
 impl Incidents {
-    fn record(&mut self, now: Instant, count: u32) {
+    pub(super) fn record(&mut self, now: Instant, count: u32) {
         self.total += u64::from(count);
         for _ in 0..count.min(3) {
             self.recent.rotate_left(1);
@@ -17,7 +17,7 @@ impl Incidents {
         }
     }
 
-    fn repeating(&self, now: Instant) -> bool {
+    pub(super) fn repeating(&self, now: Instant) -> bool {
         self.recent[0].is_some_and(|at| now.duration_since(at) < Duration::from_secs(300))
     }
 }
@@ -65,7 +65,10 @@ impl Controller {
             return;
         }
 
-        let recorder = self.manual.as_ref().map_or(&self.video_recorder, |session| &session.video);
+        let recorder = self
+            .manual
+            .as_ref()
+            .map_or(&self.video_recorder, |session| &session.video);
         if self.protected_block.is_some() || recorder.capture_block().is_some() {
             m.bad_video_checks = 0;
             return;
@@ -94,21 +97,26 @@ impl Controller {
     /// Nothing can record while a pinned display is unplugged, and game-only mode looks idle
     /// because no game is on that display. Say so once instead of leaving Home to explain it.
     pub(super) fn check_display(&mut self, slept: bool, s: &Settings) {
-        let missing = !slept && s.running && s.use_video_mode() && !s.video_display_id.is_empty()
+        let missing = !slept
+            && s.running
+            && s.use_video_mode()
+            && !s.video_display_id.is_empty()
             && super::capture_monitor(s).is_none();
         let checks = &mut self.recording_health.missing_display_checks;
         *checks = if missing { checks.saturating_add(1) } else { 0 };
         // Two checks in a row ignore displays that blink during sleep or a mode change.
         if *checks == 2 {
             log::warn!("Recording check: chosen capture display is disconnected");
-            self.show_or_defer_info("Not recording: display disconnected",
-                "Reconnect it or choose another in Video settings");
+            self.show_or_defer_info(
+                "Not recording: display disconnected",
+                "Reconnect it or choose another in Video settings",
+            );
         }
     }
 }
 
 impl Monitor {
-    fn check_space(&mut self, now: Instant, s: &Settings) {
+    pub(super) fn check_space(&mut self, now: Instant, s: &Settings) {
         // Never scan the library or block the controller on a slow drive.
         if let Some(job) = &self.disk_job {
             if !job.is_finished() {
@@ -165,7 +173,7 @@ impl Monitor {
         if self.audio.repeating(now) {
             warn(
                 "audio_restarts",
-                if super::version::STORE {
+                if crate::core::version::STORE {
                     "Audio recording has restarted several times. Check your audio devices and allow the microphone for Clip it! in Windows Settings."
                 } else {
                     "Audio recording has restarted several times. Check your audio devices."
@@ -203,7 +211,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn warnings_are_quiet_until_persistent_or_recurring() {
+    pub(super) fn warnings_are_quiet_until_persistent_or_recurring() {
         let now = Instant::now();
         let s = Settings::default();
         let mut m = Monitor::default();
@@ -229,7 +237,7 @@ mod tests {
     }
 
     #[test]
-    fn space_warning_applies_only_to_the_checked_folder() {
+    pub(super) fn space_warning_applies_only_to_the_checked_folder() {
         let mut s = Settings {
             audio_clips_folder: "first".into(),
             ..Settings::default()

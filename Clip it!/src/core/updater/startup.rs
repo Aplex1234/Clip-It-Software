@@ -32,8 +32,8 @@ pub fn signal_healthy_startup() {
     };
     let path = PathBuf::from(path);
     let tmp = path.with_extension("tmp");
-    let result = fs::write(&tmp, version::VERSION)
-        .and_then(|_| winutil::replace_file_atomic(&tmp, &path));
+    let result =
+        fs::write(&tmp, version::VERSION).and_then(|_| winutil::replace_file_atomic(&tmp, &path));
     if let Err(err) = result {
         let _ = fs::remove_file(&tmp);
         log::warn!("Couldn't write startup health confirmation: {err}");
@@ -235,6 +235,9 @@ pub(crate) fn forget_pending(version: &str) {
 }
 
 pub fn apply_if_ready(hidden: bool) -> bool {
+    if version::is_portable() {
+        return false;
+    }
     let dir = staging_dir();
     let pending = dir.join(PENDING);
     if !pending.is_file() || !version::is_packaged() || !Updater::supported() {
@@ -260,7 +263,11 @@ pub fn apply_if_ready(hidden: bool) -> bool {
         validate_asset_url(&info.url, &feed)?;
         if let Some(newer) = replacement_for(&feed, &info.version, info.is_installer, false) {
             // The normal startup check downloads the latest in the background.
-            log::info!("Skipping v{} at startup in favor of v{}", info.version, newer.version);
+            log::info!(
+                "Skipping v{} at startup in favor of v{}",
+                info.version,
+                newer.version
+            );
             forget_pending(&info.version);
             return Ok(false);
         }
@@ -431,31 +438,46 @@ mod tests {
         use super::super::tests::{compile_fixture_exe, wait_for_file};
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
-        let target = compile_fixture_exe(dir, "old", r#"
+        let target = compile_fixture_exe(
+            dir,
+            "old",
+            r#"
             fn main() { std::fs::write("restarted.txt", "ok").unwrap(); }
-        "#);
+        "#,
+        );
         let hash = compute_sha256(&target).unwrap();
         let model = dir.join("models").join("fixture");
         fs::create_dir(dir.join("models")).unwrap();
         fs::write(&model, "original").unwrap();
-        let setup = compile_fixture_exe(dir, "failed_setup", r#"
+        let setup = compile_fixture_exe(
+            dir,
+            "failed_setup",
+            r#"
             fn main() {
                 let dir = std::env::current_exe().unwrap().parent().unwrap().to_owned();
                 std::fs::write(dir.join("old.exe"), "bad update").unwrap();
                 std::fs::write(dir.join("models").join("fixture"), "broken").unwrap();
                 std::process::exit(2);
             }
-        "#);
+        "#,
+        );
         let mut info = sample().info;
         info.sha256 = compute_sha256(&setup).unwrap();
-        let mut parent = Command::new("powershell.exe").args(["-NoProfile", "-Command", "Start-Sleep -Seconds 3"])
-            .creation_flags(CREATE_NO_WINDOW).spawn().unwrap();
+        let mut parent = Command::new("powershell.exe")
+            .args(["-NoProfile", "-Command", "Start-Sleep -Seconds 3"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .unwrap();
         start_installer(dir, &setup, &target, &info, false, parent.id()).unwrap();
         parent.wait().unwrap();
-        assert!(wait_for_file(&dir.join("restarted.txt"), Duration::from_secs(15)));
+        assert!(wait_for_file(
+            &dir.join("restarted.txt"),
+            Duration::from_secs(15)
+        ));
         assert_eq!(compute_sha256(&target).unwrap(), hash);
         assert_eq!(fs::read_to_string(model).unwrap(), "original");
-        let result: UpdateApplyResult = serde_json::from_slice(&fs::read(dir.join(LAST_APPLY_RESULT_FILE)).unwrap()).unwrap();
+        let result: UpdateApplyResult =
+            serde_json::from_slice(&fs::read(dir.join(LAST_APPLY_RESULT_FILE)).unwrap()).unwrap();
         assert_eq!(result.status, "rolled_back");
     }
 
@@ -510,20 +532,28 @@ mod tests {
         let dir = temp.path();
         let app_dir = dir.join("app");
         fs::create_dir(&app_dir).unwrap();
-        let target = compile_fixture_exe(&app_dir, "old", r#"
+        let target = compile_fixture_exe(
+            &app_dir,
+            "old",
+            r#"
             fn main() {
                 if std::env::args().nth(1).as_deref() == Some("--check-package") { return; }
                 std::fs::write("restarted_old.txt", "ok").unwrap();
             }
-        "#);
+        "#,
+        );
         let old_hash = compute_sha256(&target).unwrap();
-        let hung_new = compile_fixture_exe(dir, "hung_new", r#"
+        let hung_new = compile_fixture_exe(
+            dir,
+            "hung_new",
+            r#"
             fn main() {
                 if std::env::args().nth(1).as_deref() == Some("--check-package") { return; }
                 // Hang without writing CLIP_STARTUP_HEALTH.
                 std::thread::sleep(std::time::Duration::from_secs(60));
             }
-        "#);
+        "#,
+        );
         let setup_src = format!(
             r#"fn main() {{ std::fs::copy({:?}, {:?}).unwrap(); }}"#,
             hung_new.to_string_lossy(),
@@ -538,9 +568,22 @@ mod tests {
             .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .unwrap();
-        start_installer_with_timeouts(dir, &setup, &target, &info, false, parent.id(), Some(2000), Some(300)).unwrap();
+        start_installer_with_timeouts(
+            dir,
+            &setup,
+            &target,
+            &info,
+            false,
+            parent.id(),
+            Some(2000),
+            Some(300),
+        )
+        .unwrap();
         parent.wait().unwrap();
-        assert!(wait_for_file(&app_dir.join("restarted_old.txt"), Duration::from_secs(20)));
+        assert!(wait_for_file(
+            &app_dir.join("restarted_old.txt"),
+            Duration::from_secs(20)
+        ));
         assert_eq!(compute_sha256(&target).unwrap(), old_hash);
         let result: UpdateApplyResult =
             serde_json::from_slice(&fs::read(dir.join(LAST_APPLY_RESULT_FILE)).unwrap()).unwrap();
@@ -555,18 +598,26 @@ mod tests {
         let dir = temp.path();
         let app_dir = dir.join("app");
         fs::create_dir(&app_dir).unwrap();
-        let target = compile_fixture_exe(&app_dir, "old", r#"
+        let target = compile_fixture_exe(
+            &app_dir,
+            "old",
+            r#"
             fn main() {
                 if std::env::args().nth(1).as_deref() == Some("--check-package") { return; }
                 std::fs::write("restarted_old.txt", "ok").unwrap();
             }
-        "#);
+        "#,
+        );
         let old_hash = compute_sha256(&target).unwrap();
-        let silent_exit = compile_fixture_exe(dir, "silent_exit", r#"
+        let silent_exit = compile_fixture_exe(
+            dir,
+            "silent_exit",
+            r#"
             fn main() {
                 // Exits with code 0 without ever writing CLIP_STARTUP_HEALTH.
             }
-        "#);
+        "#,
+        );
         let setup_src = format!(
             r#"fn main() {{ std::fs::copy({:?}, {:?}).unwrap(); }}"#,
             silent_exit.to_string_lossy(),
@@ -581,9 +632,22 @@ mod tests {
             .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .unwrap();
-        start_installer_with_timeouts(dir, &setup, &target, &info, false, parent.id(), Some(5000), Some(300)).unwrap();
+        start_installer_with_timeouts(
+            dir,
+            &setup,
+            &target,
+            &info,
+            false,
+            parent.id(),
+            Some(5000),
+            Some(300),
+        )
+        .unwrap();
         parent.wait().unwrap();
-        assert!(wait_for_file(&app_dir.join("restarted_old.txt"), Duration::from_secs(20)));
+        assert!(wait_for_file(
+            &app_dir.join("restarted_old.txt"),
+            Duration::from_secs(20)
+        ));
         assert_eq!(compute_sha256(&target).unwrap(), old_hash);
         let result: UpdateApplyResult =
             serde_json::from_slice(&fs::read(dir.join(LAST_APPLY_RESULT_FILE)).unwrap()).unwrap();
@@ -598,10 +662,17 @@ mod tests {
         let dir = temp.path();
         let app_dir = dir.join("app");
         fs::create_dir(&app_dir).unwrap();
-        let target = compile_fixture_exe(&app_dir, "old", r#"
+        let target = compile_fixture_exe(
+            &app_dir,
+            "old",
+            r#"
             fn main() { std::fs::write("old_ran.txt", "no").unwrap(); }
-        "#);
-        let healthy_new = compile_fixture_exe(dir, "healthy_new", r#"
+        "#,
+        );
+        let healthy_new = compile_fixture_exe(
+            dir,
+            "healthy_new",
+            r#"
             fn main() {
                 if std::env::args().nth(1).as_deref() == Some("--check-package") { return; }
                 if let Some(p) = std::env::var_os("CLIP_STARTUP_HEALTH") {
@@ -610,7 +681,8 @@ mod tests {
                 std::fs::write("new_started.txt", "ok").unwrap();
                 std::thread::sleep(std::time::Duration::from_secs(2));
             }
-        "#);
+        "#,
+        );
         let new_hash = compute_sha256(&healthy_new).unwrap();
         let setup_src = format!(
             r#"fn main() {{ std::fs::copy({:?}, {:?}).unwrap(); }}"#,
@@ -626,14 +698,30 @@ mod tests {
             .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .unwrap();
-        start_installer_with_timeouts(dir, &setup, &target, &info, false, parent.id(), Some(5000), Some(300)).unwrap();
+        start_installer_with_timeouts(
+            dir,
+            &setup,
+            &target,
+            &info,
+            false,
+            parent.id(),
+            Some(5000),
+            Some(300),
+        )
+        .unwrap();
         parent.wait().unwrap();
-        assert!(wait_for_file(&app_dir.join("new_started.txt"), Duration::from_secs(20)));
+        assert!(wait_for_file(
+            &app_dir.join("new_started.txt"),
+            Duration::from_secs(20)
+        ));
         // Wait for the helper to finish cleanup after stability check.
         let has_recovery = || {
-            fs::read_dir(dir)
-                .unwrap()
-                .any(|e| e.unwrap().file_name().to_string_lossy().starts_with("recovery-"))
+            fs::read_dir(dir).unwrap().any(|e| {
+                e.unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("recovery-")
+            })
         };
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         while std::time::Instant::now() < deadline && (setup.exists() || has_recovery()) {
@@ -641,7 +729,10 @@ mod tests {
         }
         assert_eq!(compute_sha256(&target).unwrap(), new_hash);
         assert!(!app_dir.join("old_ran.txt").exists());
-        assert!(!setup.exists(), "installer should be deleted after confirmed startup");
+        assert!(
+            !setup.exists(),
+            "installer should be deleted after confirmed startup"
+        );
         assert!(
             !has_recovery(),
             "recovery backup should be deleted after confirmed startup"

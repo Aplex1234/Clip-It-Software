@@ -1,6 +1,7 @@
 mod cut;
-mod trim;
 mod layers;
+mod subtitles_render;
+mod trim;
 pub use layers::{Cover, Overlays};
 #[cfg(test)]
 pub(super) fn trim_frame_count(path: &Path, start: f64, end: f64) -> Option<u64> {
@@ -54,9 +55,16 @@ pub struct Edit {
     pub style: u8,
     #[serde(default)]
     pub overlays: Overlays,
+    #[serde(default)]
+    pub subtitles: super::subtitles::SubtitleTrack,
+    /// Optional normalized video crop `[x, y, w, h]` in `0.0..=1.0`.
+    #[serde(default)]
+    pub crop: Option<[f64; 4]>,
 }
 
-fn default_caption_scale() -> f64 { 1.0 }
+fn default_caption_scale() -> f64 {
+    1.0
+}
 
 pub const MISSING_FFMPEG: &str =
     "Editing is unavailable because FFmpeg is missing. Reinstall Clip it! to restore editing.";
@@ -111,8 +119,27 @@ impl Edit {
                     || (self.from >= 0. && self.to > self.from && self.to <= 86400.)),
             "Check the caption times"
         );
-        ensure!((0.001..=256.).contains(&self.caption_scale), "Invalid caption size");
+        ensure!(
+            (0.001..=256.).contains(&self.caption_scale),
+            "Invalid caption size"
+        );
         self.overlays.validate()?;
+        self.subtitles.validate()?;
+        if let Some([x, y, w, h]) = self.crop {
+            ensure!(
+                x.is_finite()
+                    && y.is_finite()
+                    && w.is_finite()
+                    && h.is_finite()
+                    && x >= 0.0
+                    && y >= 0.0
+                    && w >= 0.02
+                    && h >= 0.02
+                    && x + w <= 1.001
+                    && y + h <= 1.001,
+                "Invalid crop area"
+            );
+        }
         if let Some(center) = self.center {
             ensure!(
                 center.iter().all(|v| (0.0..=1.0).contains(v)),
@@ -132,6 +159,26 @@ impl Edit {
             Ok((vec![[self.start, self.end]], self.end - self.start))
         }
     }
+
+    pub(crate) fn has_crop(&self) -> bool {
+        self.crop
+            .is_some_and(|[x, y, w, h]| x > 0.001 || y > 0.001 || w < 0.999 || h < 0.999)
+    }
+}
+
+/// Convert a normalized `[x, y, w, h]` crop into clamped, even-sized pixel `(x, y, w, h)`.
+fn crop_rect((sw, sh): (u32, u32), [x, y, w, h]: [f64; 4]) -> (u32, u32, u32, u32) {
+    let max_w = (sw & !1).max(2);
+    let max_h = (sh & !1).max(2);
+    let cw = (((w * sw as f64).round() as u32).clamp(16.min(max_w), max_w) & !1)
+        .max(2)
+        .min(max_w);
+    let ch = (((h * sh as f64).round() as u32).clamp(16.min(max_h), max_h) & !1)
+        .max(2)
+        .min(max_h);
+    let cx = ((x * sw as f64).round() as u32).min(sw.saturating_sub(cw));
+    let cy = ((y * sh as f64).round() as u32).min(sh.saturating_sub(ch));
+    (cx, cy, cw, ch)
 }
 #[derive(Debug, Clone, Default, PartialEq)]
 struct ProbeInfo {
@@ -157,7 +204,11 @@ struct ProbeInfo {
 impl ProbeInfo {
     fn video_audio_bitrate(&self) -> &'static str {
         // The bundled AAC encoder can stall at 192k on delayed mono tracks.
-        if self.mono { "128k" } else { "192k" }
+        if self.mono {
+            "128k"
+        } else {
+            "192k"
+        }
     }
 
     /// Dimensions after FFmpeg's default autorotate (matching player preview).
@@ -171,9 +222,21 @@ impl ProbeInfo {
         })
     }
 
-    /// Final even pixel dimensions of the re-encoded output after autorotate, resize, and pad.
+    /// Final even pixel dimensions of the re-encoded output after autorotate, optional crop, resize, and pad.
+    #[cfg(test)]
     fn export_dims(&self, target_height: u32) -> Option<(u32, u32)> {
-        let (w, h) = self.display_dims()?;
+        self.export_dims_for(None, target_height)
+    }
+
+    fn export_dims_for(&self, crop: Option<[f64; 4]>, target_height: u32) -> Option<(u32, u32)> {
+        let (sw, sh) = self.display_dims()?;
+        let (w, h) = match crop {
+            Some(c) if c[0] > 0.001 || c[1] > 0.001 || c[2] < 0.999 || c[3] < 0.999 => {
+                let (_, _, cw, ch) = crop_rect((sw, sh), c);
+                (cw, ch)
+            }
+            _ => (sw, sh),
+        };
         if target_height > 0 && h > target_height {
             let out_h = target_height.div_ceil(2) * 2;
             let out_w = (2 * (w as f64 * out_h as f64 / (2.0 * h as f64)).round() as u32).max(2);
@@ -233,7 +296,9 @@ fn parse_codec_token(field: &str) -> Option<String> {
 
 fn parse_video_profile(codec_field: &str) -> Option<String> {
     // AV1 lists its decoder first: "av1 (libdav1d) (Main) (av01 / 0x31307661)".
-    let inside = codec_field.split('(').skip(1)
+    let inside = codec_field
+        .split('(')
+        .skip(1)
         .filter_map(|part| part.split_once(')'))
         .map(|(inside, _)| inside.trim())
         .find(|inside| !inside.starts_with("lib"))?;
@@ -280,7 +345,10 @@ fn parse_bitrate_kbps(fields: &[&str]) -> Option<u32> {
 /// `fps` is the average. Timebase-like values ("90k tbr") say nothing about the frame rate.
 fn parse_fps(fields: &[&str]) -> Option<f64> {
     ["tbr", "fps"].iter().find_map(|unit| {
-        fields.iter().skip(1).find_map(|f| f.trim().strip_suffix(unit)?.trim().parse::<f64>().ok())
+        fields
+            .iter()
+            .skip(1)
+            .find_map(|f| f.trim().strip_suffix(unit)?.trim().parse::<f64>().ok())
             .filter(|v| (1. ..=500.).contains(v))
     })
 }
@@ -317,7 +385,11 @@ fn reencode_maxrate_kbps(src: &Path, probe: &ProbeInfo) -> Option<u32> {
         let audio_kbps = if probe.has_audio { 192 } else { 0 };
         Some(total_kbps.saturating_sub(audio_kbps).max(500))
     })?;
-    let ceiling = if probe.display_dims().is_some_and(|(w, h)| w.max(h) >= 2160) { 34_500 } else { 20_000 };
+    let ceiling = if probe.display_dims().is_some_and(|(w, h)| w.max(h) >= 2160) {
+        34_500
+    } else {
+        20_000
+    };
     Some(((src_kbps as f64 * 1.15).round() as u32).clamp(2500, ceiling))
 }
 
@@ -331,7 +403,10 @@ fn parse_probe(stderr: &str) -> ProbeInfo {
         if info.duration.is_none() {
             if let Some(rest) = trimmed.strip_prefix("Duration:") {
                 for field in split_top_level_commas(rest) {
-                    if info.duration.is_none() && !field.starts_with("start:") && !field.starts_with("bitrate:") {
+                    if info.duration.is_none()
+                        && !field.starts_with("start:")
+                        && !field.starts_with("bitrate:")
+                    {
                         info.duration = parse_hms_duration(field);
                     } else if let Some(st) = field.strip_prefix("start:") {
                         if let Ok(val) = st.trim().parse::<f64>() {
@@ -433,10 +508,7 @@ fn is_compatible_h264_for_copy(probe: &ProbeInfo) -> bool {
             .as_deref()
             .is_some_and(|fmt| matches!(fmt, "yuv420p" | "yuvj420p"))
         && probe.video_profile.as_deref().is_some_and(|prof| {
-            matches!(
-                prof,
-                "baseline" | "constrained baseline" | "main" | "high"
-            )
+            matches!(prof, "baseline" | "constrained baseline" | "main" | "high")
         })
 }
 
@@ -448,7 +520,10 @@ fn can_copy_video(e: &Edit, audio_only: bool, probe: &ProbeInfo) -> bool {
     !audio_only
         && e.height == 0
         && e.text.trim().is_empty()
-        && e.overlays.is_empty() && e.speed == 1.
+        && e.overlays.is_empty()
+        && e.subtitles.is_empty()
+        && !e.has_crop()
+        && e.speed == 1.
         && e.cut.is_none()
         && e.start == 0.0
         && probe.duration.is_some_and(|d| e.end >= d - 0.02)
@@ -478,6 +553,8 @@ fn can_quick_cut(e: &Edit, audio_only: bool, probe: &ProbeInfo) -> bool {
         && e.height == 0
         && e.text.trim().is_empty()
         && e.overlays.is_empty()
+        && e.subtitles.is_empty()
+        && !e.has_crop()
         && e.speed == 1.
         && !audio_modified(e)
         && probe.start_time == Some(0.0)
@@ -535,14 +612,20 @@ fn try_stream_copy(
     muxer: &str,
     probe: &ProbeInfo,
 ) -> Result<bool> {
-    let whole = can_copy_video(e, audio_only, probe)
-        && !has_media_at_or_after(src, e.end, probe)?;
+    let whole = can_copy_video(e, audio_only, probe) && !has_media_at_or_after(src, e.end, probe)?;
     let expected = if whole {
         None
     } else {
-        if audio_only || e.height != 0 || !e.text.trim().is_empty() || e.cut.is_some()
-            || !e.overlays.is_empty() || e.speed != 1.
-            || probe.start_time != Some(0.0) || !probe.has_even_video_dims()
+        if audio_only
+            || e.height != 0
+            || !e.text.trim().is_empty()
+            || e.cut.is_some()
+            || !e.overlays.is_empty()
+            || !e.subtitles.is_empty()
+            || e.has_crop()
+            || e.speed != 1.
+            || probe.start_time != Some(0.0)
+            || !probe.has_even_video_dims()
             || !(is_compatible_h264_for_copy(probe)
                 // Only end trims. HEVC and AV1 can start on frames that need earlier ones.
                 || (e.start == 0.0 && is_modern_codec_for_copy(probe)))
@@ -550,7 +633,9 @@ fn try_stream_copy(
             return Ok(false);
         }
         // AAC needs overlap from the preceding packet when cutting into a track.
-        let copy_audio = e.start == 0.0 && probe.has_audio && !audio_modified(e)
+        let copy_audio = e.start == 0.0
+            && probe.has_audio
+            && !audio_modified(e)
             && probe.audio_codec.as_deref() == Some("aac");
         let Some(count) = trim::plan(src, e.start, e.end, copy_audio, false) else {
             return Ok(false);
@@ -564,13 +649,18 @@ fn try_stream_copy(
     push_input(&mut cmd, src, expected.as_ref().map(|_| e.start));
     if !whole {
         // Never round an exclusive packet cutoff past a repeating frame time.
-        cmd.args(["-t", &format!("{}us", (duration * 1_000_000.).floor() as u64)]);
+        cmd.args([
+            "-t",
+            &format!("{}us", (duration * 1_000_000.).floor() as u64),
+        ]);
     }
     cmd.args(["-map", &v_spec, "-c:v", "copy"]);
     if probe.has_audio {
         let a_spec = format!("0:a:{}", probe.audio_index);
         cmd.args(["-map", &a_spec]);
-        if (whole && can_copy_audio_in_mp4(e, probe)) || expected.as_ref().is_some_and(|p| p.audio.is_some()) {
+        if (whole && can_copy_audio_in_mp4(e, probe))
+            || expected.as_ref().is_some_and(|p| p.audio.is_some())
+        {
             cmd.args(["-c:a", "copy"]);
         } else {
             // Pad any initial audio delay from t=0 into real PCM samples so relative A/V
@@ -578,7 +668,9 @@ fn try_stream_copy(
             let mut audio_filters = vec!["aresample=async=1:first_pts=0".to_string()];
             if !whole {
                 // AAC packet boundaries rarely coincide with video frames.
-                audio_filters.push(format!("atrim=start=0:end={duration:.6},asetpts=PTS-STARTPTS"));
+                audio_filters.push(format!(
+                    "atrim=start=0:end={duration:.6},asetpts=PTS-STARTPTS"
+                ));
             }
             audio_filters.extend(build_audio_polish_filters(e, duration));
             cmd.args(["-af", &audio_filters.join(",")]);
@@ -588,9 +680,12 @@ fn try_stream_copy(
     cmd.args(["-movflags", "+faststart", "-f", muxer])
         .arg(output);
     let result = run_child(&mut cmd)?;
-    if result.status.success() && fs::metadata(output).is_ok_and(|m| m.len() > 44)
-        && expected.is_none_or(|p| trim::plan(output, 0.0, duration, p.audio.is_some(), true)
-            .is_some_and(|copy| p.copied_to(&copy, probe.video_codec.as_deref() == Some("av1"))))
+    if result.status.success()
+        && fs::metadata(output).is_ok_and(|m| m.len() > 44)
+        && expected.is_none_or(|p| {
+            trim::plan(output, 0.0, duration, p.audio.is_some(), true)
+                .is_some_and(|copy| p.copied_to(&copy, probe.video_codec.as_deref() == Some("av1")))
+        })
     {
         return Ok(true);
     }
@@ -621,7 +716,9 @@ fn can_read_on_gpu(probe: &ProbeInfo) -> bool {
     probe.video_codec.as_deref() == Some("av1")
         && probe.video_profile.as_deref() == Some("main")
         && probe.video_pix_fmt.as_deref() == Some("yuv420p")
-        && READ_REFUSED.lock().is_none_or(|at| at.elapsed() >= RETRY_HARDWARE)
+        && READ_REFUSED
+            .lock()
+            .is_none_or(|at| at.elapsed() >= RETRY_HARDWARE)
 }
 
 /// While the CPU also encodes, copying pictures back from the card only pays off on
@@ -630,8 +727,8 @@ fn worth_reading_on_gpu(probe: &ProbeInfo, duration: f64) -> bool {
     duration >= 6.0 && probe.video_bitrate_kbps.is_some_and(|kbps| kbps >= 8_000)
 }
 
-/// The same export, with every input read by the graphics card.
-fn read_on_gpu(cmd: &Command) -> Command {
+/// The same export, with the first `max_inputs` inputs read by the graphics card.
+fn read_on_gpu(cmd: &Command, max_inputs: usize) -> Command {
     let mut gpu = Command::new(cmd.get_program());
     gpu.creation_flags(0x08000000);
     if let Some(dir) = cmd.get_current_dir() {
@@ -639,28 +736,38 @@ fn read_on_gpu(cmd: &Command) -> Command {
     }
     // Stop at the first error instead of saving a clip with missing frames.
     gpu.arg("-xerror");
+    let mut seen = 0usize;
     for arg in cmd.get_args() {
-        // `push_input` starts every input with this option.
-        if arg == "-protocol_whitelist" {
+        // `push_input` starts every input with this option. Only accelerate source video inputs,
+        // never software-decoded overlays such as `subtitles.mkv`.
+        if arg == "-protocol_whitelist" && seen < max_inputs {
             gpu.args(["-hwaccel", "d3d11va"]);
+            seen += 1;
         }
         gpu.arg(arg);
     }
     gpu
 }
 
-/// Run an export, reading on the graphics card first when `gpu_read` is set.
+/// Run an export, reading the first `gpu_inputs` source inputs on the graphics card when > 0.
 /// Any problem there repeats the same export with the CPU reading.
-fn run_export(cmd: &mut Command, gpu_read: bool, complete: impl Fn() -> bool) -> std::io::Result<Output> {
-    if !gpu_read {
+fn run_export(
+    cmd: &mut Command,
+    gpu_inputs: usize,
+    complete: impl Fn() -> bool,
+) -> std::io::Result<Output> {
+    if gpu_inputs == 0 {
         return run_child(cmd);
     }
-    let first = run_child(&mut read_on_gpu(cmd))?;
+    let first = run_child(&mut read_on_gpu(cmd, gpu_inputs))?;
     if first.status.success() && complete() {
         log::info!("Exported using hardware AV1 reading");
         return Ok(first);
     }
-    log::info!("Hardware AV1 reading unavailable; retrying on CPU: {}", String::from_utf8_lossy(&first.stderr));
+    log::info!(
+        "Hardware AV1 reading unavailable; retrying on CPU: {}",
+        String::from_utf8_lossy(&first.stderr)
+    );
     let second = run_child(cmd)?;
     // Only blame reading once the same job works without it.
     if second.status.success() && complete() {
@@ -670,18 +777,24 @@ fn run_export(cmd: &mut Command, gpu_read: bool, complete: impl Fn() -> bool) ->
 }
 
 // Small jobs finish on the CPU before many drivers have opened an encoder.
-fn hardware_bitrate(probe: &ProbeInfo, height: u32, duration: f64, cap: Option<u32>) -> Option<u32> {
-    let (w, h) = probe.display_dims()?;
-    let out_h = if height == 0 { h } else { height.min(h) };
-    let ratio = out_h as f64 / h.max(1) as f64;
-    let out_w = (w as f64 * ratio).round() as u32;
+fn hardware_bitrate(
+    probe: &ProbeInfo,
+    crop: Option<[f64; 4]>,
+    height: u32,
+    duration: f64,
+    cap: Option<u32>,
+) -> Option<u32> {
+    let (src_w, src_h) = probe.display_dims()?;
+    let (out_w, out_h) = probe.export_dims_for(crop, height)?;
     if !(480..=4096).contains(&out_h) || !(320..=4096).contains(&out_w) || duration < 8.0 {
         return None;
     }
-    let target = probe.video_bitrate_kbps.unwrap_or_else(|| {
-        cap.map_or(8_000, |limit| (limit as f64 / 1.15).round() as u32)
-    });
-    let kbps = (target as f64 * ratio.powf(1.5)).round() as u32;
+    let target = probe
+        .video_bitrate_kbps
+        .unwrap_or_else(|| cap.map_or(8_000, |limit| (limit as f64 / 1.15).round() as u32));
+    let area_ratio =
+        ((out_w as f64 * out_h as f64) / (src_w as f64 * src_h as f64).max(1.0)).clamp(0.01, 1.0);
+    let kbps = (target as f64 * area_ratio.powf(0.75)).round() as u32;
     (kbps >= 500).then_some(kbps.min(cap.unwrap_or(20_000)))
 }
 
@@ -706,7 +819,10 @@ impl Fit {
             _ => 128,
         };
         let video_kbps = total.saturating_sub(audio_kbps);
-        ensure!(video_kbps >= 150, "This clip is too long to fit. Trim it shorter and try again.");
+        ensure!(
+            video_kbps >= 150,
+            "This clip is too long to fit. Trim it shorter and try again."
+        );
         let (height, fps) = match video_kbps {
             0..600 => (360, 30.),
             600..1500 => (480, 30.),
@@ -714,13 +830,22 @@ impl Fit {
             4000..14000 => (1080, 60.),
             _ => (0, 60.),
         };
-        Ok(Self { video_kbps: video_kbps.min(40_000), audio_kbps, height, fps })
+        Ok(Self {
+            video_kbps: video_kbps.min(40_000),
+            audio_kbps,
+            height,
+            fps,
+        })
     }
 }
 
 /// The smaller of the chosen and suggested heights, where 0 means the original.
 fn fit_height(chosen: u32, fit: u32) -> u32 {
-    if chosen == 0 || fit == 0 { chosen.max(fit) } else { chosen.min(fit) }
+    if chosen == 0 || fit == 0 {
+        chosen.max(fit)
+    } else {
+        chosen.min(fit)
+    }
 }
 
 /// Encode until the result is under `limit` bytes. Easy scenes land well under on the first try.
@@ -736,7 +861,9 @@ fn export_to_fit(
     let size = || fs::metadata(output).map(|m| m.len());
     let ordinary = reencode_maxrate_kbps(src, probe).unwrap_or(20_000) + 192;
     if ordinary as f64 * 1000. / 8. * duration <= limit as f64 {
-        export_reencode(src, output, e, ranges, duration, false, "mp4", "mp4", probe, None)?;
+        export_reencode(
+            src, output, e, ranges, duration, false, "mp4", "mp4", probe, None,
+        )?;
         if size()? <= limit {
             return Ok(());
         }
@@ -746,7 +873,18 @@ fn export_to_fit(
     for _ in 0..3 {
         let fit = Fit::new(target, duration, probe.has_audio)?;
         e.height = fit_height(chosen, fit.height);
-        export_reencode(src, output, e, ranges, duration, false, "mp4", "mp4", probe, Some(fit))?;
+        export_reencode(
+            src,
+            output,
+            e,
+            ranges,
+            duration,
+            false,
+            "mp4",
+            "mp4",
+            probe,
+            Some(fit),
+        )?;
         let bytes = size()?;
         if bytes <= limit {
             return Ok(());
@@ -775,24 +913,52 @@ fn export_reencode(
         .args(["-loglevel", "error", "-y"]);
 
     let gpu_read = !audio_only && can_read_on_gpu(probe);
-    let has_visible_caption = !audio_only && !e.overlays.texts.is_empty();
-    let cap = if audio_only { None } else { reencode_maxrate_kbps(src, probe) };
+    let has_visible_caption =
+        !audio_only && (!e.overlays.texts.is_empty() || !e.subtitles.is_empty());
+    let cap = if audio_only {
+        None
+    } else {
+        reencode_maxrate_kbps(src, probe)
+    };
     // Text is drawn on the CPU. For short captions the hardware startup,
     // NV12 conversion and upload cost more than keeping the frames on CPU.
-    let export_dims = probe.export_dims(e.height);
+    let active_crop = if !audio_only && e.has_crop() {
+        e.crop
+    } else {
+        None
+    };
+    let crop_filter = active_crop.and_then(|c| {
+        if let Some(dims) = probe.display_dims() {
+            let (cx, cy, cw, ch) = crop_rect(dims, c);
+            Some(format!("crop={cw}:{ch}:{cx}:{cy}"))
+        } else {
+            Some(format!(
+                "crop=trunc(iw*{:.6}/2)*2:trunc(ih*{:.6}/2)*2:trunc(iw*{:.6}):trunc(ih*{:.6})",
+                c[2], c[3], c[0], c[1]
+            ))
+        }
+    });
+    let export_dims = probe.export_dims_for(active_crop, e.height);
     // Hardware encoders miss tight size targets, so those always use the CPU.
-    let gpu_rate = if audio_only || fit.is_some() || (has_visible_caption && duration < 15.0)
+    let gpu_rate = if audio_only
+        || fit.is_some()
+        || (has_visible_caption && duration < 15.0)
         || export_dims.is_some_and(hardware_refused)
     {
         None
     } else {
-        hardware_bitrate(probe, e.height, duration, cap)
+        hardware_bitrate(probe, active_crop, e.height, duration, cap)
     };
     // Avoid competing full-size decoder and encoder pools on simple HD cuts.
     // Leave x264's automatic threading and quality settings unchanged.
-    let limit_decode = !audio_only && gpu_rate.is_none() && ranges.len() == 1 && e.height == 0
+    let limit_decode = !audio_only
+        && gpu_rate.is_none()
+        && ranges.len() == 1
+        && e.height == 0
         && probe.video_codec.as_deref() == Some("h264")
-        && probe.display_dims().is_some_and(|(w, h)| w <= 1920 && h <= 1080);
+        && probe
+            .display_dims()
+            .is_some_and(|(w, h)| w <= 1920 && h <= 1080);
     if limit_decode {
         cmd.args(["-filter_complex_threads", "1", "-threads:v", "3"]);
     }
@@ -806,13 +972,30 @@ fn export_reencode(
         push_input(&mut cmd, src, Some(r_start));
     }
 
+    let prepared_subs = if audio_only {
+        None
+    } else {
+        subtitles_render::prepare(&e.subtitles, ranges, export_dims, scratch.path())?
+    };
+    let sub_input_idx = ranges.len();
+    if let Some(ref subs) = prepared_subs {
+        push_input(&mut cmd, &subs.mkv_path, None);
+    }
+
     let layers = if audio_only {
         layers::Layers::default()
     } else {
         layers::Layers::prepare(e, export_dims, scratch.path())?
     };
+    let source_dims_after_crop = match (probe.display_dims(), active_crop) {
+        (Some(dims), Some(c)) => {
+            let (_, _, cw, ch) = crop_rect(dims, c);
+            Some((cw, ch))
+        }
+        (dims, _) => dims,
+    };
     let resize_filter = if e.height > 0 {
-        match (probe.display_dims(), export_dims) {
+        match (source_dims_after_crop, export_dims) {
             (Some((_, h)), Some((out_w, out_h))) if h > e.height => {
                 Some(format!("scale={out_w}:{out_h}"))
             }
@@ -822,7 +1005,7 @@ fn export_reencode(
     } else {
         None
     };
-    let need_pad = resize_filter.is_none() && !probe.has_even_video_dims();
+    let need_pad = resize_filter.is_none() && crop_filter.is_none() && !probe.has_even_video_dims();
     let audio_polish = if audio {
         build_audio_polish_filters(e, duration)
     } else {
@@ -836,6 +1019,7 @@ fn export_reencode(
             // The card returns the same picture in another layout. Later filters expect this one.
             filters.push("format=yuv420p".into());
         }
+        filters.extend(crop_filter.clone());
         filters.extend(resize_filter.clone());
         if need_pad {
             filters.push("pad=ceil(iw/2)*2:ceil(ih/2)*2".into());
@@ -931,16 +1115,34 @@ fn export_reencode(
         audio_map = audio.then(|| "[audio]".into());
     }
 
+    if let (Some(ref subs), Some(ref vmap)) = (&prepared_subs, &video_map) {
+        graph.push(format!(
+            "{vmap}[{sub_input_idx}:v:0]overlay=x=0:y={}:eof_action=pass[subbed]",
+            subs.band_y
+        ));
+        video_map = Some("[subbed]".into());
+    }
+
     if !audio_only && e.speed != 1. {
         // Apply speed after joining so layer times always refer to source footage.
         // Speeding up packs frames closer together. Keep the clip's own frame rate, since
         // doubled rates like 288 fps make huge files that many players can't keep up with.
-        let cap = probe.video_fps.filter(|_| e.speed > 1.).map_or(String::new(), |fps| format!(",fps={fps}"));
-        graph.push(format!("[video]settb=AVTB,setpts=(PTS-STARTPTS)/{}{cap}[retimed]", e.speed));
+        let src_map = video_map.as_deref().unwrap_or("[video]");
+        let cap = probe
+            .video_fps
+            .filter(|_| e.speed > 1.)
+            .map_or(String::new(), |fps| format!(",fps={fps}"));
+        graph.push(format!(
+            "{src_map}settb=AVTB,setpts=(PTS-STARTPTS)/{}{cap}[retimed]",
+            e.speed
+        ));
         video_map = Some("[retimed]".into());
     }
     if let (Some(fit), Some(map)) = (fit, video_map.as_mut()) {
-        if probe.video_fps.is_none_or(|fps| fps * e.speed.min(1.) > fit.fps + 0.5) {
+        if probe
+            .video_fps
+            .is_none_or(|fps| fps * e.speed.min(1.) > fit.fps + 0.5)
+        {
             graph.push(format!("{map}fps={}[paced]", fit.fps));
             *map = "[paced]".into();
         }
@@ -982,36 +1184,80 @@ fn export_reencode(
             gpu.creation_flags(0x08000000)
                 .current_dir(scratch.path())
                 .args(cmd.get_args())
-                .args(["-c:v", "h264_mf", "-hw_encoding", "1", "-pix_fmt", "nv12",
-                       "-profile:v", "100", "-g", "60", "-bf", "0", "-rate_control", "pc_vbr",
-                       "-maxrate", &format!("{}k", (kbps * 115 / 100).min(cap.unwrap_or(20_000))),
-                       "-b:v", &format!("{kbps}k"), "-abort_on", "empty_output_stream",
-                       "-f", muxer])
+                .args([
+                    "-c:v",
+                    "h264_mf",
+                    "-hw_encoding",
+                    "1",
+                    "-pix_fmt",
+                    "nv12",
+                    "-profile:v",
+                    "100",
+                    "-g",
+                    "60",
+                    "-bf",
+                    "0",
+                    "-rate_control",
+                    "pc_vbr",
+                    "-maxrate",
+                    &format!("{}k", (kbps * 115 / 100).min(cap.unwrap_or(20_000))),
+                    "-b:v",
+                    &format!("{kbps}k"),
+                    "-abort_on",
+                    "empty_output_stream",
+                    "-f",
+                    muxer,
+                ])
                 .arg(output);
-            match run_export(&mut gpu, gpu_read, complete) {
+            match run_export(&mut gpu, if gpu_read { ranges.len() } else { 0 }, complete) {
                 Ok(out) if out.status.success() && complete() => {
                     log::info!("Exported H.264 using hardware encoding");
                     return Ok(());
                 }
-                Ok(out) if out.status.success() => log::warn!("Unexpected hardware video duration; retrying on CPU"),
-                Ok(out) => log::info!("Hardware export unavailable; retrying on CPU: {}", String::from_utf8_lossy(&out.stderr)),
+                Ok(out) if out.status.success() => {
+                    log::warn!("Unexpected hardware video duration; retrying on CPU")
+                }
+                Ok(out) => log::info!(
+                    "Hardware export unavailable; retrying on CPU: {}",
+                    String::from_utf8_lossy(&out.stderr)
+                ),
                 Err(err) => log::info!("Hardware export unavailable; retrying on CPU: {err}"),
             }
             // CPU command uses -y, replacing any partial hardware output.
         }
         cmd.args(["-c:v", "libx264", "-threads", "0", "-pix_fmt", "yuv420p"]);
-        if let Some(Fit { video_kbps: rate, .. }) = fit {
-            cmd.args(["-preset", "faster", "-b:v", &format!("{rate}k"),
-                      "-maxrate", &format!("{}k", rate * 3 / 2), "-bufsize", &format!("{}k", rate * 2)]);
+        if let Some(Fit {
+            video_kbps: rate, ..
+        }) = fit
+        {
+            cmd.args([
+                "-preset",
+                "faster",
+                "-b:v",
+                &format!("{rate}k"),
+                "-maxrate",
+                &format!("{}k", rate * 3 / 2),
+                "-bufsize",
+                &format!("{}k", rate * 2),
+            ]);
         } else {
             cmd.args(["-preset", "veryfast", "-crf", "21"]);
         }
         if let Some(cap) = cap.filter(|_| fit.is_none()) {
-            cmd.args(["-maxrate", &format!("{cap}k"), "-bufsize", &format!("{}k", cap * 2)]);
+            cmd.args([
+                "-maxrate",
+                &format!("{cap}k"),
+                "-bufsize",
+                &format!("{}k", cap * 2),
+            ]);
         }
     }
     let gpu_read = gpu_read && worth_reading_on_gpu(probe, duration);
-    let result = run_export(cmd.args(["-f", muxer]).arg(output), gpu_read, complete)?;
+    let result = run_export(
+        cmd.args(["-f", muxer]).arg(output),
+        if gpu_read { ranges.len() } else { 0 },
+        complete,
+    )?;
     if !result.status.success() {
         log::warn!("Clip export: {}", String::from_utf8_lossy(&result.stderr));
         anyhow::bail!("Could not encode this clip. The original is unchanged.")
@@ -1037,7 +1283,10 @@ pub fn media_length(src: &Path) -> Option<u32> {
 }
 
 pub fn export(entry: HistoryEntry, e: Edit) -> Result<HistoryEntry> {
-    let dir = Path::new(&entry.file).parent().unwrap_or(Path::new("")).to_path_buf();
+    let dir = Path::new(&entry.file)
+        .parent()
+        .unwrap_or(Path::new(""))
+        .to_path_buf();
     export_into(entry, e, &dir)
 }
 
@@ -1076,14 +1325,19 @@ pub fn export_into(mut entry: HistoryEntry, mut e: Edit, dir: &Path) -> Result<H
         .tempfile_in(dir)?
         .into_temp_path();
 
-    let limit = if audio_only { 0 } else { u64::from(e.max_mb) * 1_000_000 };
+    let limit = if audio_only {
+        0
+    } else {
+        u64::from(e.max_mb) * 1_000_000
+    };
     // The clip's own index says how large the kept picture is, so a copy that can't fit is
     // never written. AV1 frames may each lose two bytes when copied.
-    let too_big = limit > 0 && e.cut.is_none()
+    let too_big = limit > 0
+        && e.cut.is_none()
         && trim::plan(src, e.start, e.end, false, false)
             .is_some_and(|p| p.video.bytes().saturating_sub(2 * p.video.count) > limit);
-    let mut copied = !too_big
-        && try_stream_copy(src, &output, &e, duration, audio_only, muxer, &probe)?;
+    let mut copied =
+        !too_big && try_stream_copy(src, &output, &e, duration, audio_only, muxer, &probe)?;
     if !copied && can_quick_cut(&e, audio_only, &probe) {
         if let Some(seconds) = cut::copy(src, &output, &ranges, limit) {
             (copied, duration) = (true, seconds);
@@ -1111,9 +1365,19 @@ pub fn export_into(mut entry: HistoryEntry, mut e: Edit, dir: &Path) -> Result<H
     output
         .persist_noclobber(&dest)
         .context("Could not save the new copy")?;
+    let actual_duration = probe_file_duration(&dest).unwrap_or(duration);
     entry.file = dest.to_string_lossy().into_owned();
-    entry.length = duration.round().max(1.) as u32;
+    entry.length = actual_duration.round().max(1.) as u32;
     Ok(entry)
+}
+
+fn probe_file_duration(path: &Path) -> Option<f64> {
+    let mut cmd = ffmpeg().ok()?;
+    push_input(&mut cmd, path, None);
+    let out = run_child(&mut cmd).ok()?;
+    parse_probe(&String::from_utf8_lossy(&out.stderr))
+        .duration
+        .filter(|&d| d.is_finite() && d > 0.0)
 }
 
 // Decode a low-rate mono envelope only when the timeline opens.
@@ -1121,19 +1385,9 @@ pub fn waveform(file: &str) -> Result<Vec<f32>> {
     let mut cmd = ffmpeg()?;
     cmd.args(["-loglevel", "error"]);
     push_input(&mut cmd, Path::new(file), None);
-    let out = run_child(cmd
-        .args([
-            "-vn",
-            "-t",
-            "3600",
-            "-ac",
-            "1",
-            "-ar",
-            "1000",
-            "-f",
-            "s16le",
-            "pipe:1",
-        ]))?;
+    let out = run_child(cmd.args([
+        "-vn", "-t", "3600", "-ac", "1", "-ar", "1000", "-f", "s16le", "pipe:1",
+    ]))?;
     ensure!(out.status.success() && out.stdout.len() >= 2);
     let stride = (out.stdout.len() / 2).div_ceil(360) * 2;
     let peaks: Vec<_> = out
@@ -1173,6 +1427,8 @@ mod tests {
             caption_scale: 1.0,
             speed: 1.0,
             overlays: Overlays::default(),
+            subtitles: Default::default(),
+            crop: None,
             center: None,
             style: 0,
         }
@@ -1190,13 +1446,24 @@ mod tests {
     #[test]
     fn fitting_lowers_quality_with_length_and_refuses_the_impossible() {
         let at = |seconds| Fit::new(20e6, seconds, true).unwrap();
-        assert_eq!((at(5.).height, at(30.).height, at(60.).height, at(120.).height), (0, 1080, 720, 480));
+        assert_eq!(
+            (
+                at(5.).height,
+                at(30.).height,
+                at(60.).height,
+                at(120.).height
+            ),
+            (0, 1080, 720, 480)
+        );
         assert_eq!(at(300.).height, 360);
         for seconds in [5., 30., 60., 120., 300.] {
             let fit = at(seconds);
             assert!(((fit.video_kbps + fit.audio_kbps) as f64) * seconds * 1000. / 8. <= 20e6);
         }
-        assert!(Fit::new(20e6, 3600., true).unwrap_err().to_string().contains("too long"));
+        assert!(Fit::new(20e6, 3600., true)
+            .unwrap_err()
+            .to_string()
+            .contains("too long"));
         assert_eq!(Fit::new(20e6, 30., false).unwrap().audio_kbps, 0);
     }
 
@@ -1206,7 +1473,11 @@ mod tests {
         REFUSED.lock().push(((1234, 700), Instant::now()));
         assert!(hardware_refused((1234, 700)) && !hardware_refused((1234, 702)));
         if let Some(past) = Instant::now().checked_sub(RETRY_HARDWARE) {
-            REFUSED.lock().iter_mut().for_each(|(size, at)| if *size == (1234, 700) { *at = past });
+            REFUSED.lock().iter_mut().for_each(|(size, at)| {
+                if *size == (1234, 700) {
+                    *at = past
+                }
+            });
             assert!(!hardware_refused((1234, 700)));
         }
     }
@@ -1214,28 +1485,63 @@ mod tests {
     #[test]
     fn only_regular_av1_is_read_on_the_graphics_card() {
         let av1 = ProbeInfo {
-            video_codec: Some("av1".into()), video_profile: Some("main".into()),
-            video_pix_fmt: Some("yuv420p".into()), ..Default::default()
+            video_codec: Some("av1".into()),
+            video_profile: Some("main".into()),
+            video_pix_fmt: Some("yuv420p".into()),
+            ..Default::default()
         };
         assert!(can_read_on_gpu(&av1));
-        assert!(!can_read_on_gpu(&ProbeInfo { video_codec: Some("h264".into()), ..av1.clone() }));
-        assert!(!can_read_on_gpu(&ProbeInfo { video_pix_fmt: Some("yuv420p10le".into()), ..av1.clone() }));
-        assert!(!can_read_on_gpu(&ProbeInfo { video_profile: Some("high".into()), ..av1.clone() }));
+        assert!(!can_read_on_gpu(&ProbeInfo {
+            video_codec: Some("h264".into()),
+            ..av1.clone()
+        }));
+        assert!(!can_read_on_gpu(&ProbeInfo {
+            video_pix_fmt: Some("yuv420p10le".into()),
+            ..av1.clone()
+        }));
+        assert!(!can_read_on_gpu(&ProbeInfo {
+            video_profile: Some("high".into()),
+            ..av1.clone()
+        }));
 
-        let at = |kbps| ProbeInfo { video_bitrate_kbps: kbps, ..av1.clone() };
+        let at = |kbps| ProbeInfo {
+            video_bitrate_kbps: kbps,
+            ..av1.clone()
+        };
         assert!(worth_reading_on_gpu(&at(Some(14_000)), 10.));
         assert!(!worth_reading_on_gpu(&at(Some(14_000)), 4.));
-        assert!(!worth_reading_on_gpu(&at(Some(4_400)), 10.) && !worth_reading_on_gpu(&at(None), 10.));
+        assert!(
+            !worth_reading_on_gpu(&at(Some(4_400)), 10.) && !worth_reading_on_gpu(&at(None), 10.)
+        );
 
         let mut cmd = Command::new("ffmpeg.exe");
         cmd.current_dir("scratch").arg("-y");
         push_input(&mut cmd, Path::new("a.mp4"), Some(1.0));
         push_input(&mut cmd, Path::new("a.mp4"), Some(5.0));
-        let gpu = read_on_gpu(&cmd);
+        let gpu = read_on_gpu(&cmd, 2);
         assert_eq!(gpu.get_current_dir(), Some(Path::new("scratch")));
         let args: Vec<_> = gpu.get_args().map(|a| a.to_str().unwrap()).collect();
-        let input = |at| ["-hwaccel", "d3d11va", "-protocol_whitelist", "file,pipe", "-ss", at, "-i", "a.mp4"];
-        assert_eq!(args, [&["-xerror", "-y"][..], &input("1.000000"), &input("5.000000")].concat());
+        let input = |at| {
+            [
+                "-hwaccel",
+                "d3d11va",
+                "-protocol_whitelist",
+                "file,pipe",
+                "-ss",
+                at,
+                "-i",
+                "a.mp4",
+            ]
+        };
+        assert_eq!(
+            args,
+            [
+                &["-xerror", "-y"][..],
+                &input("1.000000"),
+                &input("5.000000")
+            ]
+            .concat()
+        );
     }
 
     /// Point CLIP_IT_AV1_SAMPLE at an AV1 clip of 20 seconds or more. Works on a copy.
@@ -1246,21 +1552,53 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let clip = dir.path().join("clip.mp4");
         fs::copy(std::env::var("CLIP_IT_AV1_SAMPLE").unwrap(), &clip).unwrap();
-        let mut entry: HistoryEntry = serde_json::from_str(r#"{"time":"2026-01-01T00:00:00"}"#).unwrap();
+        let mut entry: HistoryEntry =
+            serde_json::from_str(r#"{"time":"2026-01-01T00:00:00"}"#).unwrap();
         entry.file = clip.to_string_lossy().into_owned();
-        let cover = || serde_json::from_value(serde_json::json!({
+        let cover = || {
+            serde_json::from_value(serde_json::json!({
             "covers":[{"rect":[0.1,0.1,0.4,0.4],"from":0.5,"to":18.0,"color":"#000000","blur":true}]
-        })).unwrap();
+        })).unwrap()
+        };
         // Every decoded frame, shrunk.
         let frames = |file: &str| {
             let mut cmd = ffmpeg().unwrap();
-            let out = run_child(cmd.args(["-loglevel", "error", "-i", file, "-an", "-vf", "scale=320:180,format=yuv420p",
-                "-c:v", "png", "-f", "image2pipe", "pipe:1"])).unwrap();
-            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            let out = run_child(cmd.args([
+                "-loglevel",
+                "error",
+                "-i",
+                file,
+                "-an",
+                "-vf",
+                "scale=320:180,format=yuv420p",
+                "-c:v",
+                "png",
+                "-f",
+                "image2pipe",
+                "pipe:1",
+            ]))
+            .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
             const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
-            let mut at: Vec<_> = out.stdout.windows(8).enumerate().filter(|(_, w)| *w == PNG).map(|(i, _)| i).collect();
+            let mut at: Vec<_> = out
+                .stdout
+                .windows(8)
+                .enumerate()
+                .filter(|(_, w)| *w == PNG)
+                .map(|(i, _)| i)
+                .collect();
             at.push(out.stdout.len());
-            at.windows(2).map(|w| image::load_from_memory(&out.stdout[w[0]..w[1]]).unwrap().to_rgb8().into_raw())
+            at.windows(2)
+                .map(|w| {
+                    image::load_from_memory(&out.stdout[w[0]..w[1]])
+                        .unwrap()
+                        .to_rgb8()
+                        .into_raw()
+                })
                 .collect::<Vec<_>>()
         };
         let expect_fallback = std::env::var_os("CLIP_IT_EXPECT_FALLBACK").is_some();
@@ -1276,21 +1614,45 @@ mod tests {
         for (name, change) in jobs {
             let run = |cpu: bool| {
                 *READ_REFUSED.lock() = cpu.then(Instant::now);
-                let mut e = Edit { end: 18.0, overlays: cover(), ..base_edit() };
+                let mut e = Edit {
+                    end: 18.0,
+                    overlays: cover(),
+                    ..base_edit()
+                };
                 change(&mut e);
                 let at = Instant::now();
                 let saved = export(entry.clone(), e).unwrap();
-                (at.elapsed(), frames(&saved.file), READ_REFUSED.lock().is_some())
+                (
+                    at.elapsed(),
+                    frames(&saved.file),
+                    READ_REFUSED.lock().is_some(),
+                )
             };
             let (card_time, card, refused) = run(false);
             assert_eq!(refused, expect_fallback, "{name}");
             let (cpu_time, cpu, _) = run(true);
-            println!("{name}: card {card_time:.1?}, CPU {cpu_time:.1?}, {} frames", card.len());
-            assert!(!card.is_empty() && card.len() == cpu.len(), "{name}: {} and {} frames", card.len(), cpu.len());
+            println!(
+                "{name}: card {card_time:.1?}, CPU {cpu_time:.1?}, {} frames",
+                card.len()
+            );
+            assert!(
+                !card.is_empty() && card.len() == cpu.len(),
+                "{name}: {} and {} frames",
+                card.len(),
+                cpu.len()
+            );
             // Encoders can round differently between runs, so allow a small average difference per frame.
             for (n, (a, b)) in card.iter().zip(&cpu).enumerate() {
-                let off: u64 = a.iter().zip(b).map(|(a, b)| u64::from(a.abs_diff(*b))).sum();
-                assert!((off as f64) < a.len() as f64 * 2., "{name}: frame {n} differs by {}", off as f64 / a.len() as f64);
+                let off: u64 = a
+                    .iter()
+                    .zip(b)
+                    .map(|(a, b)| u64::from(a.abs_diff(*b)))
+                    .sum();
+                assert!(
+                    (off as f64) < a.len() as f64 * 2.,
+                    "{name}: frame {n} differs by {}",
+                    off as f64 / a.len() as f64
+                );
             }
         }
         *READ_REFUSED.lock() = None;
@@ -1298,17 +1660,44 @@ mod tests {
 
     #[test]
     fn hardware_encoder_selection_accounts_for_export_size() {
-        let mut probe = ProbeInfo { video_dims: Some((1920, 1080)), video_bitrate_kbps: Some(8000), ..Default::default() };
-        assert_eq!(hardware_bitrate(&probe, 0, 6., Some(9000)), None);
-        assert_eq!(hardware_bitrate(&probe, 0, 20., Some(9000)), Some(8000));
-        assert_eq!(hardware_bitrate(&probe, 720, 20., Some(9000)), Some(4355));
+        let mut probe = ProbeInfo {
+            video_dims: Some((1920, 1080)),
+            video_bitrate_kbps: Some(8000),
+            ..Default::default()
+        };
+        assert_eq!(hardware_bitrate(&probe, None, 0, 6., Some(9000)), None);
+        assert_eq!(
+            hardware_bitrate(&probe, None, 0, 20., Some(9000)),
+            Some(8000)
+        );
+        assert_eq!(
+            hardware_bitrate(&probe, None, 720, 20., Some(9000)),
+            Some(4355)
+        );
+        // Narrow crop below 320px width skips hardware encoding, and 9:16 crop scales bitrate down by area.
+        assert_eq!(
+            hardware_bitrate(&probe, Some([0.4, 0.0, 0.1, 1.0]), 0, 20., Some(9000)),
+            None
+        );
+        let vertical = hardware_bitrate(&probe, Some([0.34, 0.0, 0.3164, 1.0]), 0, 20., Some(9000))
+            .expect("9:16 crop of 1080p stays in hardware bounds");
+        assert!(
+            vertical < 4000 && vertical > 2500,
+            "unexpected vertical crop bitrate: {vertical}"
+        );
         probe.video_bitrate_kbps = Some(750);
-        assert_eq!(hardware_bitrate(&probe, 0, 20., Some(2500)), Some(750));
+        assert_eq!(
+            hardware_bitrate(&probe, None, 0, 20., Some(2500)),
+            Some(750)
+        );
         probe.video_dims = Some((5120, 1440));
-        assert_eq!(hardware_bitrate(&probe, 0, 20., None), None);
-        assert_eq!(hardware_bitrate(&probe, 480, 2., Some(9000)), None);
-        assert_eq!(hardware_bitrate(&probe, 0, 0.2, None), None);
-        assert_eq!(hardware_bitrate(&ProbeInfo::default(), 0, 6., None), None);
+        assert_eq!(hardware_bitrate(&probe, None, 0, 20., None), None);
+        assert_eq!(hardware_bitrate(&probe, None, 480, 2., Some(9000)), None);
+        assert_eq!(hardware_bitrate(&probe, None, 0, 0.2, None), None);
+        assert_eq!(
+            hardware_bitrate(&ProbeInfo::default(), None, 0, 6., None),
+            None
+        );
     }
 
     #[test]
@@ -1330,7 +1719,10 @@ Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'clip.mp4':
         assert_eq!(info.video_dims, Some((1920, 1080)));
         assert!(info.has_even_video_dims());
         assert_eq!(info.video_fps, Some(60.0));
-        assert_eq!(parse_fps(&["h264", "47.3 fps", "144 tbr", "90k tbn"]), Some(144.0));
+        assert_eq!(
+            parse_fps(&["h264", "47.3 fps", "144 tbr", "90k tbn"]),
+            Some(144.0)
+        );
         assert_eq!(parse_fps(&["h264", "59.94 fps", "90k tbr"]), Some(59.94));
         assert!(info.has_audio);
         assert_eq!(info.audio_index, 0);
@@ -1470,7 +1862,10 @@ Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'cover_first.mp4':
 ";
         let info = parse_probe(stderr);
         assert_eq!(info.video_bitrate_kbps, Some(6400));
-        assert_eq!(reencode_maxrate_kbps(Path::new("nonexistent.mp4"), &info), Some(7360));
+        assert_eq!(
+            reencode_maxrate_kbps(Path::new("nonexistent.mp4"), &info),
+            Some(7360)
+        );
     }
 
     #[test]
@@ -1510,5 +1905,59 @@ Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'phone.mp4':
   Stream #0:1: Video: h264 (High), yuv420p, 1280x720, 30 fps
 ";
         assert_eq!(parse_probe(attached_only).display_dims(), Some((1280, 720)));
+    }
+
+    #[test]
+    fn crop_rect_validation_and_export_dims() {
+        assert_eq!(
+            crop_rect((1920, 1080), [0.0, 0.0, 1.0, 1.0]),
+            (0, 0, 1920, 1080)
+        );
+        // 9:16 vertical crop centered on 1920x1080 -> even 608x1080
+        let (cx, cy, cw, ch) = crop_rect((1920, 1080), [0.341667, 0.0, 0.316406, 1.0]);
+        assert_eq!(cw % 2, 0);
+        assert_eq!(ch % 2, 0);
+        assert_eq!(ch, 1080);
+        assert!(cx + cw <= 1920 && cy + ch <= 1080);
+
+        let probe = parse_probe(
+            "  Duration: 00:00:10.00, start: 0.000000, bitrate: 4000 kb/s\n\
+             Stream #0:0[0x1](und): Video: h264 (High), yuv420p, 1920x1080, 3800 kb/s, 30 fps\n",
+        );
+        // Cropping disables stream-copy / quick-cut
+        let mut e = Edit {
+            start: 0.0,
+            end: 10.0,
+            cut: None,
+            height: 0,
+            max_mb: 0,
+            exact: false,
+            volume: 1.0,
+            fade_in: 0.0,
+            fade_out: 0.0,
+            speed: 1.0,
+            text: String::new(),
+            from: 0.0,
+            to: 0.0,
+            position: 0,
+            center: None,
+            caption_scale: 1.0,
+            style: 0,
+            overlays: Overlays::default(),
+            subtitles: Default::default(),
+            crop: Some([0.25, 0.0, 0.5, 1.0]),
+        };
+        assert!(e.has_crop());
+        assert!(e.ranges().is_ok());
+        assert!(!can_copy_video(&e, false, &probe));
+        assert!(!can_quick_cut(&e, false, &probe));
+        assert_eq!(probe.export_dims_for(e.crop, 0), Some((960, 1080)));
+        assert_eq!(probe.export_dims_for(e.crop, 720), Some((640, 720)));
+
+        // Out-of-bounds or tiny crops fail validation
+        e.crop = Some([0.9, 0.0, 0.2, 1.0]);
+        assert!(e.ranges().is_err());
+        e.crop = Some([0.0, 0.0, 0.005, 1.0]);
+        assert!(e.ranges().is_err());
     }
 }

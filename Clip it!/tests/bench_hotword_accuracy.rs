@@ -79,7 +79,10 @@ fn resample_speed(samples: &[f32], speed: f32) -> Vec<f32> {
 }
 
 fn scale_gain(samples: &[f32], gain: f32) -> Vec<f32> {
-    samples.iter().map(|&s| (s * gain).clamp(-1.0, 1.0)).collect()
+    samples
+        .iter()
+        .map(|&s| (s * gain).clamp(-1.0, 1.0))
+        .collect()
 }
 
 fn eval_mode(mode: VoiceMode) {
@@ -89,7 +92,10 @@ fn eval_mode(mode: VoiceMode) {
     let t0 = Instant::now();
     voice.load();
     while !voice.is_ready() {
-        assert!(voice.is_loading() || voice.is_ready(), "model failed to load");
+        assert!(
+            voice.is_loading() || voice.is_ready(),
+            "model failed to load"
+        );
         assert!(t0.elapsed() < Duration::from_secs(60), "model did not load");
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -129,7 +135,10 @@ fn eval_mode(mode: VoiceMode) {
     let mut total_chunks = 0usize;
     let mut total_feed_ms = 0.0f64;
 
-    println!("\n=== Accuracy Matrix: {mode:?} ({}) ===", voice.diagnostics().backend);
+    println!(
+        "\n=== Accuracy Matrix: {mode:?} ({}) ===",
+        voice.diagnostics().backend
+    );
     for (cond_name, transform) in conditions {
         let mut c_tp = 0;
         let mut c_pos = 0;
@@ -159,8 +168,7 @@ fn eval_mode(mode: VoiceMode) {
             for _ in 0..50 {
                 feed(&zero);
             }
-            let heard: Vec<(VoiceKind, String)> =
-                rx.try_iter().map(|h| (h.kind, h.text)).collect();
+            let heard: Vec<(VoiceKind, String)> = rx.try_iter().map(|h| (h.kind, h.text)).collect();
             match expected {
                 Some((ek, et)) => {
                     c_pos += 1;

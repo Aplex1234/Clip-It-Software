@@ -1,14 +1,14 @@
 //! Controller and racing wheel buttons via Windows WinMM Joystick API (`joyGetPosEx`).
 //! Keeps working while a game has focus; maps Xbox and PlayStation button labels.
 
-use std::collections::{HashMap, HashSet};
 use parking_lot::Mutex;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{unbounded, Receiver, RecvTimeoutError, Sender};
 use windows::core::PCWSTR;
 use windows::Win32::Media::Multimedia::{
-    joyGetDevCapsW, joyGetNumDevs, joyGetPosEx, JOYCAPS_HASPOV, JOYCAPSW, JOYINFOEX,
+    joyGetDevCapsW, joyGetNumDevs, joyGetPosEx, JOYCAPSW, JOYCAPS_HASPOV, JOYINFOEX,
     JOY_RETURNBUTTONS, JOY_RETURNPOV,
 };
 
@@ -197,7 +197,11 @@ fn read_buttons(index: u32, has_pov: bool) -> Option<HashSet<String>> {
 fn slot_device_id(index: u32) -> Option<String> {
     let mut caps = JOYCAPSW::default();
     let err = unsafe {
-        joyGetDevCapsW(index as usize, &mut caps, std::mem::size_of::<JOYCAPSW>() as u32)
+        joyGetDevCapsW(
+            index as usize,
+            &mut caps,
+            std::mem::size_of::<JOYCAPSW>() as u32,
+        )
     };
     if err != 0 {
         return None;
@@ -219,7 +223,11 @@ fn scan_devices() -> Vec<PadDevice> {
         }
         let mut caps = JOYCAPSW::default();
         let err = unsafe {
-            joyGetDevCapsW(i as usize, &mut caps, std::mem::size_of::<JOYCAPSW>() as u32)
+            joyGetDevCapsW(
+                i as usize,
+                &mut caps,
+                std::mem::size_of::<JOYCAPSW>() as u32,
+            )
         };
         if err != 0 {
             continue;
@@ -255,7 +263,10 @@ pub struct GamepadWatcher {
 
 impl GamepadWatcher {
     pub fn start(tx: Sender<PadButton>) -> Self {
-        Self { tx, state: Mutex::new(WatcherState::Unused) }
+        Self {
+            tx,
+            state: Mutex::new(WatcherState::Unused),
+        }
     }
 
     pub fn set_active(&self, on: bool) {
@@ -283,7 +294,11 @@ impl GamepadWatcher {
     }
 }
 
-fn watch_buttons(tx: Sender<PadButton>, control: Receiver<bool>, scan: impl Fn() -> Vec<PadDevice>) {
+fn watch_buttons(
+    tx: Sender<PadButton>,
+    control: Receiver<bool>,
+    scan: impl Fn() -> Vec<PadDevice>,
+) {
     while let Ok(on) = control.recv() {
         if !on {
             continue;
@@ -294,7 +309,14 @@ fn watch_buttons(tx: Sender<PadButton>, control: Receiver<bool>, scan: impl Fn()
         loop {
             if last_scan.elapsed() >= Duration::from_secs(SCAN_SECS) {
                 let next = scan();
-                last.retain(|idx, _| devices.iter().any(|old| old.index == *idx && next.iter().any(|d| d.index == *idx && d.id == old.id && d.name == old.name)));
+                last.retain(|idx, _| {
+                    devices.iter().any(|old| {
+                        old.index == *idx
+                            && next
+                                .iter()
+                                .any(|d| d.index == *idx && d.id == old.id && d.name == old.name)
+                    })
+                });
                 devices = next;
                 last_scan = Instant::now();
             }
@@ -305,8 +327,7 @@ fn watch_buttons(tx: Sender<PadButton>, control: Receiver<bool>, scan: impl Fn()
                 };
                 let prev = last.insert(dev.index, down.clone());
                 if let Some(before) = prev {
-                    let mut newly_pressed: Vec<&String> =
-                        down.difference(&before).collect();
+                    let mut newly_pressed: Vec<&String> = down.difference(&before).collect();
                     if !newly_pressed.is_empty()
                         && slot_device_id(dev.index).as_deref() != Some(dev.id.as_str())
                     {

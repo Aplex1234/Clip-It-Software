@@ -93,7 +93,13 @@ fn load_base_rgba() -> (Vec<u8>, u32, u32) {
     use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
     let size = unsafe { GetSystemMetrics(SM_CXSMICON) };
     let size = if size > 0 { size as u32 } else { 16 };
-    let icon_rel = if version::PREVIEW { "assets/icon-preview.png" } else if version::DEV_BUILD { "assets/icon-dev.png" } else { "assets/icon.png" };
+    let icon_rel = if version::PREVIEW {
+        "assets/icon-preview.png"
+    } else if version::DEV_BUILD {
+        "assets/icon-dev.png"
+    } else {
+        "assets/icon.png"
+    };
     let path = version::resource(icon_rel);
     let img = image::open(path).or_else(|_| image::load_from_memory(EMBEDDED_ICON_PNG));
     let rgba = match img {
@@ -272,7 +278,11 @@ impl TrayController {
                         } else if ev.id == id_update {
                             let _ = cmd_tx.send(TrayCommand::RestartToUpdate);
                         } else if &ev.id == item_manual.id() {
-                            let _ = cmd_tx.send(if recording { TrayCommand::StopRecording } else { TrayCommand::StartRecording(desktop) });
+                            let _ = cmd_tx.send(if recording {
+                                TrayCommand::StopRecording
+                            } else {
+                                TrayCommand::StartRecording(desktop)
+                            });
                         } else if ev.id == id_pause {
                             let _ = cmd_tx.send(TrayCommand::TogglePause);
                         } else if ev.id == id_test {
@@ -305,7 +315,13 @@ impl TrayController {
                         recording = st.manual;
                         desktop = st.desktop;
                         item_manual.set_enabled(true);
-                        item_manual.set_text(if recording { "Stop recording" } else if desktop { "Record desktop" } else { "Record" });
+                        item_manual.set_text(if recording {
+                            "Stop recording"
+                        } else if desktop {
+                            "Record desktop"
+                        } else {
+                            "Record"
+                        });
                         item_pause.set_text(if st.running {
                             "Pause Detection"
                         } else {
@@ -328,8 +344,12 @@ impl TrayController {
                             },
                         };
                         let status_text = if recording {
-                            st.recording_label.clone().unwrap_or_else(|| "Manual recording".to_owned())
-                        } else { status_text };
+                            st.recording_label
+                                .clone()
+                                .unwrap_or_else(|| "Manual recording".to_owned())
+                        } else {
+                            status_text
+                        };
                         item_status.set_text(&status_text);
                         // Dynamically show/hide "Restart to Update (vX.Y.Z)" in the tray menu
                         if let Some(ver) = &st.update_ready {
@@ -431,9 +451,16 @@ mod badge_tests {
     #[test]
     fn tray_status_colors_follow_capture_even_when_detection_is_paused() {
         let mut state = TrayState {
-            status: AppStatus::Listening, running: true, manual: false, desktop: false,
-            colors: false, recording_label: None, game: None, blocked_app: None,
-            lost_sources: String::new(), update_ready: None,
+            status: AppStatus::Listening,
+            running: true,
+            manual: false,
+            desktop: false,
+            colors: false,
+            recording_label: None,
+            game: None,
+            blocked_app: None,
+            lost_sources: String::new(),
+            update_ready: None,
         };
         assert_eq!(state.icon(), IconState::Listening);
         state.colors = true;
@@ -466,7 +493,9 @@ mod badge_tests {
                 (IconState::Recording, [255, 55, 65, 255]),
                 (IconState::Attention, [255, 212, 45, 255]),
             ] {
-                assert!(badge_pixels(&base, size, size, state).chunks_exact(4).any(|p| p == color));
+                assert!(badge_pixels(&base, size, size, state)
+                    .chunks_exact(4)
+                    .any(|p| p == color));
             }
             let paused = badge_pixels(&base, size, size, IconState::Paused);
             let warning = badge_pixels(&base, size, size, IconState::Warning);

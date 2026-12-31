@@ -22,7 +22,11 @@ const IMAGE_EXTS: &[&str] = &[".jpg", ".jpeg", ".png"];
 
 /// Every file type the player and the screenshot viewer can open.
 pub fn media_extensions() -> impl Iterator<Item = &'static str> {
-    VIDEO_EXTS.iter().chain(AUDIO_EXTS).chain(IMAGE_EXTS).copied()
+    VIDEO_EXTS
+        .iter()
+        .chain(AUDIO_EXTS)
+        .chain(IMAGE_EXTS)
+        .copied()
 }
 
 /// The first of `paths` that can be opened, or a message saying why none can.
@@ -59,9 +63,15 @@ pub fn entry_for_file(path: &Path, history: &[HistoryEntry]) -> HistoryEntry {
     if let Some(entry) = known {
         return entry.clone();
     }
-    let modified = fs::metadata(path).and_then(|m| m.modified()).map_or_else(|_| Local::now(), Into::into);
+    let modified = fs::metadata(path)
+        .and_then(|m| m.modified())
+        .map_or_else(|_| Local::now(), Into::into);
     HistoryEntry {
-        title: path.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
+        title: path
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned(),
         time: modified.format("%Y-%m-%dT%H:%M:%S").to_string(),
         sound: String::new(),
         source: String::new(),
@@ -80,9 +90,9 @@ pub fn entry_for_file(path: &Path, history: &[HistoryEntry]) -> HistoryEntry {
 }
 
 pub(super) fn is_image(path: &Path) -> bool {
-    path.extension().and_then(|s| s.to_str()).is_some_and(|ext| {
-        IMAGE_EXTS.iter().any(|e| ext.eq_ignore_ascii_case(&e[1..]))
-    })
+    path.extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|ext| IMAGE_EXTS.iter().any(|e| ext.eq_ignore_ascii_case(&e[1..])))
 }
 
 pub const DAY: i64 = 86_400;
@@ -99,16 +109,20 @@ pub struct CleanupStamp {
 impl CleanupStamp {
     pub fn new(path: &str, recorded: i64) -> Option<Self> {
         let meta = fs::symlink_metadata(path).ok()?;
-        if !meta.is_file() || !Path::new(path).is_absolute() || !is_clip_media_file(Path::new(path)) {
+        if !meta.is_file() || !Path::new(path).is_absolute() || !is_clip_media_file(Path::new(path))
+        {
             return None;
         }
-        Some(Self { recorded, bytes: meta.len(), modified: meta.modified().ok()? })
+        Some(Self {
+            recorded,
+            bytes: meta.len(),
+            modified: meta.modified().ok()?,
+        })
     }
 
     pub fn matches(&self, path: &str) -> bool {
-        Self::new(path, self.recorded).is_some_and(|current| {
-            current.bytes == self.bytes && current.modified == self.modified
-        })
+        Self::new(path, self.recorded)
+            .is_some_and(|current| current.bytes == self.bytes && current.modified == self.modified)
     }
 }
 
@@ -160,7 +174,12 @@ impl HistoryEntry {
     }
 
     pub fn cleanup_deadline(&self, days: u32, earliest: i64) -> Option<i64> {
-        if !matches!(days, 7 | 14 | 30) || self.favorite || self.is_edited() || self.is_manual_recording() || self.status != "saved" {
+        if !matches!(days, 7 | 14 | 30)
+            || self.favorite
+            || self.is_edited()
+            || self.is_manual_recording()
+            || self.status != "saved"
+        {
             return None;
         }
         let start = self.cleanup.as_ref()?.recorded;
@@ -199,13 +218,19 @@ impl HistoryEntry {
     pub fn search_text(&self, today: NaiveDate) -> String {
         let app = self.game.trim();
         let app = if app.is_empty() { "Desktop" } else { app };
-        let name = Path::new(&self.file).file_name().unwrap_or_default().to_string_lossy();
+        let name = Path::new(&self.file)
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy();
         let mut text = format!("{} {} {} {}", self.title, app, self.time, name);
         if self.is_screenshot() {
             text.push_str(" screenshot screenshots screen shot");
         }
         if let Some(dt) = parse_entry_dt(&self.time) {
-            text.push_str(&dt.format(" %A %B %-d %Y %b %-d, %-I:%M %p %m/%d/%Y %-m/%-d/%Y").to_string());
+            text.push_str(
+                &dt.format(" %A %B %-d %Y %b %-d, %-I:%M %p %m/%d/%Y %-m/%-d/%Y")
+                    .to_string(),
+            );
             match (today - dt.date()).num_days() {
                 0 => text.push_str(" today"),
                 1 => text.push_str(" yesterday"),
@@ -216,7 +241,10 @@ impl HistoryEntry {
     }
 
     pub fn is_kept(&self) -> bool {
-        matches!(self.status.as_str(), "saved" | "unchecked" | "bookmarked" | "imported")
+        matches!(
+            self.status.as_str(),
+            "saved" | "unchecked" | "bookmarked" | "imported"
+        )
     }
 }
 
@@ -263,35 +291,58 @@ pub(super) fn recover_history(path: &Path) -> Recovered {
         Err(e) => {
             let unread = e.kind() != std::io::ErrorKind::NotFound;
             return match fallback() {
-                Some(items) => Recovered { items, warning: true, unread },
-                None => Recovered { items: vec![], warning: unread, unread },
-            }
+                Some(items) => Recovered {
+                    items,
+                    warning: true,
+                    unread,
+                },
+                None => Recovered {
+                    items: vec![],
+                    warning: unread,
+                    unread,
+                },
+            };
         }
     };
     if let Ok(items) = serde_json::from_slice(&raw) {
-        return Recovered { items, ..Default::default() };
+        return Recovered {
+            items,
+            ..Default::default()
+        };
     }
     let mut items = fallback().unwrap_or_default();
     // Parse each complete object independently so a malformed entry cannot hide later clips.
-    let mut indexes: HashMap<_, _> = items.iter().enumerate()
-        .map(|(i, e)| ((e.file.clone(), e.time.clone()), i)).collect();
+    let mut indexes: HashMap<_, _> = items
+        .iter()
+        .enumerate()
+        .map(|(i, e)| ((e.file.clone(), e.time.clone()), i))
+        .collect();
     let mut start = 0;
     let mut depth = 0;
     let mut quoted = false;
     let mut escaped = false;
     for (i, byte) in raw.iter().copied().enumerate() {
-        if escaped { escaped = false; continue; }
+        if escaped {
+            escaped = false;
+            continue;
+        }
         match byte {
             b'\\' if quoted => escaped = true,
             b'"' => quoted = !quoted,
             b'{' if !quoted => {
-                if depth == 0 { start = i; }
+                if depth == 0 {
+                    start = i;
+                }
                 depth += 1;
             }
             b'}' if !quoted && depth > 0 => {
                 depth -= 1;
-                if depth != 0 { continue; }
-                let Ok(entry) = serde_json::from_slice::<HistoryEntry>(&raw[start..=i]) else { continue };
+                if depth != 0 {
+                    continue;
+                }
+                let Ok(entry) = serde_json::from_slice::<HistoryEntry>(&raw[start..=i]) else {
+                    continue;
+                };
                 let key = (entry.file.clone(), entry.time.clone());
                 if let Some(&index) = indexes.get(&key) {
                     items[index] = entry;
@@ -303,15 +354,27 @@ pub(super) fn recover_history(path: &Path) -> Recovered {
             _ => (),
         }
     }
-    Recovered { items, warning: true, unread: false }
+    Recovered {
+        items,
+        warning: true,
+        unread: false,
+    }
 }
 
 #[test]
 fn damaged_history_keeps_complete_entries_and_original() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("history.json");
-    fs::write(&path, br#"[{"time":"a","favorite":true},{"time":bad},{"time":"c","title":"} ok"},{"time":"b""#).unwrap();
-    let Recovered { items, warning, unread } = recover_history(&path);
+    fs::write(
+        &path,
+        br#"[{"time":"a","favorite":true},{"time":bad},{"time":"c","title":"} ok"},{"time":"b""#,
+    )
+    .unwrap();
+    let Recovered {
+        items,
+        warning,
+        unread,
+    } = recover_history(&path);
     assert!(!unread);
     assert!(warning && items[0].favorite);
     assert_eq!(items[1].title, "} ok");
@@ -519,10 +582,20 @@ impl<T: Clone> AsyncCacheState<T> {
         }
     }
 
-    fn begin_load(&mut self, path: &str, max_entries: usize, non_missing_failures: u8) -> Option<u64> {
+    fn begin_load(
+        &mut self,
+        path: &str,
+        max_entries: usize,
+        non_missing_failures: u8,
+    ) -> Option<u64> {
         if self.entries.len() >= max_entries && !self.entries.contains_key(path) {
             // If every slot is loading, let the next UI pass retry.
-            let oldest = self.last_used.iter().min_by_key(|(_, tick)| **tick)?.0.clone();
+            let oldest = self
+                .last_used
+                .iter()
+                .min_by_key(|(_, tick)| **tick)?
+                .0
+                .clone();
             self.invalidate(&oldest);
         }
         self.last_used.remove(path);
@@ -595,9 +668,7 @@ fn lookup_or_schedule<T: Clone>(
             if !Path::new(path).is_file() {
                 return (None, None);
             }
-            let gen = inner
-                .lock()
-                .retry_after_return(key, failed_at, max_entries);
+            let gen = inner.lock().retry_after_return(key, failed_at, max_entries);
             (None, gen)
         }
     }
@@ -736,7 +807,11 @@ pub const THUMB_DEFAULT_WIDTH: usize = THUMB_WIDTH_TIERS[1];
 
 /// Smallest thumbnail tier at least `display_px` physical pixels wide (capped at the largest).
 pub fn thumbnail_tier(display_px: f32) -> usize {
-    let need = if display_px.is_finite() { display_px.ceil().max(0.0) as usize } else { 0 };
+    let need = if display_px.is_finite() {
+        display_px.ceil().max(0.0) as usize
+    } else {
+        0
+    };
     THUMB_WIDTH_TIERS
         .iter()
         .copied()
@@ -767,7 +842,11 @@ impl Default for VideoThumbnailCache {
             None
         } else {
             directories::BaseDirs::new().map(|base| {
-                DiskCache::new(base.cache_dir().join(version::APP_NAME).join("thumbnails-v1"))
+                DiskCache::new(
+                    base.cache_dir()
+                        .join(version::APP_NAME)
+                        .join("thumbnails-v1"),
+                )
             })
         };
         Self::with_disk(disk, |path, width| {
@@ -879,7 +958,11 @@ impl VideoThumbnailCache {
             return hit;
         }
         let gen = job_gen?;
-        if self.tx.send((key.clone(), path.to_string(), width, gen)).is_err() {
+        if self
+            .tx
+            .send((key.clone(), path.to_string(), width, gen))
+            .is_err()
+        {
             self.inner.lock().cancel_load(&key, gen);
         }
         None
@@ -915,8 +998,7 @@ fn sum_clip_bytes(dir: &Path, depth: u8) -> u64 {
         }
         let path = entry.path();
         if ft.is_file() {
-            if is_clip_media_file(&path) || is_image(&path)
-            {
+            if is_clip_media_file(&path) || is_image(&path) {
                 if let Ok(meta) = entry.metadata() {
                     total = total.saturating_add(meta.len());
                 }
@@ -980,10 +1062,7 @@ impl StorageCache {
         const TTL: std::time::Duration = std::time::Duration::from_secs(120);
         let mut st = self.inner.lock();
         let same_folder = st.folder == folder;
-        let fresh = same_folder
-            && st
-                .updated_at
-                .is_some_and(|at| at.elapsed() < TTL);
+        let fresh = same_folder && st.updated_at.is_some_and(|at| at.elapsed() < TTL);
         let cached = if same_folder { st.summary } else { None };
         if !fresh && !st.refreshing {
             st.folder = folder.to_path_buf();
@@ -1020,7 +1099,11 @@ impl StorageCache {
                 }
                 st.refreshing = false;
             });
-            if st.worker.as_ref().is_none_or(|tx| tx.try_send(job).is_err()) {
+            if st
+                .worker
+                .as_ref()
+                .is_none_or(|tx| tx.try_send(job).is_err())
+            {
                 st.worker = None;
                 st.refreshing = false;
                 st.updated_at = Some(std::time::Instant::now());
@@ -1043,21 +1126,43 @@ mod tests {
             fs::write(&path, b"x").unwrap();
             path
         };
-        let (notes, clip, photo) = (make("notes.txt"), make("クリップ 1.MP4"), make("photo.JPEG"));
+        let (notes, clip, photo) = (
+            make("notes.txt"),
+            make("クリップ 1.MP4"),
+            make("photo.JPEG"),
+        );
         let folder = dir.path().join("folder.mp4");
         fs::create_dir(&folder).unwrap();
         let missing = dir.path().join("gone.wav");
 
-        let mixed = [notes.clone(), folder.clone(), missing.clone(), clip.clone(), photo.clone()];
+        let mixed = [
+            notes.clone(),
+            folder.clone(),
+            missing.clone(),
+            clip.clone(),
+            photo.clone(),
+        ];
         assert_eq!(openable_file(&mixed), Ok(clip.as_path()));
         assert_eq!(openable_file(&[photo.clone()]), Ok(photo.as_path()));
-        for bad in [vec![], vec![notes], vec![folder], vec![dir.path().to_path_buf()],
-            vec!["clip.mp4".into()], vec![r"\\.\pipe\x.mp4".into()],
-            vec!["//./pipe/x.mp4".into()], vec![r"\\?\pipe\x.mp4".into()], vec![r"\\?\GLOBALROOT\x.mp4".into()]]
-        {
-            assert!(openable_file(&bad).unwrap_err().contains("can't open"), "{bad:?}");
+        for bad in [
+            vec![],
+            vec![notes],
+            vec![folder],
+            vec![dir.path().to_path_buf()],
+            vec!["clip.mp4".into()],
+            vec![r"\\.\pipe\x.mp4".into()],
+            vec!["//./pipe/x.mp4".into()],
+            vec![r"\\?\pipe\x.mp4".into()],
+            vec![r"\\?\GLOBALROOT\x.mp4".into()],
+        ] {
+            assert!(
+                openable_file(&bad).unwrap_err().contains("can't open"),
+                "{bad:?}"
+            );
         }
-        assert!(openable_file(&[missing]).unwrap_err().contains("Couldn't find"));
+        assert!(openable_file(&[missing])
+            .unwrap_err()
+            .contains("Couldn't find"));
         for ext in media_extensions() {
             let path = make(&format!("a{ext}"));
             assert_eq!(openable_file(&[path.clone()]), Ok(path.as_path()));
@@ -1074,13 +1179,22 @@ mod tests {
         assert_eq!(outside.display_title(), "Holiday");
         assert!(parse_entry_dt(&outside.time).is_some());
 
-        let saved = HistoryEntry { title: "Goal".into(), favorite: true, runtime_id: 7, status: "saved".into(), ..outside };
+        let saved = HistoryEntry {
+            title: "Goal".into(),
+            favorite: true,
+            runtime_id: 7,
+            status: "saved".into(),
+            ..outside
+        };
         let shouted = PathBuf::from(clip.to_string_lossy().to_uppercase());
         assert_eq!(entry_for_file(&shouted, &[saved.clone()]).runtime_id, 7);
         let link = dir.path().join("Same file.mp4");
         fs::hard_link(&clip, &link).unwrap();
         assert_eq!(entry_for_file(&link, &[saved.clone()]).title, "Goal");
-        let dropped = HistoryEntry { status: "discarded".into(), ..saved };
+        let dropped = HistoryEntry {
+            status: "discarded".into(),
+            ..saved
+        };
         assert!(!entry_for_file(&clip, &[dropped]).in_library());
     }
 
@@ -1148,7 +1262,9 @@ mod tests {
         let loaded = load_history_from(&p);
         assert_eq!(loaded.len(), 2);
         assert_eq!(loaded.iter().filter(|e| e.is_kept()).count(), 1);
-        assert!(loaded.iter().any(|e| e.game == "Valorant" && (e.score - 0.72).abs() < 1e-4));
+        assert!(loaded
+            .iter()
+            .any(|e| e.game == "Valorant" && (e.score - 0.72).abs() < 1e-4));
     }
 
     #[test]
@@ -1289,14 +1405,20 @@ mod tests {
             VideoThumbnailCache::with_disk(Some(DiskCache::new(root.clone())), move |p, _| {
                 counter.fetch_add(1, Ordering::SeqCst);
                 let byte = *fs::read(p).ok()?.first()?;
-                Some(VideoThumbnail { width: 2, height: 1, rgba: vec![byte; 8] })
+                Some(VideoThumbnail {
+                    width: 2,
+                    height: 1,
+                    rgba: vec![byte; 8],
+                })
             })
         };
         let get = |cache: &VideoThumbnailCache, width| {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
             loop {
                 if let Some(t) = cache.get_or_load_sized(path.to_str().unwrap(), width) {
-                    let again = cache.get_or_load_sized(path.to_str().unwrap(), width).unwrap();
+                    let again = cache
+                        .get_or_load_sized(path.to_str().unwrap(), width)
+                        .unwrap();
                     assert!(Arc::ptr_eq(&t, &again));
                     return t.rgba.clone();
                 }
@@ -1552,7 +1674,10 @@ mod tests {
         for path in ["a.wav", "b.wav", "removed.wav", "last.wav"] {
             assert!(cache.get_or_load(path).is_none());
         }
-        let mut first = [events.recv_timeout(timeout).unwrap(), events.recv_timeout(timeout).unwrap()];
+        let mut first = [
+            events.recv_timeout(timeout).unwrap(),
+            events.recv_timeout(timeout).unwrap(),
+        ];
         first.sort();
         assert_eq!(first, [Path::new("a.wav"), Path::new("b.wav")]);
         assert!(events.recv_timeout(Duration::from_millis(100)).is_err());
@@ -1764,7 +1889,10 @@ mod tests {
         assert_eq!(thumbnail_tier(5000.0), 1920);
         assert_eq!(thumbnail_tier(f32::NAN), 480);
         for w in [1.0, 300.0, 700.0, 1000.0, 1500.0, 1920.0] {
-            assert!(thumbnail_tier(w) as f32 >= w, "tier must not upscale a {w}px card");
+            assert!(
+                thumbnail_tier(w) as f32 >= w,
+                "tier must not upscale a {w}px card"
+            );
         }
     }
 
@@ -1819,7 +1947,10 @@ mod tests {
             st.finish_load(key.into(), gen, Some(1), false);
         }
         assert!(matches!(st.lookup_or_start("a", 3), CacheLookup::Hit(1)));
-        assert!(matches!(st.lookup_or_start("c", 3), CacheLookup::StartLoad(_)));
+        assert!(matches!(
+            st.lookup_or_start("c", 3),
+            CacheLookup::StartLoad(_)
+        ));
         assert!(st.entries.contains_key("a"));
         assert!(!st.entries.contains_key("b"));
         assert!(st.is_loading("pending", pending));
@@ -1832,11 +1963,16 @@ mod tests {
         let gen = st.begin_load("a", 1, 0).unwrap();
         assert!(matches!(st.lookup_or_start("b", 1), CacheLookup::Pending));
         st.finish_load("a".into(), gen, None, true);
-        let CacheLookup::ProbeMissing(at) = st.lookup_or_start("a", 1) else { panic!() };
+        let CacheLookup::ProbeMissing(at) = st.lookup_or_start("a", 1) else {
+            panic!()
+        };
         let retry = st.retry_after_return("a", at, 1).unwrap();
         assert!(matches!(st.lookup_or_start("b", 1), CacheLookup::Pending));
         st.finish_load("a".into(), retry, None, true);
-        assert!(matches!(st.lookup_or_start("b", 1), CacheLookup::StartLoad(_)));
+        assert!(matches!(
+            st.lookup_or_start("b", 1),
+            CacheLookup::StartLoad(_)
+        ));
         assert_eq!(st.entries.len(), 1);
     }
 

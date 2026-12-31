@@ -47,13 +47,21 @@ pub(super) fn is_on(output: &IDXGIOutput1) -> bool {
 fn sdr_white(display: &[u16; 32]) -> Option<f32> {
     let (mut paths, mut modes) = (0, 0);
     unsafe {
-        if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut paths, &mut modes) != ERROR_SUCCESS {
+        if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut paths, &mut modes)
+            != ERROR_SUCCESS
+        {
             return None;
         }
         let mut path = vec![DISPLAYCONFIG_PATH_INFO::default(); paths as usize];
         let mut mode = vec![DISPLAYCONFIG_MODE_INFO::default(); modes as usize];
-        if QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &mut paths, path.as_mut_ptr(), &mut modes, mode.as_mut_ptr(), None)
-            != ERROR_SUCCESS
+        if QueryDisplayConfig(
+            QDC_ONLY_ACTIVE_PATHS,
+            &mut paths,
+            path.as_mut_ptr(),
+            &mut modes,
+            mode.as_mut_ptr(),
+            None,
+        ) != ERROR_SUCCESS
         {
             return None;
         }
@@ -65,7 +73,11 @@ fn sdr_white(display: &[u16; 32]) -> Option<f32> {
             name.header.adapterId = p.sourceInfo.adapterId;
             name.header.id = p.sourceInfo.id;
             if DisplayConfigGetDeviceInfo(&mut name.header) != 0
-                || !name.viewGdiDeviceName.iter().take_while(|c| **c != 0).eq(display.iter().take_while(|c| **c != 0))
+                || !name
+                    .viewGdiDeviceName
+                    .iter()
+                    .take_while(|c| **c != 0)
+                    .eq(display.iter().take_while(|c| **c != 0))
             {
                 return None;
             }
@@ -95,8 +107,19 @@ impl ToneMap {
         let compile = |entry: PCSTR, profile: PCSTR| -> Result<ID3DBlob> {
             let mut code = None;
             unsafe {
-                D3DCompile(SHADER.as_ptr().cast(), SHADER.len(), PCSTR::null(), None, None,
-                    entry, profile, 0, 0, &mut code, None)?;
+                D3DCompile(
+                    SHADER.as_ptr().cast(),
+                    SHADER.len(),
+                    PCSTR::null(),
+                    None,
+                    None,
+                    entry,
+                    profile,
+                    0,
+                    0,
+                    &mut code,
+                    None,
+                )?;
             }
             code.context("Missing shader")
         };
@@ -105,15 +128,21 @@ impl ToneMap {
         let (mut vertex, mut pixel, mut settings, mut view) = (None, None, None, None);
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         unsafe {
-            let bytes = |b: &ID3DBlob| std::slice::from_raw_parts(b.GetBufferPointer().cast::<u8>(), b.GetBufferSize());
+            let bytes = |b: &ID3DBlob| {
+                std::slice::from_raw_parts(b.GetBufferPointer().cast::<u8>(), b.GetBufferSize())
+            };
             device.CreateVertexShader(bytes(&vs), None, Some(&mut vertex))?;
             device.CreatePixelShader(bytes(&ps), None, Some(&mut pixel))?;
-            device.CreateBuffer(&D3D11_BUFFER_DESC {
-                ByteWidth: 16,
-                Usage: D3D11_USAGE_DEFAULT,
-                BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
-                ..Default::default()
-            }, None, Some(&mut settings))?;
+            device.CreateBuffer(
+                &D3D11_BUFFER_DESC {
+                    ByteWidth: 16,
+                    Usage: D3D11_USAGE_DEFAULT,
+                    BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
+                    ..Default::default()
+                },
+                None,
+                Some(&mut settings),
+            )?;
             device.CreateRenderTargetView(target, None, Some(&mut view))?;
             target.GetDesc(&mut desc);
         }
@@ -130,7 +159,10 @@ impl ToneMap {
 
     /// Follow the brightness slider without asking Windows on every frame.
     pub(super) fn refresh_white(&mut self, display: &[u16; 32]) -> Option<f32> {
-        if self.checked.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
+        if self
+            .checked
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(2))
+        {
             return None;
         }
         self.checked = Some(Instant::now());
@@ -139,10 +171,16 @@ impl ToneMap {
         (white != self.white).then_some(white)
     }
 
-    pub(super) fn draw(&mut self, ctx: &ID3D11DeviceContext, frame: &ID3D11Texture2D, white: Option<f32>) -> Result<()> {
+    pub(super) fn draw(
+        &mut self,
+        ctx: &ID3D11DeviceContext,
+        frame: &ID3D11Texture2D,
+        white: Option<f32>,
+    ) -> Result<()> {
         let mut input = None;
         unsafe {
-            ctx.GetDevice()?.CreateShaderResourceView(frame, None, Some(&mut input))?;
+            ctx.GetDevice()?
+                .CreateShaderResourceView(frame, None, Some(&mut input))?;
             // The hardware encoder shares this context from its own threads.
             let lock = ctx.cast::<ID3D11Multithread>().ok();
             if let Some(lock) = &lock {
@@ -150,7 +188,14 @@ impl ToneMap {
             }
             if let Some(white) = white {
                 self.white = white;
-                ctx.UpdateSubresource(&self.settings, 0, None, [white, 0., 0., 0.].as_ptr().cast(), 0, 0);
+                ctx.UpdateSubresource(
+                    &self.settings,
+                    0,
+                    None,
+                    [white, 0., 0., 0.].as_ptr().cast(),
+                    0,
+                    0,
+                );
             }
             ctx.RSSetViewports(Some(&[D3D11_VIEWPORT {
                 Width: self.size.0 as f32,
@@ -187,15 +232,29 @@ mod tests {
 
     fn linear(v: u8) -> f32 {
         let c = v as f32 / 255.;
-        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
     }
 
     /// Runs the real shader on the software renderer. No HDR display needed.
     fn convert(pixels: &[[f32; 3]], white: f32) -> Vec<[u8; 3]> {
         let (mut device, mut ctx) = (None, None);
         unsafe {
-            D3D11CreateDevice(None, D3D_DRIVER_TYPE_WARP, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                None, D3D11_SDK_VERSION, Some(&mut device), None, Some(&mut ctx)).unwrap();
+            D3D11CreateDevice(
+                None,
+                D3D_DRIVER_TYPE_WARP,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                Some(&mut ctx),
+            )
+            .unwrap();
             let (device, ctx) = (device.unwrap(), ctx.unwrap());
             let data: Vec<[f32; 4]> = pixels.iter().map(|p| [p[0], p[1], p[2], 1.]).collect();
             let desc = D3D11_TEXTURE2D_DESC {
@@ -204,7 +263,10 @@ mod tests {
                 MipLevels: 1,
                 ArraySize: 1,
                 Format: DXGI_FORMAT_R32G32B32A32_FLOAT,
-                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
                 Usage: D3D11_USAGE_DEFAULT,
                 BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
                 ..Default::default()
@@ -226,14 +288,18 @@ mod tests {
                 ..desc
             };
             let target = texture(&out, None);
-            ToneMap::new(&device, &target).unwrap().draw(&ctx, &frame, Some(white)).unwrap();
+            ToneMap::new(&device, &target)
+                .unwrap()
+                .draw(&ctx, &frame, Some(white))
+                .unwrap();
             out.BindFlags = 0;
             out.Usage = D3D11_USAGE_STAGING;
             out.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
             let copy = texture(&out, None);
             ctx.CopyResource(&copy, &target);
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-            ctx.Map(&copy, 0, D3D11_MAP_READ, 0, Some(&mut mapped)).unwrap();
+            ctx.Map(&copy, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+                .unwrap();
             let got = std::slice::from_raw_parts(mapped.pData.cast::<[u8; 4]>(), pixels.len());
             got.iter().map(|p| [p[2], p[1], p[0]]).collect()
         }
@@ -245,23 +311,39 @@ mod tests {
             // Everything up to the knee must match a normal display.
             let greys: Vec<_> = (0..=230u8).map(|v| [linear(v) * white; 3]).collect();
             for (v, got) in convert(&greys, white).iter().enumerate() {
-                assert!(got.iter().all(|c| c.abs_diff(v as u8) <= 1), "{v} became {got:?} at {white}");
+                assert!(
+                    got.iter().all(|c| c.abs_diff(v as u8) <= 1),
+                    "{v} became {got:?} at {white}"
+                );
             }
             let mixed = [[linear(200) * white, linear(40) * white, linear(90) * white]];
             let got = convert(&mixed, white)[0];
-            assert!(got[0].abs_diff(200) <= 1 && got[1].abs_diff(40) <= 1 && got[2].abs_diff(90) <= 1);
+            assert!(
+                got[0].abs_diff(200) <= 1 && got[1].abs_diff(40) <= 1 && got[2].abs_diff(90) <= 1
+            );
 
             // White stays white, and brighter light never gets darker.
-            let bright: Vec<_> = (0..60).map(|n| [white * (0.8 + n as f32 / 10.); 3]).collect();
+            let bright: Vec<_> = (0..60)
+                .map(|n| [white * (0.8 + n as f32 / 10.); 3])
+                .collect();
             let got = convert(&bright, white);
             assert!(got.windows(2).all(|p| p[0][0] <= p[1][0]));
             assert!(convert(&[[white; 3]], white)[0][0] >= 245);
             assert_eq!(got[59], [255; 3]);
 
             // A bright orange highlight stays orange. Out-of-range colors stay sane.
-            let odd = convert(&[[white * 4., white * 2., 0.], [-0.5, white * 0.5, -0.1]], white);
-            assert!(odd[0][0] > 250 && odd[0][1] < 200 && odd[0][2] == 0, "{odd:?}");
-            assert!(odd[1][0] == 0 && odd[1][2] == 0 && odd[1][1] > 180, "{odd:?}");
+            let odd = convert(
+                &[[white * 4., white * 2., 0.], [-0.5, white * 0.5, -0.1]],
+                white,
+            );
+            assert!(
+                odd[0][0] > 250 && odd[0][1] < 200 && odd[0][2] == 0,
+                "{odd:?}"
+            );
+            assert!(
+                odd[1][0] == 0 && odd[1][2] == 0 && odd[1][1] > 180,
+                "{odd:?}"
+            );
         }
     }
 
@@ -273,7 +355,10 @@ mod tests {
             let factory: IDXGIFactory1 = CreateDXGIFactory1().unwrap();
             let output = factory.EnumAdapters1(0).unwrap().EnumOutputs(0).unwrap();
             let white = sdr_white(&output.GetDesc().unwrap().DeviceName);
-            println!("HDR={}, SDR white={white:?}", is_on(&output.cast().unwrap()));
+            println!(
+                "HDR={}, SDR white={white:?}",
+                is_on(&output.cast().unwrap())
+            );
             assert!(white.is_some_and(|w| (1.0..=20.).contains(&w)));
         }
     }

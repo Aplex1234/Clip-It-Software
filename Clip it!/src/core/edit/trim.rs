@@ -120,7 +120,12 @@ impl Selection {
     pub(super) fn bytes(&self) -> u64 {
         match word(&self.sizes, 0) {
             Some(same) if self.sizes.len() == 4 => u64::from(same) * self.count,
-            _ => self.sizes.chunks_exact(4).filter_map(|s| word(s, 0)).map(u64::from).sum(),
+            _ => self
+                .sizes
+                .chunks_exact(4)
+                .filter_map(|s| word(s, 0))
+                .map(u64::from)
+                .sum(),
         }
     }
 }
@@ -139,18 +144,28 @@ impl Plan {
 }
 
 pub(super) fn timescale(header: &[u8]) -> Option<u32> {
-    let scale = word(header, match header.first()? {
-        0 => 12,
-        1 => 20,
-        _ => return None,
-    })?;
+    let scale = word(
+        header,
+        match header.first()? {
+            0 => 12,
+            1 => 20,
+            _ => return None,
+        },
+    )?;
     (scale != 0).then_some(scale)
 }
 
-pub(super) fn covers_track(times: &[u8], scale: u32, segment: u32, movie_scale: u32) -> Option<bool> {
-    let ticks = entries(times, 8)?.chunks_exact(8).try_fold(0u64, |sum, run| {
-        sum.checked_add(u64::from(word(run, 0)?) * u64::from(word(run, 4)?))
-    })?;
+pub(super) fn covers_track(
+    times: &[u8],
+    scale: u32,
+    segment: u32,
+    movie_scale: u32,
+) -> Option<bool> {
+    let ticks = entries(times, 8)?
+        .chunks_exact(8)
+        .try_fold(0u64, |sum, run| {
+            sum.checked_add(u64::from(word(run, 0)?) * u64::from(word(run, 4)?))
+        })?;
     Some(u128::from(segment) * u128::from(scale) >= u128::from(ticks) * u128::from(movie_scale))
 }
 
@@ -193,7 +208,9 @@ fn samples(data: &[u8], kind: &[u8; 4], start: f64, end: f64, output: bool) -> O
         if let Some(edits) = child(track, b"edts") {
             let list = entries(child(edits, b"elst")?, 12)?;
             let movie_scale = timescale(child(data, b"mvhd")?)?;
-            if list.len() != 12 || word(list, 4)? != 0 || word(list, 8)? != 65536
+            if list.len() != 12
+                || word(list, 4)? != 0
+                || word(list, 8)? != 65536
                 || !covers_track(times, scale, word(list, 0)?, movie_scale)?
             {
                 return None;
@@ -221,7 +238,8 @@ fn samples(data: &[u8], kind: &[u8; 4], start: f64, end: f64, output: bool) -> O
         // An absent sync table means every frame is a sync sample.
         if kind == b"vide" {
             if let Some(sync) = child(table, b"stss") {
-                if !entries(sync, 4)?.chunks_exact(4)
+                if !entries(sync, 4)?
+                    .chunks_exact(4)
                     .any(|s| word(s, 0).map(u64::from) == Some(first + 1))
                 {
                     return None;
@@ -237,28 +255,40 @@ fn samples(data: &[u8], kind: &[u8; 4], start: f64, end: f64, output: bool) -> O
         } else {
             sizes.get(4..8)?
         };
-        count = Some(Selection { count: last - first, sizes: selected.to_vec() });
+        count = Some(Selection {
+            count: last - first,
+            sizes: selected.to_vec(),
+        });
     }
     count
 }
 
 // Check the video track, not the movie duration: audio may outlast a stalled encoder.
 pub(super) fn complete_video(path: &Path, expected: f64) -> bool {
-    let Some(data) = movie(path) else { return false };
-    let Some(tracks) = boxes(&data) else { return false };
+    let Some(data) = movie(path) else {
+        return false;
+    };
+    let Some(tracks) = boxes(&data) else {
+        return false;
+    };
     tracks.into_iter().any(|(name, track)| {
         if name != b"trak" {
             return false;
         }
-        let Some(media) = child(track, b"mdia") else { return false };
+        let Some(media) = child(track, b"mdia") else {
+            return false;
+        };
         if child(media, b"hdlr").and_then(|h| h.get(8..12)) != Some(b"vide") {
             return false;
         }
-        let Some(header) = child(media, b"mdhd") else { return false };
+        let Some(header) = child(media, b"mdhd") else {
+            return false;
+        };
         let (Some(scale), Some(duration)) = (word(header, 12), word(header, 16)) else {
             return false;
         };
-        header.first() == Some(&0) && scale > 0
+        header.first() == Some(&0)
+            && scale > 0
             && (duration as f64 / scale as f64 - expected).abs() <= 0.2
     })
 }
@@ -286,12 +316,19 @@ mod tests {
     #[test]
     fn copies_may_only_lose_av1_delimiters() {
         let plan = |sizes: [u32; 2]| Plan {
-            video: Selection { count: 2, sizes: sizes.into_iter().flat_map(u32::to_be_bytes).collect() },
+            video: Selection {
+                count: 2,
+                sizes: sizes.into_iter().flat_map(u32::to_be_bytes).collect(),
+            },
             audio: None,
         };
         let source = plan([500, 90]);
-        assert!(source.copied_to(&plan([500, 90]), false) && source.copied_to(&plan([500, 90]), true));
-        assert!(source.copied_to(&plan([498, 88]), true) && !source.copied_to(&plan([498, 88]), false));
+        assert!(
+            source.copied_to(&plan([500, 90]), false) && source.copied_to(&plan([500, 90]), true)
+        );
+        assert!(
+            source.copied_to(&plan([498, 88]), true) && !source.copied_to(&plan([498, 88]), false)
+        );
         for sizes in [[499, 90], [500, 92], [90, 500]] {
             assert!(!source.copied_to(&plan(sizes), true));
         }

@@ -122,7 +122,11 @@ pub(super) struct Layers<'a> {
 }
 
 impl<'a> Layers<'a> {
-    pub(super) fn prepare(e: &'a Edit, export_dims: Option<(u32, u32)>, scratch: &Path) -> Result<Self> {
+    pub(super) fn prepare(
+        e: &'a Edit,
+        export_dims: Option<(u32, u32)>,
+        scratch: &Path,
+    ) -> Result<Self> {
         let mut layers = Self::default();
         if e.overlays.is_empty() {
             return Ok(layers);
@@ -133,7 +137,8 @@ impl<'a> Layers<'a> {
         // Expand outwards to chroma boundaries rather than exposing an edge.
         for cover in &e.overlays.covers {
             let [x, y, r, b] = cover.rect;
-            let low = |p: f64, n: u32| (2 * (p * n as f64 / 2.).floor() as u32).min(n.saturating_sub(2));
+            let low =
+                |p: f64, n: u32| (2 * (p * n as f64 / 2.).floor() as u32).min(n.saturating_sub(2));
             let high = |p: f64, n: u32| (2 * (p * n as f64 / 2.).ceil() as u32).min(n);
             let (x, y) = (low(x, width), low(y, height));
             let cw = high(r, width).saturating_sub(x).max(2).min(width - x);

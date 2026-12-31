@@ -10,8 +10,24 @@ pub const PREVIEW: bool = cfg!(feature = "preview-build");
 pub const DEV_BUILD: bool = cfg!(feature = "dev-build");
 /// The Microsoft Store installs updates itself and rejects apps that do it another way.
 pub const STORE: bool = cfg!(feature = "store-build");
-pub const APP_NAME: &str = if PREVIEW { "Clip it! Preview" } else if DEV_BUILD { "Clip it! Dev" } else if LOCAL_TEST { "Clip it! V2.21 Test" } else { BRAND_NAME };
-pub const APP_ID: &str = if PREVIEW { "ClipIt.Preview" } else if DEV_BUILD { "ClipIt.Dev" } else if LOCAL_TEST { "ClipIt.Test.V221" } else { "ClipIt.App" };
+pub const APP_NAME: &str = if PREVIEW {
+    "Clip it! Preview"
+} else if DEV_BUILD {
+    "Clip it! Dev"
+} else if LOCAL_TEST {
+    "Clip it! V2.21 Test"
+} else {
+    BRAND_NAME
+};
+pub const APP_ID: &str = if PREVIEW {
+    "ClipIt.Preview"
+} else if DEV_BUILD {
+    "ClipIt.Dev"
+} else if LOCAL_TEST {
+    "ClipIt.Test.V221"
+} else {
+    "ClipIt.App"
+};
 pub const UPDATE_CHANNEL: &str = "clip-it";
 pub const ORIGINAL_REPO: &str = "Bryson-he/laugh-clipper";
 pub const PRODUCT_INTERNAL_NAME: &str = "ClipIt";
@@ -181,7 +197,11 @@ pub fn parse_feed_config_json(raw: &str) -> Result<UpdateFeedConfig, String> {
         .and_then(normalize_thumbprint)
         .or_else(env_signer_thumbprint);
 
-    if let Some(raw_path) = obj.get("manifest_path").and_then(Value::as_str).map(str::trim) {
+    if let Some(raw_path) = obj
+        .get("manifest_path")
+        .and_then(Value::as_str)
+        .map(str::trim)
+    {
         let path = PathBuf::from(raw_path);
         if !path.is_absolute() {
             return Err("manifest_path must be an absolute local file path".to_string());
@@ -351,7 +371,9 @@ pub fn base_dir() -> PathBuf {
     }
     // The source folder is only for builds run straight from Cargo's output folder.
     let from_cargo = cfg!(debug_assertions)
-        || dir.components().any(|c| c.as_os_str().eq_ignore_ascii_case("target"));
+        || dir
+            .components()
+            .any(|c| c.as_os_str().eq_ignore_ascii_case("target"));
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     if from_cargo && (manifest.join("assets").is_dir() || manifest.join("models").is_dir()) {
         return manifest;
@@ -376,21 +398,64 @@ pub fn design_preview() -> bool {
 }
 
 pub fn window_title() -> &'static str {
-    if design_preview() { "Clip it! | V2.21 Design Preview" } else { APP_NAME }
+    if design_preview() {
+        "Clip it! | V2.21 Design Preview"
+    } else {
+        APP_NAME
+    }
 }
 
-/// Per-user profile directory, isolated for the local design preview.
+/// If a portable marker file (`portable.txt`, `portable`, or `.portable`) sits next to the
+/// executable, return the portable `data` folder inside that directory.
+pub(crate) fn portable_data_dir_for(exe_dir: &Path) -> Option<PathBuf> {
+    if exe_dir.join("portable.txt").is_file()
+        || exe_dir.join("portable").is_file()
+        || exe_dir.join(".portable").is_file()
+    {
+        Some(exe_dir.join("data"))
+    } else {
+        None
+    }
+}
+
+/// Whether Clip it! is running in portable mode (settings, history, logs, and models stored
+/// in a `data` subfolder next to the executable instead of `%APPDATA%`).
+pub fn is_portable() -> bool {
+    if STORE || PREVIEW || LOCAL_TEST || design_preview() || cfg!(test) {
+        return false;
+    }
+    static PORTABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *PORTABLE.get_or_init(|| {
+        std::env::current_exe()
+            .ok()
+            .and_then(|e| e.parent().and_then(portable_data_dir_for))
+            .is_some()
+    })
+}
+
+/// Per-user profile directory, isolated for the local design preview or portable mode.
 pub fn data_dir() -> PathBuf {
     if design_preview() {
         return PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/design-preview");
     }
     // Dev shares the installed Library; Preview and local tests have a private profile.
-    let profile = if PREVIEW || LOCAL_TEST { APP_NAME } else { BRAND_NAME };
+    let profile = if PREVIEW || LOCAL_TEST {
+        APP_NAME
+    } else {
+        BRAND_NAME
+    };
     // Tests must never read or save the real Library and settings.
     #[cfg(test)]
     return test_root(std::env::var_os("APPDATA")).join(profile);
     #[cfg(not(test))]
     {
+        if is_portable() {
+            if let Ok(exe) = std::env::current_exe() {
+                if let Some(dir) = exe.parent().and_then(portable_data_dir_for) {
+                    return dir;
+                }
+            }
+        }
         if let Some(appdata) = std::env::var_os("APPDATA") {
             if !appdata.is_empty() {
                 return PathBuf::from(appdata).join(profile);
@@ -407,7 +472,9 @@ pub fn data_dir() -> PathBuf {
 #[cfg(test)]
 fn test_root(appdata: Option<std::ffi::OsString>) -> PathBuf {
     let temp = std::env::temp_dir();
-    appdata.map(PathBuf::from).filter(|dir| dir.starts_with(&temp))
+    appdata
+        .map(PathBuf::from)
+        .filter(|dir| dir.starts_with(&temp))
         .unwrap_or_else(|| temp.join(format!("clip-it-tests-{}", std::process::id())))
 }
 
@@ -442,7 +509,10 @@ mod tests {
     #[test]
     fn tests_never_use_the_real_profile() {
         let temp = std::env::temp_dir();
-        let real = directories::BaseDirs::new().unwrap().config_dir().to_owned();
+        let real = directories::BaseDirs::new()
+            .unwrap()
+            .config_dir()
+            .to_owned();
         for appdata in [Some(real.clone().into_os_string()), None, Some("".into())] {
             let root = test_root(appdata);
             assert!(root.starts_with(&temp) && root != real, "{root:?}");
@@ -456,11 +526,24 @@ mod tests {
 
     #[test]
     fn loopback_check_reads_the_real_host() {
-        for ok in ["http://127.0.0.1", "http://127.0.0.1:8080/a", "http://LOCALHOST/a", "http://[::1]:9/a"] {
+        for ok in [
+            "http://127.0.0.1",
+            "http://127.0.0.1:8080/a",
+            "http://LOCALHOST/a",
+            "http://[::1]:9/a",
+        ] {
             assert!(is_loopback_http_url(ok), "{ok}");
         }
-        for bad in ["http://127.0.0.1:x@example.com/a", "http://localhost:80@example.com", "http://localhost@example.com",
-            "http://127.0.0.1.example.com", "http://example.com/127.0.0.1", "https://127.0.0.1", "ftp://127.0.0.1", "127.0.0.1"] {
+        for bad in [
+            "http://127.0.0.1:x@example.com/a",
+            "http://localhost:80@example.com",
+            "http://localhost@example.com",
+            "http://127.0.0.1.example.com",
+            "http://example.com/127.0.0.1",
+            "https://127.0.0.1",
+            "ftp://127.0.0.1",
+            "127.0.0.1",
+        ] {
             assert!(!is_loopback_http_url(bad), "{bad}");
         }
     }
@@ -474,11 +557,15 @@ mod tests {
         });
         assert_eq!(
             parse_feed_config_json(&config.to_string()).unwrap(),
-            UpdateFeedConfig::LocalManifest { path, required_signer_thumbprint: None }
+            UpdateFeedConfig::LocalManifest {
+                path,
+                required_signer_thumbprint: None
+            }
         );
-        assert!(parse_feed_config_json(
-            r#"{"channel":"clip-it","manifest_path":"manifest.json"}"#
-        ).is_err());
+        assert!(
+            parse_feed_config_json(r#"{"channel":"clip-it","manifest_path":"manifest.json"}"#)
+                .is_err()
+        );
     }
 
     #[test]
@@ -536,13 +623,40 @@ mod tests {
             r#"{"channel":"clip-it","feed_url":"http://example.com/manifest.json"}"#;
         assert!(parse_feed_config_json(insecure_http).is_err());
 
-        let valid_https = r#"{"channel":"clip-it","feed_url":"https://updates.example.com/manifest.json"}"#;
+        let valid_https =
+            r#"{"channel":"clip-it","feed_url":"https://updates.example.com/manifest.json"}"#;
         assert_eq!(
             parse_feed_config_json(valid_https).unwrap(),
             UpdateFeedConfig::ManifestUrl {
                 url: "https://updates.example.com/manifest.json".to_string(),
                 required_signer_thumbprint: None,
             }
+        );
+    }
+
+    #[test]
+    fn test_portable_marker_detection() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(portable_data_dir_for(dir.path()).is_none());
+
+        fs::write(dir.path().join("portable.txt"), "portable").unwrap();
+        assert_eq!(
+            portable_data_dir_for(dir.path()),
+            Some(dir.path().join("data"))
+        );
+        fs::remove_file(dir.path().join("portable.txt")).unwrap();
+
+        fs::write(dir.path().join("portable"), "").unwrap();
+        assert_eq!(
+            portable_data_dir_for(dir.path()),
+            Some(dir.path().join("data"))
+        );
+        fs::remove_file(dir.path().join("portable")).unwrap();
+
+        fs::write(dir.path().join(".portable"), "").unwrap();
+        assert_eq!(
+            portable_data_dir_for(dir.path()),
+            Some(dir.path().join("data"))
         );
     }
 }

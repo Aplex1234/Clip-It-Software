@@ -88,8 +88,10 @@ impl Viewer {
                     else {
                         return None;
                     };
-                    let name = super::super::app_ui::egui_key_to_hotkey_name(*key)
-                        .or_else(|| physical_key.and_then(super::super::app_ui::egui_key_to_hotkey_name))?;
+                    let name =
+                        super::super::app_ui::egui_key_to_hotkey_name(*key).or_else(|| {
+                            physical_key.and_then(super::super::app_ui::egui_key_to_hotkey_name)
+                        })?;
                     Some(hotkey::KeyCombo {
                         ctrl: modifiers.ctrl,
                         alt: modifiers.alt,
@@ -117,7 +119,8 @@ impl Viewer {
         {
             self.step(false);
         } else if redo.clicked()
-            || pressed.is_some() && pressed == hotkey::parse_hotkey(&settings.editor_redo) {
+            || pressed.is_some() && pressed == hotkey::parse_hotkey(&settings.editor_redo)
+        {
             self.step(true);
         }
     }

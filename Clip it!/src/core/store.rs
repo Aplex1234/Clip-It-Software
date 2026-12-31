@@ -19,7 +19,10 @@ static LAST_REFRESH: Mutex<Option<Instant>> = Mutex::new(None);
 static TASK: Mutex<()> = Mutex::new(());
 
 fn is_on(state: StartupTaskState) -> bool {
-    matches!(state, StartupTaskState::Enabled | StartupTaskState::EnabledByPolicy)
+    matches!(
+        state,
+        StartupTaskState::Enabled | StartupTaskState::EnabledByPolicy
+    )
 }
 
 fn startup_task() -> windows::core::Result<StartupTask> {
@@ -27,12 +30,14 @@ fn startup_task() -> windows::core::Result<StartupTask> {
 }
 
 fn in_background(work: impl FnOnce() -> windows::core::Result<()> + Send + 'static) {
-    let _ = std::thread::Builder::new().name("store-startup".into()).spawn(move || {
-        let _one_at_a_time = TASK.lock();
-        if let Err(e) = work() {
-            log::warn!("Windows startup task: {e}");
-        }
-    });
+    let _ = std::thread::Builder::new()
+        .name("store-startup".into())
+        .spawn(move || {
+            let _one_at_a_time = TASK.lock();
+            if let Err(e) = work() {
+                log::warn!("Windows startup task: {e}");
+            }
+        });
 }
 
 /// The last known state. Asking Windows takes a moment, so the settings page never waits for it.
@@ -58,7 +63,10 @@ pub fn set_startup(on: bool) {
             task.Disable()?;
             task.State()?
         };
-        log::info!("Start with Windows: asked for {on}, Windows reports state {}", state.0);
+        log::info!(
+            "Start with Windows: asked for {on}, Windows reports state {}",
+            state.0
+        );
         STARTS_WITH_WINDOWS.store(is_on(state), Ordering::Relaxed);
         // Once someone turns it off in Windows Settings, only they can turn it back on there.
         if on && state == StartupTaskState::DisabledByUser {
@@ -79,9 +87,15 @@ pub fn launched_at_sign_in() -> bool {
 pub fn private_data_dir() -> Option<PathBuf> {
     let mut len = 256u32;
     let mut name = [0u16; 256];
-    unsafe { GetCurrentPackageFamilyName(&mut len, Some(PWSTR(name.as_mut_ptr()))) }.ok().ok()?;
+    unsafe { GetCurrentPackageFamilyName(&mut len, Some(PWSTR(name.as_mut_ptr()))) }
+        .ok()
+        .ok()?;
     let family = super::winutil::from_wide_slice(&name);
     let local = directories::BaseDirs::new()?.data_local_dir().to_path_buf();
-    let dir = local.join("Packages").join(family).join(r"LocalCache\Roaming").join(super::version::APP_NAME);
+    let dir = local
+        .join("Packages")
+        .join(family)
+        .join(r"LocalCache\Roaming")
+        .join(super::version::APP_NAME);
     dir.is_dir().then_some(dir)
 }

@@ -9,22 +9,30 @@
     [hidden] { display:none !important }
     /* Parts only the new look has. player.rs adds the class and player_new.css. */
     :root:not(.new) [data-new] { display:none !important }
+    @font-face {font-family:Brand;font-weight:600;src:url(/brand-600.ttf)}
+    @font-face {font-family:Brand;font-weight:800;src:url(/brand-800.ttf)}
     :root {
-      color-scheme:dark; --bg:#0d0d10; --fg:#f3f3f5; --dim:#a3a3ad; --line:#2c2d35;
-      --surface:#1c1c22; --hover:#292931; --accent:#f2b48e; --ink:#25160e;
-      --tint:#38251c; --danger:#ff9898; --handle:#edaa83;
+      color-scheme:dark; --bg:#0d0d10; --rail:#131016; --card:#16151b; --fg:#f3f3f5; --dim:#a3a3ad; --muted:#7f7c87; --line:#2c2d35; --line2:#383642;
+      --surface:#1c1c22; --hover:#292931; --accent:#f2b48e; --accent2:#ffc79f; --ink:#25160e;
+      --tint:#38251c; --tint-line:#6b4530; --danger:#ff9898; --danger-bg:#bd474726; --handle:#edaa83;
     }
     :root.light {
-      color-scheme:light; --bg:#fafafa; --fg:#1e2026; --dim:#555b66; --line:#d9dbe1;
-      --surface:white; --hover:#e8e9ee; --accent:#a7411b; --ink:white; --tint:#fbe7da; --danger:#b52c31;
+      color-scheme:light; --bg:#fafafa; --rail:#f2ece7; --card:#ffffff; --fg:#1e2026; --dim:#555b66; --muted:#7a726d; --line:#d9dbe1; --line2:#cfc5bc;
+      --surface:white; --hover:#e8e9ee; --accent:#a7411b; --accent2:#a7411b; --ink:white; --tint:#fbe7da; --tint-line:#e3ad8c; --danger:#b52c31; --danger-bg:#b52c311a;
     }
     body {margin:0; background:var(--bg);color:var(--fg);font:14px "Segoe UI",sans-serif;user-select:none;scrollbar-width:thin;overflow-x:hidden}
     main {max-width:1480px;margin:auto}
-    #workspace {height:100dvh;min-height:480px;padding-bottom:4px;display:flex;flex-direction:column;gap:14px}
-    header,.row,button,label,#tabs {display:flex;align-items:center;gap:10px}
+    #workspace {height:100dvh;min-height:480px;padding-bottom:4px;display:flex;flex-direction:column;gap:12px}
+    header,.row,button,label {display:flex;align-items:center;gap:10px}
     header {min-height:48px}
     .grow {flex:1;min-width:0}
     header b,header small {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .metaRow {display:flex;align-items:center;gap:8px;min-width:0;margin-top:2px}
+    .metaRow small {margin:0;min-width:0}
+    #reveal {height:24px;padding:0 7px;gap:5px;border-radius:6px;font-size:11.5px;border:1px solid transparent;background:none;color:var(--dim);flex:none}
+    #reveal svg {width:13px;height:13px}
+    #reveal:hover {background:var(--surface);border-color:var(--line);color:var(--fg)}
+    .hdrSep {width:1px;height:22px;background:var(--line);margin:0 4px;flex:none}
     b,h2 {font-weight:600}
     header b {font-size:20px}
     small,.muted,aside label {color:var(--dim);font-size:12px}
@@ -70,12 +78,93 @@
     #captionInline {position:absolute;inset:0;width:100%;height:100%;font:inherit;text-align:center;background:#17171c;color:white;-webkit-text-stroke:0;cursor:text;user-select:text;border:0;padding:0}
     #captionLive.editing #captionResize {display:none}
     #captionLive.editing #captionWords {visibility:hidden}
+    #subtitleLive {position:absolute;pointer-events:none;z-index:3;user-select:none}
+    #subtitleCanvas {display:block;width:100%;height:100%}
+    #subDragHint {position:absolute;left:50%;transform:translateX(-50%);display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border-radius:999px;background:rgba(14,12,17,.78);border:1px solid color-mix(in srgb,var(--accent) 34%,transparent);color:var(--dim);font-family:Brand,"Segoe UI",sans-serif;font-size:10.5px;font-weight:600;white-space:nowrap;pointer-events:none;z-index:4;opacity:0;transition:opacity .15s}
+    #subDragHint svg {width:11px;height:11px;color:var(--accent)}
+    #subDragHint.show {opacity:.92}
+    #cropLive {position:absolute;z-index:60;touch-action:none;user-select:none}
+    .cropAreaRow {display:flex;align-items:center;justify-content:space-between;padding:9px 11px;background:var(--surface);border:1px solid var(--line);border-radius:10px;font-size:12.5px}
+    .cropAreaRow b {font-variant-numeric:tabular-nums;color:var(--fg)}
+    .cropRatios {display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:6px}
+    .cropRatios button {height:32px;padding:0 6px;font-size:12px;border-radius:8px;background:var(--surface);border:1px solid var(--line);color:var(--dim)}
+    .cropRatios button:hover {background:var(--hover);color:var(--fg)}
+    .cropRatios button.active {background:var(--tint);border-color:var(--tint-line);color:var(--accent2)}
+    .subCard {padding:12px 13px;background:var(--surface);border:1px solid var(--line);border-radius:12px;font-size:12.5px;line-height:1.45}
+    .subCard p {margin:0 0 9px;color:var(--dim)}
+    .subCardRow {display:flex;gap:8px;align-items:center}
+    .subCardRow button {flex:1;height:32px;font-size:12.5px}
+    .subBarTrack {height:6px;background:var(--bg);border-radius:99px;overflow:hidden;margin:8px 0}
+    .subBarFill {height:100%;width:0%;background:var(--accent);border-radius:99px;transition:width .18s ease}
+    .subEmptyCard {background:var(--rail);border:1px solid var(--line);border-radius:13px;padding:18px 14px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:9px}
+    .subEmptyIcon {width:42px;height:42px;border-radius:12px;background:var(--tint);border:1px solid var(--tint-line);color:var(--accent);display:grid;place-items:center}
+    .subEmptyIcon svg {width:20px;height:20px}
+    .subEmptyCard h3 {margin:0;font-family:Brand,"Segoe UI",sans-serif;font-weight:800;font-size:15px;color:var(--fg)}
+    .subEmptyCard p {margin:0;font-size:12px;color:var(--dim);line-height:1.45}
+    .subEmptyCard #subGen {width:100%;margin-top:2px}
+    .subEmptyNote {font-size:11px;color:var(--muted)}
+    .subSecLabel {display:flex;align-items:center;justify-content:space-between;font-size:11.5px;font-weight:600;color:var(--dim);margin:0 0 6px}
+    .subSecLabel span:last-child {font-weight:400;font-size:11px;color:var(--muted)}
+    .subStyleGrid {display:grid;grid-template-columns:1fr 1fr;gap:7px}
+    .subStyleCard {display:flex;flex-direction:column;align-items:stretch;gap:5px;height:auto;padding:7px 7px 6px;border-radius:11px;background:var(--surface);border:1px solid var(--line);text-align:left;transition:border-color .14s,background .14s}
+    .subStyleCard:hover {background:var(--hover)}
+    .subStyleCard.active {border-color:var(--accent);background:color-mix(in srgb,var(--surface),var(--accent) 10%);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 25%,transparent)}
+    .subStylePrev {height:32px;border-radius:7px;background:linear-gradient(135deg,#1b2430 0%,#16141d 55%,#2b1f1a 100%);display:flex;align-items:center;justify-content:center;gap:4px;font-family:Brand,"Segoe UI",sans-serif;font-weight:800;font-size:12px;letter-spacing:-.01em}
+    .spOut {color:#fff;-webkit-text-stroke:1.6px #09080c;paint-order:stroke fill}
+    .spPop {color:#ffe135;transform:scale(1.13);-webkit-text-stroke:1.6px #09080c;paint-order:stroke fill}
+    .spPill {background:#ffe135;color:#151219;padding:1px 6px;border-radius:4px;font-size:11px}
+    .spBox {background:rgba(12,11,16,.86);color:#fff;padding:2px 8px;border-radius:5px;font-size:11px}
+    .subStyleName {display:flex;align-items:center;justify-content:space-between;font-family:Brand,"Segoe UI",sans-serif;font-weight:600;font-size:11.5px;color:var(--fg)}
+    .subStyleCard.active .subStyleName {color:var(--accent2)}
+    .subStyleName i {font-style:normal;font-family:"Segoe UI",sans-serif;font-weight:500;font-size:10px;color:var(--muted)}
+    .subLookCard {margin-top:11px;background:var(--rail);border:1px solid var(--line);border-radius:12px;padding:10px 11px;display:flex;flex-direction:column;gap:9px}
+    .subSwatches {display:flex;align-items:center;gap:7px;height:24px}
+    .subSwatches button {width:20px;height:20px;padding:0;border-radius:50%;border:1px solid #80808070;flex:none;cursor:pointer}
+    .subSwatches button.active {outline:2px solid var(--accent);outline-offset:2px}
+    .subSwatches .any {margin-left:auto;background:conic-gradient(from 90deg,red,#ff0,#0f0,#0ff,#00f,#f0f,red) !important}
+    .subSwitches {display:flex;flex-direction:column;gap:6px;padding-top:7px;border-top:1px solid var(--line)}
+    .subSwitchRow {display:flex;align-items:center;justify-content:space-between;width:100%;height:auto;padding:2px 0;margin:0;border:0;background:none;color:var(--fg);font-size:12px;font-weight:500;cursor:pointer;text-align:left}
+    .subSwitchRow:hover {background:none;color:var(--fg)}
+    .swTrack {width:34px;height:19px;border-radius:999px;background:var(--line2);position:relative;transition:background .15s;flex:none}
+    .swTrack::after {content:"";position:absolute;top:2.5px;left:2.5px;width:14px;height:14px;border-radius:50%;background:#fffaf3;transition:transform .15s;box-shadow:0 1px 3px #0006}
+    .subSwitchRow[aria-checked=true] .swTrack {background:var(--accent)}
+    .subSwitchRow[aria-checked=true] .swTrack::after {transform:translateX(15px);background:var(--ink)}
+    .subCtrlRow {display:grid;grid-template-columns:minmax(0,.92fr) minmax(0,1.18fr);gap:8px;align-items:end;padding-top:7px;border-top:1px solid var(--line)}
+    .subCtrlRow input[type=range] {margin:5px 0 3px}
+    .subPosSeg {display:grid;grid-template-columns:repeat(3,1fr);gap:2px;padding:2px;background:var(--surface);border:1px solid var(--line);border-radius:8px}
+    .subPosSeg button {height:24px;padding:0 3px;border:0;border-radius:6px;background:none;color:var(--dim);font-size:11px;font-weight:600}
+    .subPosSeg button.active {background:var(--tint);color:var(--accent2)}
+    .subTranscriptHead {margin-top:12px}
+    .subList {display:flex;flex-direction:column;gap:5px;padding-bottom:4px}
+    .subCue {padding:7px 9px 8px 10px;background:transparent;border:1px solid var(--line);border-radius:10px;transition:border-color .14s,background .14s}
+    .subCue:hover {background:color-mix(in srgb,var(--surface),transparent 45%);border-color:var(--line2)}
+    .subCue.active {border-color:var(--tint-line);background:color-mix(in srgb,var(--surface),var(--accent) 7%);box-shadow:inset 3px 0 0 var(--accent)}
+    .subCueTop {display:flex;align-items:center;justify-content:space-between;gap:4px;margin-bottom:3px}
+    .subTs {font-size:10.5px;font-variant-numeric:tabular-nums;font-weight:600;color:var(--muted);background:none;border:0;padding:1px 3px;height:18px;border-radius:4px;cursor:pointer}
+    .subCue.active .subTs {color:var(--accent)}
+    .subTs:hover {background:var(--hover);color:var(--fg)}
+    .subCueBtns {display:flex;gap:2px;opacity:0;transition:opacity .14s}
+    .subCue:hover .subCueBtns,.subCue.active .subCueBtns,.subCue:focus-within .subCueBtns {opacity:1}
+    .subMini {height:19px;padding:0 5px;font-size:10.5px;border-radius:4px;border:0;background:none;color:var(--muted);cursor:pointer}
+    .subMini:hover {background:var(--hover);color:var(--fg)}
+    .subMini.del:hover {color:var(--danger)}
+    .subWords {display:flex;flex-wrap:wrap;gap:2px 3px;align-items:center;line-height:1.48}
+    .subWord {display:inline-flex;align-items:center;padding:1px 4px;border-radius:5px;background:transparent;border:0;color:var(--fg);font-size:13px;line-height:1.4;cursor:text;user-select:none;transition:background .1s,color .1s}
+    .subWord:hover {background:var(--hover)}
+    .subWord.spoken {background:var(--tint);color:var(--accent2);font-weight:600;box-shadow:inset 0 0 0 1px var(--tint-line)}
+    .subWordEdit {width:auto !important;height:24px;min-width:34px;max-width:100%;padding:0 6px;font-size:13px;border-radius:6px;border:1px solid var(--accent);background:var(--bg);color:var(--fg);outline:none}
+    #subLane {position:relative;height:16px;margin:6px 8px 0;background:var(--rail);border:1px solid var(--line);border-radius:5px;display:flex;align-items:center;padding:0 6px;overflow:hidden}
+    #subLaneLabel {font-size:10px;font-weight:600;color:var(--muted);background:var(--rail);padding-right:8px;z-index:2;flex:none;line-height:1}
+    #subLanePills {position:absolute;inset:3px 0}
+    .subLaneSeg {position:absolute;top:0;bottom:0;height:auto;min-width:3px;border-radius:3px;background:color-mix(in srgb,var(--accent) 30%,transparent);border:0;padding:0;cursor:pointer;display:block;transition:background .12s}
+    .subLaneSeg:hover {background:color-mix(in srgb,var(--accent) 62%,transparent)}
+    .subLaneSeg.active {background:var(--accent)}
     .controls {height:44px;flex:none;font-variant-numeric:tabular-nums;gap:6px}
     input[type=range] {height:4px;cursor:pointer;margin:0}
     #seek {width:100%;margin:12px 0 4px}
     #volume {width:clamp(52px,8vw,110px)}
     #actions {border-top:1px solid var(--line);padding-top:10px}
-    body.full #viewer {position:fixed;inset:0;background:#080809;color:white;z-index:10;padding:0 16px}
+    body.full #viewer {position:fixed;inset:0;background:#080809;color:white;z-index:40;padding:0 16px}
     body.full #total {color:#ccc}
     #left-side {flex:1;min-width:0;display:flex;flex-direction:column;gap:10px}
     #editBar {display:flex;align-items:center;gap:6px;flex:none}
@@ -99,12 +188,31 @@
     option:checked {background:var(--tint);color:var(--accent)}
     option:disabled {background:none;color:var(--dim);opacity:.5;cursor:default}
     option::checkmark {order:1;margin-left:auto;content:"✓"}
-    aside {width:clamp(250px,24vw,300px);flex:none;overflow:hidden auto;scrollbar-width:thin;border-left:1px solid var(--line);padding:0 4px 4px 18px}
-    #tabs {border-bottom:1px solid var(--line);gap:0;margin-bottom:14px}
-    #tabs button {flex:1;flex-direction:column;gap:4px;height:50px;padding:0;background:none;border:0;border-bottom:2px solid transparent;border-radius:8px 8px 0 0;color:var(--dim);font-size:12.5px}
-    #tabs button:hover {color:var(--fg)}
-    #tabs button.active {border-color:var(--accent);color:var(--accent)}
-    aside label {justify-content:space-between;margin:14px 0 6px}
+    aside {width:clamp(356px,30vw,412px);flex:none;display:flex;min-height:0;overflow:hidden;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:0}
+    #toolPane {flex:1;min-width:0;display:flex;flex-direction:column;min-height:0;position:relative}
+    #toolHeader {padding:13px 13px 11px 14px;border-bottom:1px solid var(--line);background:radial-gradient(120% 130% at 0% 0%,color-mix(in srgb,var(--accent) 12%,transparent) 0%,transparent 68%);display:flex;align-items:center;gap:10px;flex:none}
+    #toolBadge {width:34px;height:34px;border-radius:10px;background:var(--tint);border:1px solid var(--tint-line);color:var(--accent2);display:grid;place-items:center;flex:none}
+    #toolHeadCopy {min-width:0;flex:1}
+    #toolTitle {margin:0;font-family:Brand,"Segoe UI",sans-serif;font-weight:800;font-size:15.5px;letter-spacing:-.02em;line-height:1.2}
+    #toolNote {margin:2px 0 0;font-size:11.5px;color:var(--dim);line-height:1.3}
+    #subMoreBtn {width:30px;height:30px;padding:0;border-radius:8px;border:1px solid transparent;background:none;color:var(--dim);flex:none}
+    #subMoreBtn:hover,#subMoreBtn.open {background:var(--surface);border-color:var(--line);color:var(--fg)}
+    #subMoreBtn svg {stroke-width:2.6}
+    #subMoreMenu {position:absolute;top:52px;right:12px;width:180px;background:var(--surface);border:1px solid var(--line2);border-radius:12px;padding:5px;box-shadow:0 14px 36px #0008;z-index:30;display:flex;flex-direction:column;gap:2px}
+    #subMoreMenu button {justify-content:flex-start;height:32px;padding:0 9px;gap:9px;border:0;border-radius:8px;background:none;color:var(--fg);font-size:12px;font-weight:600}
+    #subMoreMenu button svg {width:14px;height:14px;color:var(--dim)}
+    #subMoreMenu button:hover {background:var(--hover)}
+    #subMoreMenu button.danger {color:var(--danger)}
+    #subMoreMenu button.danger svg {color:var(--danger)}
+    #subMoreMenu button.danger:hover {background:var(--danger-bg)}
+    #toolBody {flex:1;min-height:0;overflow:hidden auto;scrollbar-width:thin;padding:13px 14px 15px}
+    #tabs {width:68px;flex:none;background:var(--rail);border-left:1px solid var(--line);padding:9px 5px;display:flex;flex-direction:column;align-items:stretch;gap:5px;overflow-y:auto;scrollbar-width:none}
+    #tabs button {position:relative;flex:none;flex-direction:column;gap:4px;height:56px;padding:0 2px;background:none;border:1px solid transparent;border-radius:11px;color:var(--dim);font-family:Brand,"Segoe UI",sans-serif;font-weight:600;font-size:11px}
+    #tabs button svg {width:18px;height:18px}
+    #tabs button:hover {background:var(--surface);color:var(--fg)}
+    #tabs button.active {background:var(--tint);border-color:var(--tint-line);color:var(--accent2)}
+    .railDot {position:absolute;top:7px;right:8px;width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 8px color-mix(in srgb,var(--accent) 65%,transparent);pointer-events:none}
+    aside label {justify-content:space-between;margin:13px 0 6px}
     aside .panel > label:first-child {margin-top:0}
     aside input:not([type=range]),aside select {width:100%}
     aside input[type=range] {width:100%;margin:8px 0}
@@ -177,28 +285,50 @@
     dialog h2 {margin:0;font-size:18px}
     dialog p {margin:8px 0 22px;color:var(--dim);line-height:1.5}
     dialog div {display:flex;gap:8px;justify-content:flex-end}
-    @media(max-width:820px),(max-height:680px){
+    @media(max-width:1200px){
+      #stage {gap:16px}
+    }
+    @media(max-width:900px){
       #workspace {gap:8px}
       #stage {gap:12px}
-      #left-side {gap:4px}
-      aside {width:236px;padding-left:12px}
-      #tabs {margin-bottom:10px}
+      #left-side {gap:6px}
+      aside {width:332px}
+      #tabs {width:62px;padding:7px 4px}
+      #tabs button {height:50px;font-size:10.5px}
+      #toolHeader {padding:10px 12px}
+      #toolBody {padding:10px 12px}
+    }
+    @media(max-height:760px){
+      #workspace {gap:8px}
+      #left-side {gap:6px}
+      #toolHeader {padding:10px 12px}
+      #toolBody {padding:10px 12px 12px}
+      #tabs {padding:7px 5px;gap:4px}
+      #tabs button {height:50px;font-size:10.5px}
+      .subStyleGrid {gap:6px}
+      .subStyleCard {padding:6px 6px 5px;gap:4px}
+      .subStylePrev {height:27px}
+      .subLookCard {margin-top:8px;padding:8px 10px;gap:7px}
+      .subSwitches {gap:4px;padding-top:6px}
+      .subCtrlRow {padding-top:6px}
+      .subTranscriptHead {margin-top:9px}
       aside label {margin-top:9px}
       details {margin-top:8px}
       .controls {height:38px}
     }
     @media(max-width:880px){
       header b {font-size:17px}
-      #editBar {gap:2px}
+      #editBar {gap:3px}
       body.editor #frame span {display:none}
+      #reveal span {display:none}
     }
     @media(max-width:720px){
       body.editor #range,body.editor #volume {display:none}
     }
-    @media(max-width:540px){
+    @media(max-width:620px){
       #stage {flex-direction:column}
-      aside {width:100%;height:220px;border:none}
-      #workspace {min-height:740px}
+      aside {width:100%;height:260px}
+      #workspace {min-height:760px}
     }
   </style>
   <main>
@@ -206,7 +336,11 @@
       <header>
         <button class="icon" id="back" title="Back" data-i="back"></button>
         <div class="grow">
-          <b id="title">Clip it!</b><small id="meta"></small>
+          <b id="title">Clip it!</b>
+          <div class="metaRow">
+            <small id="meta"></small>
+            <button id="reveal" title="Show in folder" aria-label="Show in folder" data-i="folder" hidden><span>Show in folder</span></button>
+          </div>
         </div>
         <button class="icon" id="heart" data-i="heart" title="Favorite"></button>
         <button id="edit" class="primary" data-i="edit">Edit clip</button>
@@ -214,7 +348,7 @@
           <button class="icon" id="undo" title="Undo" aria-label="Undo" data-i="undo" disabled></button>
           <button class="icon" id="redo" title="Redo" aria-label="Redo" data-i="redo" disabled></button>
           <button class="quiet" id="reset" title="Clear every edit">Reset</button>
-          <button class="icon" id="reveal" title="Show in folder" aria-label="Show in folder" data-i="folder"></button>
+          <span class="hdrSep" aria-hidden="true"></span>
           <button class="quiet" id="replace" title="Save over the original. The old version goes to the Recycle Bin.">Replace original</button>
           <div id="saveGroup">
             <button class="primary" id="save">Save copy</button>
@@ -239,6 +373,9 @@
               ><canvas id="audioArt" width="1000" height="200" hidden></canvas
               ><div id="coverLive" hidden></div>
               <span id="captionLive" hidden><canvas id="captionWords"></canvas><input id="captionInline" aria-label="Edit caption" maxlength="46" hidden><span id="captionResize" title="Drag to resize"></span></span>
+              <div id="subtitleLive" hidden><canvas id="subtitleCanvas"></canvas></div>
+              <div id="subDragHint" data-i="drag">Drag up or down to move · Click any word to fix</div>
+              <canvas id="cropLive" hidden></canvas>
             </div>
             <input type="range" id="seek" min="0" max="30" step=".01" aria-label="Seek" hidden />
             <div class="row controls">
@@ -265,38 +402,141 @@
               <div class="grip" id="lo" tabindex="0" role="slider" aria-label="Start"></div>
               <div class="grip" id="hi" tabindex="0" role="slider" aria-label="End"></div>
             </div>
+            <div id="subLane" hidden aria-label="Subtitle timing">
+              <span id="subLaneLabel">Subtitles</span>
+              <div id="subLanePills"></div>
+            </div>
             <div id="layers" aria-label="Overlay timing"></div>
           </section>
         </div>
         <aside id="panel">
-          <div id="tabs" role="tablist">
-            <button data-tab="trim" data-i="trim">Trim</button>
-            <button data-tab="text" data-i="text">Text</button>
-            <button data-tab="cover" data-i="cover">Cover</button>
-            <button data-tab="audio" data-i="sound">Audio</button>
-            <button data-tab="speed" data-i="speed">Speed</button>
-          </div>
-          <div id="trimPanel" class="panel">
-            <div class="seg">
-              <button id="trim">Keep a part</button><button id="cut">Cut out</button>
-            </div>
-            <small id="trimHint"></small>
-            <div class="pair">
-              <div><label for="startTime" id="startLabel">Start (s)</label><input id="startTime" type="number" min="0" step="0.1"></div>
-              <div><label for="endTime" id="endLabel">End (s)</label><input id="endTime" type="number" min="0" step="0.1"></div>
-            </div>
-            <div class="pair" data-new>
-              <button id="startHere"></button><button id="endHere"></button>
-            </div>
-            <button class="danger wide" id="undoCut" data-i="trash" hidden>Remove cut</button>
-            <div id="precision" hidden>
-              <label>Saving this trim</label>
-              <div class="seg">
-                <button id="fastCut">Fast</button><button id="exactCut">Exact</button>
+          <div id="toolPane">
+            <div id="toolHeader">
+              <div id="toolBadge" aria-hidden="true"></div>
+              <div id="toolHeadCopy">
+                <h2 id="toolTitle">Trim</h2>
+                <p id="toolNote">Keep the best part, or cut out a pause.</p>
               </div>
-              <small id="precisionHint"></small>
+              <button id="subMoreBtn" title="Subtitle options" aria-label="Subtitle options" data-i="more" hidden></button>
+              <div id="subMoreMenu" hidden>
+                <button id="subRegenMenu" data-i="refresh">Regenerate subtitles</button>
+                <button id="subSrt" data-i="download">Save .srt file</button>
+                <button id="subClear" class="danger" data-i="trash">Remove subtitles</button>
+              </div>
             </div>
-          </div>
+            <div id="toolBody">
+              <div id="subtitlesPanel" class="panel" hidden>
+                <div id="subEmpty" class="subEmptyCard">
+                  <div class="subEmptyIcon" data-i="subs"></div>
+                  <h3>Add subtitles in one click</h3>
+                  <p>Creates word-by-word captions right on your PC, then lets you click any word to fix typos.</p>
+                  <button id="subGen" class="primary" data-i="sparkle">Generate subtitles</button>
+                  <div id="subEmptyNote" class="subEmptyNote">One-time 488 MB speech model · Runs 100% offline</div>
+                </div>
+                <div id="subDownloadPrompt" class="subCard" hidden>
+                  <p>Download offline speech model (<b id="subModelSize">488 MB</b>, one-time)? Runs 100% locally on your PC.</p>
+                  <div class="subCardRow">
+                    <button id="subConfirmDl" class="primary">Download &amp; generate</button>
+                    <button id="subCancelDl">Cancel</button>
+                  </div>
+                </div>
+                <div id="subProgressBox" class="subCard" hidden>
+                  <div id="subProgressText">Generating subtitles...</div>
+                  <div class="subBarTrack"><div id="subProgressBar" class="subBarFill"></div></div>
+                  <div class="subCardRow">
+                    <button id="subCancelGen">Cancel</button>
+                  </div>
+                </div>
+                <div id="subControls" hidden>
+                  <div id="subVideoControls">
+                    <div class="subSecLabel"><span>Style</span></div>
+                    <select id="subStyle" hidden>
+                      <option value="0">Pop</option>
+                      <option value="1">Pill</option>
+                      <option value="2">Classic</option>
+                      <option value="3">Box</option>
+                    </select>
+                    <div id="subStyleGrid" class="subStyleGrid">
+                      <button type="button" class="subStyleCard" data-sub-style="0">
+                        <div class="subStylePrev"><span class="spOut">NO</span><span class="spPop">WAY!</span></div>
+                        <div class="subStyleName">Pop <i>Shorts</i></div>
+                      </button>
+                      <button type="button" class="subStyleCard" data-sub-style="1">
+                        <div class="subStylePrev"><span class="spOut">NO</span><span class="spPill">WAY!</span></div>
+                        <div class="subStyleName">Pill <i>Badge</i></div>
+                      </button>
+                      <button type="button" class="subStyleCard" data-sub-style="2">
+                        <div class="subStylePrev"><span class="spOut">NO WAY!</span></div>
+                        <div class="subStyleName">Classic <i>Clean</i></div>
+                      </button>
+                      <button type="button" class="subStyleCard" data-sub-style="3">
+                        <div class="subStylePrev"><span class="spBox">NO WAY!</span></div>
+                        <div class="subStyleName">Box <i>Contrast</i></div>
+                      </button>
+                    </div>
+                    <div class="subLookCard">
+                      <div>
+                        <div class="subSecLabel"><span id="subAccentLabel">Highlight color</span></div>
+                        <input type="hidden" id="subColorInput" value="#ffe135" />
+                        <div class="subSwatches" id="subSwatches"></div>
+                      </div>
+                      <div class="subSwitches">
+                        <button type="button" class="subSwitchRow" id="subAllCaps" role="switch" aria-checked="false">
+                          <span>All caps</span><span class="swTrack" aria-hidden="true"></span>
+                        </button>
+                        <button type="button" class="subSwitchRow" id="subHidePunct" role="switch" aria-checked="false">
+                          <span>Hide punctuation</span><span class="swTrack" aria-hidden="true"></span>
+                        </button>
+                      </div>
+                      <div class="subCtrlRow">
+                        <div>
+                          <div class="subSecLabel" style="margin-bottom:2px"><span>Size</span><span id="subSizeVal">100%</span></div>
+                          <input id="subSize" type="range" min="60" max="160" step="5" value="100" />
+                        </div>
+                        <div>
+                          <div class="subSecLabel" style="margin-bottom:5px"><span>Position</span><span id="subPosCustom" hidden>Custom</span></div>
+                          <select id="subPos" hidden>
+                            <option value="0.84">Bottom</option>
+                            <option value="0.50">Center</option>
+                            <option value="0.14">Top</option>
+                          </select>
+                          <div class="subPosSeg" id="subPosSeg">
+                            <button type="button" data-sub-y="0.84">Low</button>
+                            <button type="button" data-sub-y="0.50">Mid</button>
+                            <button type="button" data-sub-y="0.14">Top</button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="subSecLabel subTranscriptHead">
+                    <span>Transcript</span>
+                    <span id="subHint">Click any word to fix</span>
+                  </div>
+                  <div id="subList" class="subList" aria-label="Subtitle lines"></div>
+                </div>
+              </div>
+              <div id="trimPanel" class="panel">
+                <div class="seg">
+                  <button id="trim">Keep a part</button><button id="cut">Cut out</button>
+                </div>
+                <small id="trimHint"></small>
+                <div class="pair">
+                  <div><label for="startTime" id="startLabel">Start</label><input id="startTime" type="text" inputmode="decimal"></div>
+                  <div><label for="endTime" id="endLabel">End</label><input id="endTime" type="text" inputmode="decimal"></div>
+                </div>
+                <div class="pair" data-new>
+                  <button id="startHere"></button><button id="endHere"></button>
+                </div>
+                <button class="danger wide" id="undoCut" data-i="trash" hidden>Remove cut</button>
+                <div id="precision" hidden>
+                  <label>Saving this trim</label>
+                  <div class="seg">
+                    <button id="fastCut">Fast</button><button id="exactCut">Exact</button>
+                  </div>
+                  <small id="precisionHint"></small>
+                </div>
+              </div>
           <div id="textPanel" class="panel" hidden>
             <div class="add">
               <button id="addText" data-i="plus">Add text</button>
@@ -352,6 +592,20 @@
               <small id="blurHint" hidden>Use Solid to hide private information completely.</small>
             </div>
           </div>
+          <div id="cropPanel" class="panel" hidden>
+            <div class="cropAreaRow"><span class="muted">Crop area</span><b id="cropSizeText">Original</b></div>
+            <label>Aspect ratio</label>
+            <div class="cropRatios" id="cropRatios">
+              <button type="button" data-ratio="free" class="active">Free</button>
+              <button type="button" data-ratio="16:9">16:9</button>
+              <button type="button" data-ratio="9:16">9:16</button>
+              <button type="button" data-ratio="1:1">1:1</button>
+              <button type="button" data-ratio="4:3">4:3</button>
+              <button type="button" data-ratio="4:5">4:5</button>
+            </div>
+            <button type="button" id="cropReset" class="wide" disabled>Reset crop</button>
+            <small>Drag corners or sides on the video to crop, or drag inside the box to move it.</small>
+          </div>
           <div id="audioPanel" class="panel" hidden>
             <label for="level">Clip volume <output id="out">100%</output></label>
             <input type="range" min="0" max="200" step="any" value="100" id="level" />
@@ -375,6 +629,17 @@
             <small>Changes the whole clip. Voices keep their normal pitch.</small>
           </div>
           <div id="result" data-new><small>Your saved copy</small><b id="resultLength"></b><small id="resultNote"></small></div>
+            </div>
+          </div>
+          <div id="tabs" role="tablist" aria-label="Editing tools">
+            <button data-tab="trim" data-i="trim"><span>Trim</span></button>
+            <button data-tab="subtitles" data-i="subs" title="Subtitles"><span>Subtitles</span></button>
+            <button data-tab="text" data-i="text"><span>Text</span></button>
+            <button data-tab="cover" data-i="cover"><span>Cover</span></button>
+            <button data-tab="crop" data-i="crop"><span>Crop</span></button>
+            <button data-tab="audio" data-i="sound"><span>Audio</span></button>
+            <button data-tab="speed" data-i="speed"><span>Speed</span></button>
+          </div>
         </aside>
       </div>
       <div class="row" id="actions">
@@ -425,7 +690,40 @@
         camera: "M3 7h4l2-3h6l2 3h4v13H3zM16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0",
         plus: "M12 5v14M5 12h14",
         down: "m6 9 6 6 6-6",
+        subs: "M3 5h18v14H3zM7 12h4m2 0h4M7 15h6m2 0h2",
+        refresh: "M20 11a8 8 0 0 0-14.9-3M4 4v4h4M4 13a8 8 0 0 0 14.9 3M20 20v-4h-4",
+        download: "M12 4.5v10.5M7.5 11l4.5 4.5 4.5-4.5M4.5 17v2.5h15V17",
+        sparkle: "M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z",
+        drag: "M8 9l4-4 4 4M8 15l4 4 4-4",
+        more: "M6 12h.01M12 12h.01M18 12h.01",
+        crop: "M6 2v14a2 2 0 0 0 2 2h14M18 22V8a2 2 0 0 0-2-2H2",
       };
+    const TOOL_META = {
+      trim: { title: "Trim", icon: "trim", note: "Keep the best part, or cut out a pause." },
+      subtitles: { title: "Subtitles", icon: "subs", note: "Automatic captions from your clip's voice." },
+      text: { title: "Text", icon: "text", note: "Add a title or note anywhere on the video." },
+      cover: { title: "Cover", icon: "cover", note: "Hide a name, chat, or scoreboard." },
+      crop: { title: "Crop", icon: "crop", note: "Frame the part of the video you want to keep." },
+      audio: { title: "Audio", icon: "sound", note: "Adjust clip volume, mute, or add fades." },
+      speed: { title: "Speed", icon: "speed", note: "Play the whole clip faster or slower." },
+    };
+    const fmtShortTime = (t) => {
+      const s = Math.max(0, Number(t) || 0);
+      return Math.floor(s / 60) + ":" + ((Math.floor(s * 10) % 600) / 10).toFixed(1).padStart(4, "0");
+    };
+    const parseTimeInput = (raw) => {
+      const s = String(raw || "").trim();
+      if (!s) return NaN;
+      if (s.includes(":")) {
+        const parts = s.split(":").map(Number);
+        if (parts.some(n => !Number.isFinite(n) || n < 0)) return NaN;
+        if (parts.length === 2) return parts[0] * 60 + parts[1];
+        if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+        return NaN;
+      }
+      const n = Number(s);
+      return Number.isFinite(n) && n >= 0 ? n : NaN;
+    };
     const icon = (k) =>
       '<svg class="' + k + '" viewBox="0 0 24 24"><path d="' + icons[k] + '"/></svg>';
     document
@@ -642,17 +940,27 @@
     let exact = false;
     // The timeline is about to change, so edits wait until the original is replaced.
     let replacing = false;
+    const defaultSubtitles = () => ({cues:[], style:0, accent:"#ffe135", color:"#ffffff", y:0.84, scale:1.0, all_caps:false, hide_punctuation:false});
+    let subtitles = defaultSubtitles();
+    let subBusy = false, subEditTarget = null, subHitBoxes = [], subBounds = null, movingSub = null, subJustDragged = false, lastActiveCue = -1, lastActiveWord = -1;
+    let cropRect = null, cropRatio = "free", cropDrag = null;
+    const CROP_RATIOS = { free: null, "16:9": 16 / 9, "9:16": 9 / 16, "1:1": 1, "4:3": 4 / 3, "4:5": 4 / 5 };
+    function hasCrop() {
+      return Array.isArray(cropRect) && (cropRect[0] > 0.001 || cropRect[1] > 0.001 || cropRect[2] < 0.999 || cropRect[3] < 0.999);
+    }
     function untouched() {
       const e = editState();
       return a <= 0 && b >= duration && !has && !e.height && !e.max_mb && e.speed === 1 && e.volume === 1 &&
-        !e.fade_in && !e.fade_out && !e.overlays.covers.length && !e.overlays.texts.some(t => t.text.trim());
+        !e.fade_in && !e.fade_out && !e.overlays.covers.length && !e.overlays.texts.some(t => t.text.trim()) &&
+        !e.subtitles.cues.length && !hasCrop();
     }
     // Long clips with only a trim or a cut are copied, so a kept part starts on the nearest keyframe.
     function canMoveCut() {
       const e = editState();
       return !info.audio && (a > 0 || has) && b - a - (has ? r - l : 0) >= 30 &&
         !e.height && e.speed === 1 && e.volume === 1 && !e.fade_in && !e.fade_out &&
-        !e.overlays.covers.length && !e.overlays.texts.some(t => t.text.trim());
+        !e.overlays.covers.length && !e.overlays.texts.some(t => t.text.trim()) &&
+        !e.subtitles.cues.length && !hasCrop();
     }
     const dialog = $("discardDialog");
     function editState() {
@@ -664,6 +972,8 @@
         max_mb: $("resolution").value === "discord" ? 20 : 0,
         exact,
         speed:speed(), overlays:collectLayers(),
+        subtitles: structuredClone(subtitles),
+        crop: !info.audio && hasCrop() ? cropRect.map(n => +n.toFixed(6)) : null,
       };
     }
     function restoreEdit(state) {
@@ -717,6 +1027,18 @@
       coverIndex = Math.max(0,Math.min(coverIndex,covers.length-1));
       cover = covers[coverIndex] || null;
       loadText(texts[textIndex]);
+      if (state.subtitles && Array.isArray(state.subtitles.cues)) {
+        subtitles = { ...defaultSubtitles(), ...structuredClone(state.subtitles) };
+      } else {
+        subtitles = defaultSubtitles();
+      }
+      subEditTarget = null;
+      cropRect = Array.isArray(state.crop) && state.crop.length === 4 ? state.crop.slice() : null;
+      if (!hasCrop()) cropRatio = "free";
+      syncCropControls();
+      syncSubtitleControlsFromState();
+      renderSubtitleList();
+      renderSubtitleLane();
     }
     function isDirty() {
       return (
@@ -737,6 +1059,7 @@
         exporting: busy ? exporting : null,
         replacing,
         cut,
+        cropRatio,
         tab: openTab,
         lastLevel,
         volume: +$("volume").value,
@@ -788,7 +1111,7 @@
     const past = [], future = [];
     let current;
     function snapshot() {
-      return {edit:editState(), cutting:cut, lastLevel, textIndex, coverIndex};
+      return {edit:editState(), cutting:cut, lastLevel, textIndex, coverIndex, cropRatio};
     }
     function resetHistory() {
       past.length = future.length = 0;
@@ -817,6 +1140,7 @@
       current = previous;
       textIndex = current.textIndex || 0;
       coverIndex = current.coverIndex || 0;
+      cropRatio = current.cropRatio || "free";
       restoreEdit(current.edit);
       cut = current.cutting && openTab === "trim";
       lastLevel = current.lastLevel;
@@ -895,7 +1219,11 @@
       $("delete").hidden = $("replace").hidden = !!data.outside;
       $("edit").disabled = true;
       if (data.editingError) $("edit").title = data.editingError;
-      for (const name of ["text", "cover"])
+      if (data.subModelMb) $("subModelSize").textContent = data.subModelMb + " MB";
+      const subsBtn = document.querySelector("[data-tab=subtitles]");
+      if (subsBtn) subsBtn.hidden = !data.subtitlesEnabled;
+      syncSubtitleControlsFromState();
+      for (const name of ["text", "cover", "crop"])
         document.querySelector(`[data-tab=${name}]`).hidden = data.audio;
       $("frame").hidden = data.audio;
       $("saveGroup").classList.toggle("whole", !!data.audio);
@@ -925,7 +1253,7 @@
       ]
         .filter(Boolean)
         .join(" · ");
-      $("panel").hidden = $("tools").hidden = $("editBar").hidden = $("range").hidden = !on;
+      $("panel").hidden = $("tools").hidden = $("editBar").hidden = $("range").hidden = $("reveal").hidden = !on;
       $("actions").hidden = $("edit").hidden = on;
       $("heart").hidden = on || !!info.outside;
       $("seek").hidden = on && !full;
@@ -937,6 +1265,15 @@
         }
       } else {
         cancelThumbnails();
+        if (subBusy) {
+          send("sub_cancel");
+          subBusy = false;
+          $("subProgressBox").hidden = true;
+        }
+        $("subDownloadPrompt").hidden = true;
+        closeSubMoreMenu();
+        subEditTarget = null;
+        syncSubtitleControlsFromState();
         lastDraftJson = "";
       }
       if (!busy) message("");
@@ -949,22 +1286,39 @@
     }
     function fullscreen(on) {
       full = on;
+      if (on) closeSubMoreMenu();
       document.body.classList.toggle("full", on);
       $("seek").hidden = editor && !on;
       render();
     }
     let openTab = "trim";
+    function updateToolHeader() {
+      const m = TOOL_META[openTab] || TOOL_META.trim;
+      $("toolBadge").innerHTML = icon(m.icon);
+      $("toolTitle").textContent = m.title;
+      $("toolNote").textContent = m.note;
+      const showMore = openTab === "subtitles" && subtitles.cues.length > 0 && !subBusy;
+      $("subMoreBtn").hidden = !showMore;
+      if (!showMore) closeSubMoreMenu();
+    }
+    function closeSubMoreMenu() {
+      $("subMoreMenu").hidden = true;
+      $("subMoreBtn").classList.remove("open");
+    }
     function tab(name) {
       openTab = name;
       // Only the Trim tab shows the red cut handles.
       if (name !== "trim") cut = false;
       closePicker();
+      closeSubMoreMenu();
       $("result").hidden = !newLook || name !== "trim" && name !== "speed";
       for (const button of document.querySelectorAll("#tabs button")) {
         const on = button.dataset.tab === name;
         button.classList.toggle("active", on);
         $(button.dataset.tab + "Panel").hidden = !on;
       }
+      updateToolHeader();
+      if (name === "subtitles") { lastActiveCue = -1; lastActiveWord = -1; }
       if (loaded) render();
       syncDraft(true);
     }
@@ -978,6 +1332,7 @@
       }
       duration = b = v.duration;
       if (newLook) drawRuler();
+      renderSubtitleLane();
       $("seek").max = duration;
       $("edit").disabled = !!info.editingError;
       $("total").textContent = "/ " + stamp(duration);
@@ -987,10 +1342,12 @@
       $("from").max = $("to").max = duration;
       $("from").value = 0;
       $("to").value = +duration.toFixed(3);
+      syncCropControls();
       if (info.restore && !info.editingError) {
         const d = info.restore;
         textIndex = d.textIndex || 0;
         coverIndex = d.coverIndex || 0;
+        if (typeof d.cropRatio === "string" && d.cropRatio in CROP_RATIOS) cropRatio = d.cropRatio;
         if (d.edit) restoreEdit(d.edit);
         cut = !!d.cut && has;
         if (typeof d.lastLevel === "number" && Number.isFinite(d.lastLevel)) {
@@ -1005,7 +1362,8 @@
         savedEdit = d.savedEdit || editState();
         exporting = info.busy && d.exporting ? d.exporting : null;
         replacing = !!(info.busy && d.replacing);
-        tab(d.tab || "trim");
+        const restoreTab = d.tab === "subtitles" && !info.subtitlesEnabled ? "trim" : (d.tab || "trim");
+        tab(restoreTab);
         const h = info.restoreHistory;
         if (h && Array.isArray(h.past) && Array.isArray(h.future) && h.current) {
           past.length = 0;
@@ -1304,8 +1662,9 @@
     }
     function waveform(values) {
       waveRequested = true;
+      const isLight = document.documentElement.classList.contains("light");
       for (let [canvas, y, h] of [
-        [$("strip"), info.audio ? 70 : 120, info.audio ? 64 : 19],
+        [$("strip"), info.audio ? 70 : 120, info.audio ? 64 : 15],
         [$("audioArt"), 100, 95],
       ]) {
         const pen = canvas.getContext("2d");
@@ -1316,13 +1675,21 @@
             canvas.width,
             info.audio ? canvas.height : 40,
           );
+          if (!info.audio) {
+            pen.fillStyle = isLight ? "#efe7e0" : "#131018";
+            pen.fillRect(0, 100, canvas.width, 40);
+            pen.fillStyle = isLight ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.06)";
+            pen.fillRect(0, 100, canvas.width, 1);
+          }
         } else {
           pen.clearRect(0, 0, canvas.width, canvas.height);
         }
-        pen.fillStyle = canvas.id === "strip" ? "#c3b2a9" : "#e8a27c";
+        pen.fillStyle = canvas.id === "strip"
+          ? (isLight ? "rgba(130,98,82,0.52)" : "rgba(215,192,178,0.48)")
+          : "#e8a27c";
         const step = canvas.width / values.length;
         values.forEach((u, i) => {
-          const bar = Math.max(1, u * h);
+          const bar = Math.max(1.5, u * h);
           pen.fillRect(i * step, y - bar, step * 0.65, 2 * bar);
         });
       }
@@ -1368,12 +1735,63 @@
         v.volume = Math.min(1, +$("volume").value * gain);
       }
     }
-    // Map to the decoded image, excluding any letterbox or pillarbox bars.
-    function imageRect() {
-      const box = v.getBoundingClientRect();
+    // Map to the decoded full video inside #surface (excluding letterbox/pillarbox bars).
+    function rawImageRect() {
+      const box = $("surface").getBoundingClientRect();
+      if (!v.videoWidth || !v.videoHeight || !box.width || !box.height) {
+        return { w: 0, h: 0, x: 0, y: 0, box };
+      }
       const scale = Math.min(box.width / v.videoWidth, box.height / v.videoHeight);
       const w = scale * v.videoWidth, h = scale * v.videoHeight;
-      return {w, h, x:(box.width - w)/2, y:(box.height - h)/2, box};
+      return { w, h, x: (box.width - w) / 2, y: (box.height - h) / 2, box };
+    }
+    // Compute exact even-pixel crop rectangle matching edit.rs `crop_rect`.
+    function cropOutputDims() {
+      const vw = v.videoWidth || 0, vh = v.videoHeight || 0;
+      if (!vw || !vh) return { cx: 0, cy: 0, w: 0, h: 0 };
+      if (!hasCrop() || info.audio) return { cx: 0, cy: 0, w: vw, h: vh };
+      const [x, y, w, h] = cropRect;
+      const maxW = Math.max(2, vw & ~1), maxH = Math.max(2, vh & ~1);
+      const cw = Math.min(maxW, Math.max(2, (Math.min(maxW, Math.max(Math.min(16, maxW), Math.round(w * vw))) & ~1)));
+      const ch = Math.min(maxH, Math.max(2, (Math.min(maxH, Math.max(Math.min(16, maxH), Math.round(h * vh))) & ~1)));
+      const cx = Math.min(Math.max(0, vw - cw), Math.max(0, Math.round(x * vw)));
+      const cy = Math.min(Math.max(0, vh - ch), Math.max(0, Math.round(y * vh)));
+      return { cx, cy, w: cw, h: ch };
+    }
+    // Map to the active output frame (cropped whenever editing outside the Crop tab, or in fullscreen).
+    function imageRect() {
+      const box = $("surface").getBoundingClientRect();
+      if (!v.videoWidth || !v.videoHeight || !box.width || !box.height) {
+        return { w: 0, h: 0, x: 0, y: 0, box };
+      }
+      if (editor && !info.audio && hasCrop() && (full || openTab !== "crop")) {
+        const [, , cw, ch] = cropRect;
+        const cropW = cw * v.videoWidth, cropH = ch * v.videoHeight;
+        const scale = Math.min(box.width / cropW, box.height / cropH);
+        const w = cropW * scale, h = cropH * scale;
+        return { w, h, x: (box.width - w) / 2, y: (box.height - h) / 2, box };
+      }
+      return rawImageRect();
+    }
+    function updateCropViewport() {
+      if (editor && !info.audio && hasCrop() && (full || openTab !== "crop") && v.videoWidth && v.videoHeight) {
+        const [cx, cy, cw, ch] = cropRect;
+        const box = $("surface").getBoundingClientRect();
+        const cropW = cw * v.videoWidth, cropH = ch * v.videoHeight;
+        const scale = Math.min(box.width / cropW, box.height / cropH);
+        const rawW = v.videoWidth * scale, rawH = v.videoHeight * scale;
+        const dispW = cropW * scale, dispH = cropH * scale;
+        const dispX = (box.width - dispW) / 2, dispY = (box.height - dispH) / 2;
+        Object.assign(v.style, {
+          left: (dispX - cx * rawW) + "px",
+          top: (dispY - cy * rawH) + "px",
+          width: rawW + "px",
+          height: rawH + "px",
+          clipPath: `inset(${(cy * 100).toFixed(4)}% ${((1 - cx - cw) * 100).toFixed(4)}% ${((1 - cy - ch) * 100).toFixed(4)}% ${(cx * 100).toFixed(4)}%)`,
+        });
+      } else {
+        Object.assign(v.style, { left: "", top: "", width: "", height: "", clipPath: "" });
+      }
     }
     const captionLive = $("captionLive");
     const bound = (n,lo,hi) => Math.max(lo, Math.min(hi,n));
@@ -1497,7 +1915,7 @@
     function paintLayers(t) {
       let showCover = false, showText = false;
       const visible = new Set();
-      if (editor && v.videoWidth && v.clientHeight) {
+      if (editor && v.videoWidth && v.clientHeight && (full || openTab !== "crop")) {
         const rect = imageRect(), text = currentText();
         const {scale,max} = layoutText(text.text.trim(),rect,text);
         $("size").disabled = !text.text.trim();
@@ -1602,12 +2020,45 @@
       syncDraft(true);
       captionLive.classList.remove("dragging");
     };
+    function updateTrimHereLabels(t) {
+      const nowStr = fmtShortTime(t);
+      $("startHere").textContent = cut ? "Cut at " + nowStr : "Start at " + nowStr;
+      $("endHere").textContent = cut ? "To " + nowStr : "End at " + nowStr;
+    }
+    function updateRailDots() {
+      const activeMap = {
+        trim: a > 0.01 || b < duration - 0.01 || has,
+        subtitles: subtitles.cues.length > 0,
+        text: texts.some(t => t.text.trim()),
+        cover: covers.length > 0,
+        crop: hasCrop(),
+        audio: Math.abs(+$("level").value - 100) > 0.05 || fade("fadein") > 0 || fade("fadeout") > 0,
+        speed: speed() !== 1,
+      };
+      for (const btn of document.querySelectorAll("#tabs button")) {
+        const key = btn.dataset.tab;
+        const show = !!activeMap[key] && key !== openTab;
+        let dot = btn.querySelector(".railDot");
+        if (show && !dot) {
+          dot = document.createElement("i");
+          dot.className = "railDot";
+          btn.append(dot);
+        } else if (!show && dot) {
+          dot.remove();
+        }
+      }
+    }
     function live() {
       const t = v.currentTime;
       $("clock").textContent = stamp(t);
       $("seek").value = t;
       $("needle").style.left = pct(t);
+      updateTrimHereLabels(t);
+      updateCropViewport();
       paintLayers(t);
+      paintSubtitleLive(t);
+      paintCropOverlay();
+      highlightActiveSubWord(t);
       sound();
     }
     function render() {
@@ -1660,17 +2111,17 @@
       $("precisionHint").textContent = exact
         ? "Cuts exactly where you chose. Long clips take longer to save."
         : "Saves in seconds, but a cut can move by up to 0.6 seconds.";
-      $("startLabel").textContent = cut ? "Cut from (s)" : "Start (s)";
-      $("endLabel").textContent = cut ? "To (s)" : "End (s)";
+      $("startLabel").textContent = cut ? "Cut from" : "Start";
+      $("endLabel").textContent = cut ? "To" : "End";
       for (const [id, n] of [["startTime", x], ["endTime", y]]) {
-        if (document.activeElement !== $(id)) $(id).value = +n.toFixed(3);
-        $(id).max = duration;
+        if (document.activeElement !== $(id)) $(id).value = fmtShortTime(n);
       }
       $("range").innerHTML =
         (has ? (r - l).toFixed(1) + "s removed · " : "") +
-        '<b id="length">' + lengthOfEdit().toFixed(1) + (speed() === 1 ? "s long" : "s after speed") + "</b>";
-      $("startHere").textContent = cut ? "Cut from here" : "Start here";
-      $("endHere").textContent = cut ? "Cut to here" : "End here";
+        '<b id="length">' + lengthOfEdit().toFixed(1) + (speed() === 1 ? "s kept" : "s after speed") + "</b>";
+      updateTrimHereLabels(v.currentTime);
+      updateRailDots();
+      updateToolHeader();
       const change = lengthOfEdit() - duration;
       $("resultLength").textContent = lengthOfEdit().toFixed(1) + "s";
       $("resultNote").textContent = Math.abs(change) < .05 ? "Same length as the original"
@@ -1745,7 +2196,84 @@
       v.play().catch(() => message("Playback unavailable. Try Open file."));
       render();
     }
-    $("play").onclick = v.onclick = () => play(editor);
+    $("play").onclick = () => play(editor);
+    v.onpointerdown = (e) => {
+      if (e.button !== 0 || !editor || info.audio || !subBounds || !subtitles.cues.length) return;
+      const rect = imageRect();
+      const mx = e.clientX - rect.box.left - rect.x;
+      const my = e.clientY - rect.box.top - rect.y;
+      const inBand = mx >= subBounds.x0 && mx <= subBounds.x1 && my >= subBounds.y0 && my <= subBounds.y1;
+      if (!inBand) return;
+      if (openTab === "subtitles" && v.paused) {
+        movingSub = { id: e.pointerId, startY: e.clientY, origY: subtitles.y ?? 0.84, moved: false };
+        v.setPointerCapture(e.pointerId);
+      }
+    };
+    v.onpointermove = (e) => {
+      if (movingSub && movingSub.id === e.pointerId) {
+        const dy = e.clientY - movingSub.startY;
+        if (Math.abs(dy) >= 5) movingSub.moved = true;
+        if (movingSub.moved) {
+          const rect = imageRect();
+          let ny = bound(movingSub.origY + dy / Math.max(1, rect.h), 0.10, 0.90);
+          for (const snap of [0.14, 0.50, 0.84]) {
+            if (Math.abs(ny - snap) < 0.022) { ny = snap; break; }
+          }
+          subtitles.y = +ny.toFixed(3);
+          v.style.cursor = "grabbing";
+          syncSubtitleControlsFromState();
+          paintSubtitleLive(v.currentTime);
+          syncDraft(false);
+        }
+        return;
+      }
+      if (!editor || info.audio || !subBounds || !subtitles.cues.length) {
+        v.style.cursor = "";
+        $("subDragHint").classList.remove("show");
+        return;
+      }
+      const rect = imageRect();
+      const mx = e.clientX - rect.box.left - rect.x;
+      const my = e.clientY - rect.box.top - rect.y;
+      const hitWord = subHitBoxes.some(h => mx >= h.x0 && mx <= h.x1 && my >= h.y0 && my <= h.y1);
+      const inBand = mx >= subBounds.x0 && mx <= subBounds.x1 && my >= subBounds.y0 && my <= subBounds.y1;
+      if (hitWord) v.style.cursor = "text";
+      else if (inBand && openTab === "subtitles" && v.paused) v.style.cursor = "grab";
+      else v.style.cursor = "";
+      $("subDragHint").classList.toggle("show", inBand && openTab === "subtitles" && v.paused);
+    };
+    v.onpointerleave = () => {
+      if (!movingSub) $("subDragHint").classList.remove("show");
+    };
+    v.onlostpointercapture = () => {
+      if (!movingSub) return;
+      const wasMoved = movingSub.moved;
+      movingSub = null;
+      v.style.cursor = "";
+      if (wasMoved) {
+        subJustDragged = true;
+        setTimeout(() => { subJustDragged = false; }, 0);
+        commitEdit();
+        syncDraft(true);
+      }
+    };
+    v.onclick = (e) => {
+      if (subJustDragged) return;
+      if (editor && subHitBoxes.length) {
+        const rect = imageRect();
+        const mx = e.clientX - rect.box.left - rect.x;
+        const my = e.clientY - rect.box.top - rect.y;
+        const hit = subHitBoxes.find(h => mx >= h.x0 && mx <= h.x1 && my >= h.y0 && my <= h.y1);
+        if (hit) {
+          v.pause();
+          preview = false;
+          tab("subtitles");
+          openWordEditor(hit.ci, hit.wi);
+          return;
+        }
+      }
+      play(editor);
+    };
     $("full").onclick = () => send("full");
     $("back").onclick = () => (requestLeave(!editor));
     $("edit").onclick = () => mode(true);
@@ -1999,9 +2527,10 @@
     for (const [field, grip] of [["startTime","lo"], ["endTime","hi"]]) {
       $(field).onchange = () => {
         const input = $(field);
-        if (Number.isFinite(input.valueAsNumber)) adjust(grip, input.valueAsNumber);
+        const parsed = parseTimeInput(input.value);
+        if (Number.isFinite(parsed)) adjust(grip, parsed);
         const value = grip === "lo" ? (cut ? l : a) : (cut ? r : b);
-        input.value = +value.toFixed(3);
+        input.value = fmtShortTime(value);
       };
       $(field).onkeydown = e => { if (e.key === "Enter") e.target.blur(); };
     }
@@ -2027,6 +2556,21 @@
       captionCenter = null;
       captionScale = 1;
       $("level").value = lastLevel = 100;
+      if (subBusy) {
+        send("sub_cancel");
+        subBusy = false;
+        $("subProgressBox").hidden = true;
+      }
+      $("subDownloadPrompt").hidden = true;
+      closeSubMoreMenu();
+      subtitles = defaultSubtitles();
+      subEditTarget = null;
+      cropRect = null;
+      cropRatio = "free";
+      syncCropControls();
+      syncSubtitleControlsFromState();
+      renderSubtitleList();
+      renderSubtitleLane();
       for (let id of ["fadein", "fadeout", "resolution", "pos", "style"])
         $(id).selectedIndex = 0;
       message("");
@@ -2081,7 +2625,7 @@
           key.alt === e.altKey && key.shift === e.shiftKey && key.win === e.metaKey;
         if (matches(info.undo) || matches(info.redo)) {
           e.preventDefault();
-          if (!e.repeat && !drag && !movingText && !movingCover && !timingDrag) stepEdit(!!matches(info.redo));
+          if (!e.repeat && !drag && !movingText && !movingCover && !timingDrag && !cropDrag) stepEdit(!!matches(info.redo));
           return;
         }
       }
@@ -2091,6 +2635,7 @@
         e.preventDefault();
         if (e.repeat) return;
         if (full) send("full");
+        else if (!$("subMoreMenu").hidden) closeSubMoreMenu();
         else if (!$("picker").hidden) closePicker();
         else $("back").click();
         return;
@@ -2137,6 +2682,7 @@
         message("Move the selected layer into the part you're keeping, or remove it.");
         return;
       }
+      flushActiveSubInput();
       v.pause();
       exporting = editState();
       replacing = replace;
@@ -2144,9 +2690,11 @@
       message(savingNote());
       const job = structuredClone(exporting);
       job.replace = replace;
+      const outDims = cropOutputDims();
+      const layoutDims = { w: outDims.w || v.videoWidth, h: outDims.h || v.videoHeight };
       job.overlays.texts = job.overlays.texts.filter(c=>c.text.trim()).map(c => {
         const text = c.text.trim();
-        const p = layoutText(text,{w:v.videoWidth,h:v.videoHeight},c);
+        const p = layoutText(text, layoutDims, c);
         return {...c,text,center:[p.x,p.y],caption_scale:p.scale,ink:p.ink};
       });
       send("save:" + JSON.stringify(job));
@@ -2159,12 +2707,13 @@
     }
     frameLabel("Save frame");
     $("frame").onclick = () => {
-      const w = v.videoWidth, h = v.videoHeight, t = v.currentTime;
-      if (!w || v.readyState < 2) return;
+      if (!v.videoWidth || v.readyState < 2) return;
+      const out = editor && hasCrop() ? cropOutputDims() : { cx: 0, cy: 0, w: v.videoWidth, h: v.videoHeight };
+      const w = out.w, h = out.h, t = v.currentTime;
       const canvas = document.createElement("canvas"), art = canvas.getContext("2d");
       canvas.width = w;
       canvas.height = h;
-      art.drawImage(v,0,0,w,h);
+      art.drawImage(v, out.cx, out.cy, w, h, 0, 0, w, h);
       if (editor) {
         collectLayers();
         const showing = layer => t >= layer.from && t < layer.to;
@@ -2198,6 +2747,7 @@
           art.drawImage(ink,p.x*w-p.w/2,p.y*h-p.h/2);
           art.globalAlpha = 1;
         }
+        drawSubtitleOnCanvas(art, w, h, t, false);
       }
       $("frame").disabled = true;
       frameLabel("Saving…");
@@ -2223,7 +2773,7 @@
             inline.blur();
           } else if (
             document.activeElement &&
-            document.activeElement.matches("#caption,#startTime,#endTime,#from,#to")
+            document.activeElement.matches("#caption,#startTime,#endTime,#from,#to,.subWordEdit")
           ) {
             document.activeElement.blur();
           }
@@ -2250,6 +2800,1053 @@
         syncDraft(true);
       }
     });
+    // =========================================================================
+    // Offline Subtitles (TikTok/Shorts word-by-word highlight + inline editing)
+    // =========================================================================
+    const SUB_ACCENTS = ["#ffe135", "#4ade80", "#38bdf8", "#fbb584", "#f472b6", "#ffffff"];
+    const subColorInput = $("subColorInput");
+    function activeSubColorHex() {
+      return (subtitles.style <= 1 ? subtitles.accent : subtitles.color) || (subtitles.style <= 1 ? "#ffe135" : "#ffffff");
+    }
+    function applySubColorHex(hex) {
+      if (subtitles.style <= 1) subtitles.accent = hex;
+      else subtitles.color = hex;
+    }
+    (function initSubSwatches() {
+      const box = $("subSwatches");
+      for (const hex of SUB_ACCENTS) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.style.background = hex;
+        b.title = hex.toUpperCase();
+        b.dataset.hex = hex;
+        b.onclick = () => {
+          applySubColorHex(hex);
+          subColorInput.value = hex;
+          if (picking === subColorInput) { readColor(); paintPicker(); }
+          syncSubtitleControlsFromState();
+          paintSubtitleLive(v.currentTime);
+          commitEdit();
+          syncDraft(true);
+        };
+        box.append(b);
+      }
+      const any = document.createElement("button");
+      any.type = "button";
+      any.className = "any";
+      any.title = "Choose any color";
+      any.setAttribute("aria-label", "Choose any color");
+      any.onclick = () => {
+        if (picking === subColorInput) return closePicker();
+        subColorInput.value = activeSubColorHex();
+        picking = subColorInput;
+        box.after(picker);
+        picker.hidden = false;
+        readColor();
+        paintPicker();
+        syncSubtitleControlsFromState();
+      };
+      box.append(any);
+      subColorInput.oninput = () => {
+        applySubColorHex(subColorInput.value);
+        syncSubtitleControlsFromState();
+        paintSubtitleLive(v.currentTime);
+        syncDraft(false);
+      };
+      subColorInput.onchange = () => { commitEdit(); syncDraft(true); };
+    })();
+
+    function formatSubWord(text) {
+      let s = String(text || "").trim();
+      if (subtitles.hide_punctuation) {
+        const stripped = s.replace(/[.,!?;:\u2026]+$/g, "");
+        if (stripped) s = stripped;
+      }
+      if (subtitles.all_caps) s = s.toUpperCase();
+      return s;
+    }
+
+    function subRangesForCurrentEdit() {
+      if (has && r > l) return [[a, l], [r, b]];
+      return [[a, b]];
+    }
+
+    function syncSubtitleControlsFromState() {
+      const hasCues = subtitles.cues.length > 0;
+      $("subEmpty").hidden = hasCues || subBusy || !$("subDownloadPrompt").hidden;
+      $("subControls").hidden = !hasCues;
+      $("subVideoControls").hidden = !!info.audio;
+      $("subEmptyNote").textContent = info.subModelReady
+        ? "Speech model ready · Runs 100% offline on your PC"
+        : `One-time ${info.subModelMb || 488} MB speech model · Runs 100% offline`;
+      $("subHint").textContent = info.audio
+        ? "Click any word to fix, export in ..."
+        : "Click any word to fix";
+      $("subClear").disabled = !hasCues || subBusy;
+      $("subSrt").hidden = !hasCues;
+      $("subGen").disabled = subBusy;
+      $("subStyle").value = String(subtitles.style || 0);
+      for (const btn of document.querySelectorAll("#subStyleGrid [data-sub-style]")) {
+        const on = +btn.dataset.subStyle === (subtitles.style || 0);
+        btn.classList.toggle("active", on);
+        btn.setAttribute("aria-pressed", on);
+      }
+      $("subAccentLabel").textContent = subtitles.style <= 1 ? "Highlight color" : "Text color";
+      const curHex = activeSubColorHex().toLowerCase();
+      subColorInput.value = curHex;
+      for (const b of $("subSwatches").children) {
+        if (b.classList.contains("any")) {
+          b.classList.toggle("active", picking === subColorInput || !SUB_ACCENTS.includes(curHex));
+        } else {
+          b.classList.toggle("active", b.dataset.hex.toLowerCase() === curHex);
+        }
+      }
+      if (picking === subColorInput) paintPicker();
+      $("subAllCaps").setAttribute("aria-checked", !!subtitles.all_caps);
+      $("subHidePunct").setAttribute("aria-checked", !!subtitles.hide_punctuation);
+      const y = subtitles.y ?? 0.84;
+      const presetY = Math.abs(y - 0.14) < 0.03 ? "0.14" : Math.abs(y - 0.50) < 0.03 ? "0.50" : Math.abs(y - 0.84) < 0.03 ? "0.84" : "";
+      $("subPosCustom").hidden = !!presetY;
+      if (presetY) $("subPos").value = presetY;
+      for (const btn of document.querySelectorAll("#subPosSeg [data-sub-y]")) {
+        btn.classList.toggle("active", btn.dataset.subY === presetY);
+      }
+      const pctScale = Math.round((subtitles.scale || 1) * 100);
+      $("subSize").value = String(pctScale);
+      $("subSizeVal").textContent = pctScale + "%";
+      updateToolHeader();
+      updateRailDots();
+      saveLabel();
+    }
+
+    for (const btn of document.querySelectorAll("#subStyleGrid [data-sub-style]")) {
+      btn.onclick = () => {
+        subtitles.style = +btn.dataset.subStyle || 0;
+        if (picking === subColorInput) {
+          subColorInput.value = activeSubColorHex();
+          readColor();
+          paintPicker();
+        }
+        syncSubtitleControlsFromState();
+        paintSubtitleLive(v.currentTime);
+        commitEdit();
+        syncDraft(true);
+      };
+    }
+    $("subAllCaps").onclick = () => {
+      subtitles.all_caps = !subtitles.all_caps;
+      syncSubtitleControlsFromState();
+      paintSubtitleLive(v.currentTime);
+      commitEdit();
+      syncDraft(true);
+    };
+    $("subHidePunct").onclick = () => {
+      subtitles.hide_punctuation = !subtitles.hide_punctuation;
+      syncSubtitleControlsFromState();
+      paintSubtitleLive(v.currentTime);
+      commitEdit();
+      syncDraft(true);
+    };
+    for (const btn of document.querySelectorAll("#subPosSeg [data-sub-y]")) {
+      btn.onclick = () => {
+        subtitles.y = parseFloat(btn.dataset.subY) || 0.84;
+        syncSubtitleControlsFromState();
+        paintSubtitleLive(v.currentTime);
+        commitEdit();
+        syncDraft(true);
+      };
+    }
+    $("subSize").oninput = () => {
+      subtitles.scale = (+$("subSize").value || 100) / 100;
+      $("subSizeVal").textContent = Math.round(subtitles.scale * 100) + "%";
+      paintSubtitleLive(v.currentTime);
+      syncDraft(false);
+    };
+    $("subSize").onchange = () => { commitEdit(); syncDraft(true); };
+
+    $("subMoreBtn").onclick = (e) => {
+      e.stopPropagation();
+      const open = $("subMoreMenu").hidden;
+      $("subMoreMenu").hidden = !open;
+      $("subMoreBtn").classList.toggle("open", open);
+    };
+    document.addEventListener("click", (e) => {
+      if (!$("subMoreMenu").hidden && !$("subMoreMenu").contains(e.target) && e.target !== $("subMoreBtn")) {
+        closeSubMoreMenu();
+      }
+    });
+
+    function startSubGenNow() {
+      $("subDownloadPrompt").hidden = true;
+      closeSubMoreMenu();
+      subBusy = true;
+      subEditTarget = null;
+      $("subProgressBox").hidden = false;
+      $("subProgressText").textContent = info.subModelReady ? "Preparing clip audio..." : "Starting download...";
+      $("subProgressBar").style.width = "3%";
+      syncSubtitleControlsFromState();
+      send("sub_gen:" + JSON.stringify({ ranges: subRangesForCurrentEdit() }));
+    }
+
+    function requestSubGen() {
+      if (subBusy) return;
+      closeSubMoreMenu();
+      if (!info.subModelReady) {
+        $("subDownloadPrompt").hidden = false;
+        $("subEmpty").hidden = true;
+        return;
+      }
+      startSubGenNow();
+    }
+    $("subGen").onclick = requestSubGen;
+    $("subRegenMenu").onclick = requestSubGen;
+    $("subConfirmDl").onclick = () => startSubGenNow();
+    $("subCancelDl").onclick = () => {
+      $("subDownloadPrompt").hidden = true;
+      syncSubtitleControlsFromState();
+    };
+    $("subCancelGen").onclick = () => {
+      $("subProgressText").textContent = "Cancelling...";
+      send("sub_cancel");
+    };
+    $("subClear").onclick = () => {
+      if (!subtitles.cues.length || subBusy) return;
+      closeSubMoreMenu();
+      subtitles.cues = [];
+      subEditTarget = null;
+      syncSubtitleControlsFromState();
+      renderSubtitleList();
+      renderSubtitleLane();
+      paintSubtitleLive(v.currentTime);
+      commitEdit();
+      syncDraft(true);
+    };
+    $("subSrt").onclick = () => {
+      flushActiveSubInput();
+      closeSubMoreMenu();
+      if (!subtitles.cues.length) return;
+      send("sub_srt:" + JSON.stringify({
+        track: subtitles,
+        ranges: subRangesForCurrentEdit(),
+        speed: speed(),
+      }));
+    };
+
+    function subProgress(p) {
+      if (!subBusy) return;
+      $("subProgressBox").hidden = false;
+      $("subProgressText").textContent = p.message || "Generating subtitles...";
+      const pctW = Math.max(3, Math.min(100, Math.round((p.fraction || 0) * 100)));
+      $("subProgressBar").style.width = pctW + "%";
+    }
+
+    function subDone(res) {
+      subBusy = false;
+      $("subProgressBox").hidden = true;
+      if (typeof res.modelReady === "boolean") info.subModelReady = res.modelReady;
+      if (!editor) {
+        syncSubtitleControlsFromState();
+        return;
+      }
+      if (res.ok) {
+        subtitles.cues = Array.isArray(res.cues) ? res.cues : [];
+        subEditTarget = null;
+        syncSubtitleControlsFromState();
+        renderSubtitleList();
+        renderSubtitleLane();
+        paintSubtitleLive(v.currentTime);
+        commitEdit();
+        syncDraft(true);
+        if (!subtitles.cues.length) {
+          message("No speech detected in the selected clip range.");
+        } else {
+          message("");
+        }
+      } else if (!res.cancelled) {
+        syncSubtitleControlsFromState();
+        message(res.error || "Could not generate subtitles.");
+      } else {
+        syncSubtitleControlsFromState();
+      }
+    }
+
+    function activeCueAndWord(t) {
+      for (let ci = 0; ci < subtitles.cues.length; ci++) {
+        const cue = subtitles.cues[ci];
+        if (t >= cue.start && t <= cue.end) {
+          let wi = 0;
+          for (let i = 0; i < cue.words.length; i++) {
+            if (t >= cue.words[i].start) wi = i;
+          }
+          return { ci, wi };
+        }
+      }
+      return { ci: -1, wi: -1 };
+    }
+
+    function isBrightHex(hex) {
+      if (!hex || hex.length !== 7) return true;
+      const r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16);
+      return (0.299 * r + 0.587 * g + 0.114 * b) > 155;
+    }
+
+    function drawSubtitleOnCanvas(ctx, w, h, t, recordHits) {
+      if (recordHits) { subHitBoxes = []; subBounds = null; }
+      if (!subtitles.cues.length) return false;
+      const { ci, wi } = activeCueAndWord(t);
+      if (ci < 0) return false;
+      const cue = subtitles.cues[ci];
+      const words = [];
+      cue.words.forEach((x, origWi) => {
+        const display = formatSubWord(x.text);
+        if (display) words.push({ text: display, origWi });
+      });
+      if (!words.length) return false;
+      const mappedWi = words.findIndex(x => x.origWi === wi);
+      const activeIdx = mappedWi >= 0 ? mappedWi : 0;
+
+      const style = subtitles.style || 0;
+      const scale = subtitles.scale || 1;
+      let fontPx = Math.max(12, Math.min(220, h * 0.062 * scale));
+      const maxW = Math.max(60, w * 0.84);
+      const spaceFactor = style <= 1 ? 1.24 : 1.05;
+      const setFont = (px) => { ctx.font = `800 ${px}px "Brand", "Segoe UI", sans-serif`; };
+
+      setFont(fontPx);
+      let widest = Math.max(...words.map(x => ctx.measureText(x.text).width));
+      if (widest > maxW) {
+        fontPx = Math.max(12, fontPx * (maxW / widest) * 0.96);
+        setFont(fontPx);
+      }
+      const spaceW = Math.max(fontPx * 0.28, ctx.measureText(" ").width) * spaceFactor;
+      const widths = words.map(x => ctx.measureText(x.text).width);
+      const totalOne = widths.reduce((s, n) => s + n, 0) + spaceW * Math.max(0, words.length - 1);
+
+      let lines;
+      if (totalOne <= maxW || words.length <= 1) {
+        lines = [words.map((_, i) => i)];
+      } else {
+        let bestSplit = Math.floor(words.length / 2), bestMax = Infinity;
+        for (let s = 1; s < words.length; s++) {
+          const w1 = widths.slice(0, s).reduce((a, b) => a + b, 0) + spaceW * (s - 1);
+          const w2 = widths.slice(s).reduce((a, b) => a + b, 0) + spaceW * (words.length - s - 1);
+          const m = Math.max(w1, w2);
+          if (m < bestMax) { bestMax = m; bestSplit = s; }
+        }
+        if (bestMax > maxW) {
+          fontPx = Math.max(12, fontPx * (maxW / bestMax) * 0.96);
+          setFont(fontPx);
+        }
+        lines = [
+          Array.from({length: bestSplit}, (_, i) => i),
+          Array.from({length: words.length - bestSplit}, (_, i) => bestSplit + i),
+        ];
+      }
+
+      setFont(fontPx);
+      const spW = Math.max(fontPx * 0.28, ctx.measureText(" ").width) * spaceFactor;
+      const ws = words.map(x => ctx.measureText(x.text).width);
+      const lineH = fontPx * 1.24;
+      const totalH = lineH * lines.length;
+      const centerY = Math.max(totalH / 2 + 10, Math.min(h - totalH / 2 - 10, h * (subtitles.y ?? 0.84)));
+      const topY = centerY - totalH / 2;
+      const accent = subtitles.accent || "#ffe135";
+      const baseColor = subtitles.color || "#ffffff";
+
+      ctx.save();
+      ctx.textBaseline = "middle";
+      ctx.lineJoin = "round";
+
+      const boxes = [];
+      let minX = w, maxX = 0;
+      for (let li = 0; li < lines.length; li++) {
+        const line = lines[li];
+        const lw = line.reduce((s, idx) => s + ws[idx], 0) + spW * Math.max(0, line.length - 1);
+        let x = (w - lw) / 2;
+        minX = Math.min(minX, x);
+        maxX = Math.max(maxX, x + lw);
+        const cy = topY + li * lineH + lineH / 2;
+        if (style === 3) {
+          const px = fontPx * 0.36, py = fontPx * 0.16;
+          ctx.save();
+          ctx.shadowColor = "rgba(0,0,0,0.48)";
+          ctx.shadowBlur = Math.max(6, fontPx * 0.24);
+          ctx.shadowOffsetY = Math.max(2, fontPx * 0.08);
+          ctx.fillStyle = "rgba(11,10,15,0.85)";
+          ctx.beginPath();
+          ctx.roundRect(x - px, cy - fontPx * 0.56 - py, lw + px * 2, fontPx * 1.12 + py * 2, fontPx * 0.22);
+          ctx.fill();
+          ctx.restore();
+        }
+        for (const idx of line) {
+          boxes.push({ idx, x, cy, width: ws[idx] });
+          if (recordHits) {
+            subHitBoxes.push({ x0: x - 4, y0: cy - lineH / 2, x1: x + ws[idx] + 4, y1: cy + lineH / 2, ci, wi: words[idx].origWi });
+          }
+          x += ws[idx] + spW;
+        }
+      }
+      if (recordHits) {
+        subBounds = { x0: Math.max(0, minX - 24), y0: Math.max(0, topY - 12), x1: Math.min(w, maxX + 24), y1: Math.min(h, topY + totalH + 12) };
+      }
+
+      if (style === 1) {
+        const ab = boxes.find(b => b.idx === activeIdx);
+        if (ab) {
+          const px = fontPx * 0.24, py = fontPx * 0.11;
+          ctx.save();
+          ctx.shadowColor = "rgba(0,0,0,0.52)";
+          ctx.shadowBlur = Math.max(6, fontPx * 0.22);
+          ctx.shadowOffsetY = Math.max(2, fontPx * 0.08);
+          ctx.fillStyle = accent;
+          ctx.beginPath();
+          ctx.roundRect(ab.x - px, ab.cy - fontPx * 0.52 - py, ab.width + px * 2, fontPx * 1.04 + py * 2, fontPx * 0.22);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      const drawOutlineWord = (text, px, x, cy, fill, outlined) => {
+        setFont(px);
+        if (outlined) {
+          ctx.shadowColor = "rgba(0,0,0,0.88)";
+          ctx.shadowBlur = Math.max(5, px * 0.18);
+          ctx.shadowOffsetY = Math.max(2, px * 0.09);
+          ctx.strokeStyle = "#07060a";
+          ctx.lineWidth = Math.max(3.4, px * 0.175);
+          ctx.strokeText(text, x, cy);
+          ctx.shadowColor = "transparent";
+        }
+        ctx.fillStyle = fill;
+        ctx.fillText(text, x, cy);
+      };
+
+      for (const passActive of [false, true]) {
+        for (const b of boxes) {
+          const isAct = b.idx === activeIdx && style <= 1;
+          if (isAct !== passActive) continue;
+          const txt = words[b.idx].text;
+          if (style === 0 && isAct) {
+            const popPx = fontPx * 1.16;
+            setFont(popPx);
+            const pw = ctx.measureText(txt).width;
+            drawOutlineWord(txt, popPx, b.x + (b.width - pw) / 2, b.cy - fontPx * 0.04, accent, true);
+          } else if (style === 1 && isAct) {
+            drawOutlineWord(txt, fontPx, b.x, b.cy, isBrightHex(accent) ? "#131016" : "#ffffff", false);
+          } else if (style === 3) {
+            drawOutlineWord(txt, fontPx, b.x, b.cy, baseColor, false);
+          } else {
+            drawOutlineWord(txt, fontPx, b.x, b.cy, baseColor, true);
+          }
+        }
+      }
+      ctx.restore();
+      return true;
+    }
+
+    function paintSubtitleLive(t) {
+      const wrap = $("subtitleLive");
+      if (!editor || info.audio || !v.videoWidth || !subtitles.cues.length || (!full && openTab === "crop")) {
+        wrap.hidden = true;
+        subHitBoxes = [];
+        subBounds = null;
+        $("subDragHint").classList.remove("show");
+        return;
+      }
+      const rect = imageRect();
+      if (!rect.w || !rect.h) { wrap.hidden = true; return; }
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const canvas = $("subtitleCanvas");
+      const cw = Math.max(1, Math.round(rect.w * dpr));
+      const ch = Math.max(1, Math.round(rect.h * dpr));
+      if (canvas.width !== cw || canvas.height !== ch) {
+        canvas.width = cw;
+        canvas.height = ch;
+      }
+      const ctx = canvas.getContext("2d");
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, rect.w, rect.h);
+      const shown = drawSubtitleOnCanvas(ctx, rect.w, rect.h, t, true);
+      wrap.hidden = !shown;
+      if (shown) {
+        Object.assign(wrap.style, {
+          left: rect.x + "px",
+          top: rect.y + "px",
+          width: rect.w + "px",
+          height: rect.h + "px",
+        });
+        if (subBounds) {
+          const hintTop = subBounds.y1 + 6 < rect.h - 26 ? rect.y + subBounds.y1 + 6 : Math.max(8, rect.y + subBounds.y0 - 28);
+          $("subDragHint").style.top = hintTop + "px";
+        }
+      } else {
+        $("subDragHint").classList.remove("show");
+      }
+    }
+
+    function renderSubtitleLane() {
+      const lane = $("subLane");
+      const pills = $("subLanePills");
+      pills.textContent = "";
+      if (!subtitles.cues.length || duration <= 0) {
+        lane.hidden = true;
+        return;
+      }
+      lane.hidden = false;
+      const { ci: activeCi } = activeCueAndWord(v.currentTime);
+      subtitles.cues.forEach((cue, ci) => {
+        const text = cue.words.map(w => w.text.trim()).filter(Boolean).join(" ");
+        if (!text) return;
+        const seg = document.createElement("button");
+        seg.type = "button";
+        seg.className = "subLaneSeg" + (ci === activeCi ? " active" : "");
+        seg.dataset.ci = String(ci);
+        seg.style.left = pct(cue.start);
+        seg.style.width = pct(Math.max(0.05, cue.end - cue.start));
+        seg.setAttribute("aria-label", `${text} (${fmtShortTime(cue.start)})`);
+        seg.title = `${text} (${fmtShortTime(cue.start)})`;
+        seg.onclick = () => {
+          v.currentTime = Math.max(0, Math.min(duration, cue.start + 0.01));
+          tab("subtitles");
+          live();
+        };
+        pills.append(seg);
+      });
+    }
+
+    function highlightActiveSubWord(t) {
+      if (!subtitles.cues.length) return;
+      const { ci, wi } = activeCueAndWord(t);
+      if (ci === lastActiveCue && wi === lastActiveWord) return;
+      lastActiveCue = ci;
+      lastActiveWord = wi;
+      for (const seg of $("subLanePills").children) {
+        seg.classList.toggle("active", +seg.dataset.ci === ci);
+      }
+      if ($("subtitlesPanel").hidden) return;
+      const list = $("subList");
+      for (const el of list.querySelectorAll(".subCue.active")) el.classList.remove("active");
+      for (const el of list.querySelectorAll(".subWord.spoken")) el.classList.remove("spoken");
+      if (ci < 0) return;
+      const cueEl = list.children[ci];
+      if (!cueEl) return;
+      cueEl.classList.add("active");
+      const wordEl = cueEl.querySelector(`.subWord[data-wi="${wi}"]`);
+      if (wordEl) wordEl.classList.add("spoken");
+      if (!subEditTarget && !v.paused) {
+        cueEl.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      }
+    }
+
+    function openWordEditor(ci, wi) {
+      if (!subtitles.cues[ci] || !subtitles.cues[ci].words[wi]) return;
+      v.pause();
+      preview = false;
+      const w = subtitles.cues[ci].words[wi];
+      if (v.currentTime < w.start || v.currentTime > w.end) {
+        v.currentTime = Math.min(duration, (w.start + w.end) / 2);
+      }
+      subEditTarget = { ci, wi };
+      renderSubtitleList();
+      const inp = $("subList").querySelector(".subWordEdit");
+      if (inp) {
+        inp.focus();
+        inp.select();
+        inp.closest(".subCue")?.scrollIntoView({ block: "nearest" });
+      }
+    }
+
+    function flushActiveSubInput() {
+      const inp = $("subList").querySelector(".subWordEdit");
+      if (inp && typeof inp._commitNow === "function") inp._commitNow();
+    }
+
+    function commitWordEdit(ci, wi, rawVal, moveNext = 0) {
+      const cue = subtitles.cues[ci];
+      if (!cue || !cue.words[wi]) { subEditTarget = null; renderSubtitleList(); return; }
+      const orig = cue.words[wi];
+      const parts = rawVal.trim().split(/\s+/).filter(Boolean).map(p => p.slice(0, 80));
+      let nextTarget = null;
+      if (parts.length === 0) {
+        cue.words.splice(wi, 1);
+        if (cue.words.length === 0) {
+          subtitles.cues.splice(ci, 1);
+        } else {
+          cue.start = cue.words[0].start;
+          cue.end = Math.max(cue.words[cue.words.length - 1].end, +(cue.start + 0.05).toFixed(3));
+        }
+      } else if (parts.length === 1) {
+        orig.text = parts[0];
+        if (moveNext !== 0) nextTarget = stepWordTarget(ci, wi, moveNext);
+      } else {
+        const room = Math.max(1, 64 - (cue.words.length - 1));
+        const capped = parts.slice(0, room);
+        const totalChars = Math.max(1, capped.reduce((s, p) => s + p.length, 0));
+        const lo = orig.start;
+        const hi = Math.max(orig.end, +(lo + 0.05).toFixed(3));
+        const span = hi - lo;
+        let accChars = 0;
+        const replacement = capped.map((p, idx) => {
+          const wStart = +(lo + span * (accChars / totalChars)).toFixed(3);
+          accChars += p.length;
+          const wEnd = idx === capped.length - 1 ? hi : +(lo + span * (accChars / totalChars)).toFixed(3);
+          return { text: p, start: wStart, end: Math.max(wStart, wEnd) };
+        });
+        cue.words.splice(wi, 1, ...replacement);
+        cue.end = Math.max(cue.end, hi);
+        if (moveNext !== 0) nextTarget = stepWordTarget(ci, wi + replacement.length - 1, moveNext);
+      }
+      subEditTarget = null;
+      syncSubtitleControlsFromState();
+      renderSubtitleList();
+      renderSubtitleLane();
+      paintSubtitleLive(v.currentTime);
+      commitEdit();
+      syncDraft(true);
+      if (nextTarget) openWordEditor(nextTarget.ci, nextTarget.wi);
+    }
+
+    function stepWordTarget(ci, wi, dir) {
+      if (dir > 0) {
+        if (subtitles.cues[ci] && wi + 1 < subtitles.cues[ci].words.length) return { ci, wi: wi + 1 };
+        if (ci + 1 < subtitles.cues.length && subtitles.cues[ci + 1].words.length) return { ci: ci + 1, wi: 0 };
+      } else if (dir < 0) {
+        if (wi > 0) return { ci, wi: wi - 1 };
+        if (ci > 0 && subtitles.cues[ci - 1].words.length) return { ci: ci - 1, wi: subtitles.cues[ci - 1].words.length - 1 };
+      }
+      return null;
+    }
+
+    function renderSubtitleList() {
+      const list = $("subList");
+      list.textContent = "";
+      lastActiveCue = -1;
+      lastActiveWord = -1;
+      subtitles.cues.forEach((cue, ci) => {
+        const card = document.createElement("div");
+        card.className = "subCue";
+
+        const top = document.createElement("div");
+        top.className = "subCueTop";
+
+        const ts = document.createElement("button");
+        ts.type = "button";
+        ts.className = "subTs";
+        ts.textContent = fmtShortTime(cue.start);
+        ts.title = "Jump to " + fmtShortTime(cue.start);
+        ts.onmousedown = (e) => e.preventDefault();
+        ts.onclick = () => {
+          flushActiveSubInput();
+          v.currentTime = Math.max(0, Math.min(duration, cue.start));
+          live();
+        };
+
+        const btns = document.createElement("div");
+        btns.className = "subCueBtns";
+
+        if (cue.words.length >= 2) {
+          const splitBtn = document.createElement("button");
+          splitBtn.type = "button";
+          splitBtn.className = "subMini";
+          splitBtn.textContent = "Split";
+          splitBtn.title = "Split this line into two";
+          splitBtn.onmousedown = (e) => e.preventDefault();
+          splitBtn.onclick = () => {
+            flushActiveSubInput();
+            const c = subtitles.cues[ci];
+            if (!c || c.words.length < 2) return;
+            const mid = Math.ceil(c.words.length / 2);
+            const leftW = c.words.slice(0, mid), rightW = c.words.slice(mid);
+            const leftEnd = Math.min(
+              Math.max(leftW[leftW.length - 1].end, +(leftW[0].start + 0.05).toFixed(3)),
+              Math.max(rightW[0].start, +(leftW[0].start + 0.05).toFixed(3))
+            );
+            subtitles.cues.splice(ci, 1,
+              { start: leftW[0].start, end: leftEnd, words: leftW },
+              { start: rightW[0].start, end: Math.max(rightW[rightW.length - 1].end, +(rightW[0].start + 0.05).toFixed(3)), words: rightW }
+            );
+            subEditTarget = null;
+            renderSubtitleList();
+            renderSubtitleLane();
+            paintSubtitleLive(v.currentTime);
+            commitEdit();
+            syncDraft(true);
+          };
+          btns.append(splitBtn);
+        }
+
+        if (ci + 1 < subtitles.cues.length && cue.words.length + subtitles.cues[ci + 1].words.length <= 64) {
+          const mergeBtn = document.createElement("button");
+          mergeBtn.type = "button";
+          mergeBtn.className = "subMini";
+          mergeBtn.textContent = "Join next";
+          mergeBtn.title = "Combine with next line";
+          mergeBtn.onmousedown = (e) => e.preventDefault();
+          mergeBtn.onclick = () => {
+            flushActiveSubInput();
+            const c = subtitles.cues[ci], next = subtitles.cues[ci + 1];
+            if (!c || !next || c.words.length + next.words.length > 64) return;
+            c.words.push(...next.words);
+            c.end = Math.max(c.end, next.end, +(c.start + 0.05).toFixed(3));
+            subtitles.cues.splice(ci + 1, 1);
+            subEditTarget = null;
+            renderSubtitleList();
+            renderSubtitleLane();
+            paintSubtitleLive(v.currentTime);
+            commitEdit();
+            syncDraft(true);
+          };
+          btns.append(mergeBtn);
+        }
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "subMini del";
+        delBtn.textContent = "\u00d7";
+        delBtn.title = "Delete this subtitle line";
+        delBtn.onmousedown = (e) => e.preventDefault();
+        delBtn.onclick = () => {
+          flushActiveSubInput();
+          if (!subtitles.cues[ci]) return;
+          subtitles.cues.splice(ci, 1);
+          subEditTarget = null;
+          syncSubtitleControlsFromState();
+          renderSubtitleList();
+          renderSubtitleLane();
+          paintSubtitleLive(v.currentTime);
+          commitEdit();
+          syncDraft(true);
+        };
+        btns.append(delBtn);
+
+        top.append(ts, btns);
+        card.append(top);
+
+        const row = document.createElement("div");
+        row.className = "subWords";
+        cue.words.forEach((w, wi) => {
+          if (subEditTarget && subEditTarget.ci === ci && subEditTarget.wi === wi) {
+            const inp = document.createElement("input");
+            inp.type = "text";
+            inp.className = "subWordEdit";
+            inp.maxLength = 80;
+            inp.value = w.text;
+            inp.size = Math.max(3, Math.min(24, w.text.length + 2));
+            let finished = false;
+            const finish = (save, move = 0) => {
+              if (finished) return;
+              finished = true;
+              if (save) commitWordEdit(ci, wi, inp.value, move);
+              else { subEditTarget = null; renderSubtitleList(); paintSubtitleLive(v.currentTime); }
+            };
+            inp._commitNow = () => finish(true, 0);
+            inp.oninput = () => {
+              inp.size = Math.max(3, Math.min(24, inp.value.length + 2));
+              const previewText = inp.value.trim();
+              if (previewText) {
+                const orig = w.text;
+                w.text = previewText;
+                paintSubtitleLive(v.currentTime);
+                w.text = orig;
+              }
+            };
+            inp.onkeydown = (e) => {
+              if (e.isComposing) return;
+              if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); finish(true, 0); }
+              else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); finish(false, 0); }
+              else if (e.key === "Tab") { e.preventDefault(); e.stopPropagation(); finish(true, e.shiftKey ? -1 : 1); }
+            };
+            inp.onblur = () => finish(true, 0);
+            row.append(inp);
+          } else {
+            const chip = document.createElement("span");
+            chip.className = "subWord";
+            chip.dataset.wi = String(wi);
+            chip.textContent = w.text;
+            chip.title = "Click to edit word";
+            chip.onmousedown = (e) => e.preventDefault();
+            chip.onclick = () => {
+              const prevCues = subtitles.cues.length;
+              const prevWords = subtitles.cues[ci]?.words.length ?? 0;
+              const prevTarget = subEditTarget ? { ...subEditTarget } : null;
+              flushActiveSubInput();
+              let nextCi = ci, nextWi = wi;
+              if (prevTarget) {
+                if (subtitles.cues.length < prevCues && prevTarget.ci < ci) nextCi -= 1;
+                else if (prevTarget.ci === ci && prevTarget.wi < wi && subtitles.cues[nextCi]) {
+                  nextWi += subtitles.cues[nextCi].words.length - prevWords;
+                }
+              }
+              openWordEditor(nextCi, nextWi);
+            };
+            row.append(chip);
+          }
+        });
+        card.append(row);
+        list.append(card);
+      });
+      highlightActiveSubWord(v.currentTime);
+    }
+
+    function syncCropControls() {
+      const vw = v.videoWidth || 0, vh = v.videoHeight || 0;
+      if (vw && vh) {
+        const out = cropOutputDims();
+        $("cropSizeText").textContent = `${out.w} \u00d7 ${out.h}`;
+        const res = $("resolution");
+        for (const option of res.options) {
+          option.disabled = parseInt(option.value) >= out.h;
+        }
+        if (res.options[res.selectedIndex]?.disabled) res.selectedIndex = 0;
+      } else {
+        $("cropSizeText").textContent = "Original";
+      }
+      $("cropReset").disabled = !hasCrop();
+      for (const btn of document.querySelectorAll("#cropRatios [data-ratio]")) {
+        btn.classList.toggle("active", btn.dataset.ratio === cropRatio);
+      }
+      updateRailDots();
+      saveLabel();
+    }
+
+    function applyCropPreset(ratioKey) {
+      cropRatio = ratioKey;
+      const ratio = CROP_RATIOS[ratioKey];
+      if (!ratio || !v.videoWidth || !v.videoHeight) {
+        syncCropControls();
+        paintCropOverlay();
+        return;
+      }
+      const vw = v.videoWidth, vh = v.videoHeight;
+      let cw = vw, ch = Math.round(vw / ratio);
+      if (ch > vh) {
+        ch = vh;
+        cw = Math.round(vh * ratio);
+      }
+      const w = Math.max(0.05, Math.min(1, cw / vw));
+      const h = Math.max(0.05, Math.min(1, ch / vh));
+      const cur = hasCrop() ? cropRect : [0, 0, 1, 1];
+      const cx = cur[0] + cur[2] / 2, cy = cur[1] + cur[3] / 2;
+      const nx = bound(cx - w / 2, 0, 1 - w);
+      const ny = bound(cy - h / 2, 0, 1 - h);
+      cropRect = [nx, ny, w, h];
+      syncCropControls();
+      paintCropOverlay();
+      commitEdit();
+      syncDraft(true);
+    }
+
+    for (const btn of document.querySelectorAll("#cropRatios [data-ratio]")) {
+      btn.onclick = () => applyCropPreset(btn.dataset.ratio);
+    }
+    $("cropReset").onclick = () => {
+      if (!hasCrop()) return;
+      cropRect = null;
+      cropRatio = "free";
+      syncCropControls();
+      live();
+      commitEdit();
+      syncDraft(true);
+    };
+
+    const cropCanvas = $("cropLive");
+    function cropDisplayBox(raw) {
+      const [x, y, w, h] = hasCrop() ? cropRect : [0, 0, 1, 1];
+      return { x0: x * raw.w, y0: y * raw.h, x1: (x + w) * raw.w, y1: (y + h) * raw.h };
+    }
+    function cropHitTest(px, py, raw) {
+      const r = cropDisplayBox(raw);
+      const corners = [[r.x0, r.y0], [r.x1, r.y0], [r.x1, r.y1], [r.x0, r.y1]];
+      for (let i = 0; i < 4; i++) {
+        if (Math.hypot(px - corners[i][0], py - corners[i][1]) <= 13) return { type: "corner", i };
+      }
+      const rx = Math.min(10, (r.x1 - r.x0) * 0.25), ry = Math.min(10, (r.y1 - r.y0) * 0.25);
+      if (Math.abs(px - r.x0) <= rx && py >= r.y0 && py <= r.y1) return { type: "side", i: 0 };
+      if (Math.abs(py - r.y0) <= ry && px >= r.x0 && px <= r.x1) return { type: "side", i: 1 };
+      if (Math.abs(px - r.x1) <= rx && py >= r.y0 && py <= r.y1) return { type: "side", i: 2 };
+      if (Math.abs(py - r.y1) <= ry && px >= r.x0 && px <= r.x1) return { type: "side", i: 3 };
+      if (hasCrop() && px >= r.x0 && px <= r.x1 && py >= r.y0 && py <= r.y1) return { type: "move" };
+      return { type: "new" };
+    }
+    function paintCropOverlay() {
+      if (!editor || info.audio || full || openTab !== "crop" || !v.videoWidth || !v.videoHeight) {
+        cropCanvas.hidden = true;
+        return;
+      }
+      const raw = rawImageRect();
+      if (!raw.w || !raw.h) { cropCanvas.hidden = true; return; }
+      cropCanvas.hidden = false;
+      Object.assign(cropCanvas.style, {
+        left: raw.x + "px", top: raw.y + "px", width: raw.w + "px", height: raw.h + "px",
+      });
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const cw = Math.max(1, Math.round(raw.w * dpr)), ch = Math.max(1, Math.round(raw.h * dpr));
+      if (cropCanvas.width !== cw || cropCanvas.height !== ch) {
+        cropCanvas.width = cw;
+        cropCanvas.height = ch;
+      }
+      const ctx = cropCanvas.getContext("2d");
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, raw.w, raw.h);
+      const r = cropDisplayBox(raw);
+      const rw = r.x1 - r.x0, rh = r.y1 - r.y0;
+      ctx.fillStyle = "rgba(0,0,0,0.6)";
+      ctx.fillRect(0, 0, raw.w, r.y0);
+      ctx.fillRect(0, r.y1, raw.w, raw.h - r.y1);
+      ctx.fillRect(0, r.y0, r.x0, rh);
+      ctx.fillRect(r.x1, r.y0, raw.w - r.x1, rh);
+      ctx.strokeStyle = "rgba(255,255,255,0.38)";
+      ctx.lineWidth = 1;
+      for (const f of [1 / 3, 2 / 3]) {
+        ctx.beginPath();
+        ctx.moveTo(r.x0 + rw * f, r.y0); ctx.lineTo(r.x0 + rw * f, r.y1);
+        ctx.moveTo(r.x0, r.y0 + rh * f); ctx.lineTo(r.x1, r.y0 + rh * f);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(r.x0 + 0.75, r.y0 + 0.75, Math.max(0, rw - 1.5), Math.max(0, rh - 1.5));
+      const mids = [
+        [r.x0, (r.y0 + r.y1) / 2, rh, 8, 28],
+        [(r.x0 + r.x1) / 2, r.y0, rw, 28, 8],
+        [r.x1, (r.y0 + r.y1) / 2, rh, 8, 28],
+        [(r.x0 + r.x1) / 2, r.y1, rw, 28, 8],
+      ];
+      for (const [mx, my, len, gw, gh] of mids) {
+        if (len >= 56) {
+          ctx.fillStyle = "#ffffff";
+          ctx.strokeStyle = "#000000";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.roundRect(mx - gw / 2, my - gh / 2, gw, gh, 4);
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+      for (const [cx, cy] of [[r.x0, r.y0], [r.x1, r.y0], [r.x1, r.y1], [r.x0, r.y1]]) {
+        ctx.fillStyle = "#ffffff";
+        ctx.strokeStyle = "#000000";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
+    function clampCropWithRatio(ax, ay, px, py, ratio) {
+      const vw = v.videoWidth || 16, vh = v.videoHeight || 9;
+      let dx = px - ax, dy = py - ay;
+      if (ratio) {
+        const sx = dx >= 0 ? 1 : -1, sy = dy >= 0 ? 1 : -1;
+        const maxW = sx > 0 ? (1 - ax) * vw : ax * vw;
+        const maxH = sy > 0 ? (1 - ay) * vh : ay * vh;
+        let pw = Math.abs(dx) * vw, ph = Math.abs(dy) * vh;
+        if (pw / Math.max(1, ph) > ratio) pw = ph * ratio;
+        else ph = pw / ratio;
+        if (pw > maxW) { pw = maxW; ph = pw / ratio; }
+        if (ph > maxH) { ph = maxH; pw = ph * ratio; }
+        dx = sx * (pw / vw);
+        dy = sy * (ph / vh);
+      }
+      const x0 = bound(Math.min(ax, ax + dx), 0, 1);
+      const y0 = bound(Math.min(ay, ay + dy), 0, 1);
+      const x1 = bound(Math.max(ax, ax + dx), 0, 1);
+      const y1 = bound(Math.max(ay, ay + dy), 0, 1);
+      return [x0, y0, x1 - x0, y1 - y0];
+    }
+
+    cropCanvas.onpointermove = (e) => {
+      const raw = rawImageRect();
+      if (!raw.w || !raw.h) return;
+      const cbox = cropCanvas.getBoundingClientRect();
+      const px = e.clientX - cbox.left, py = e.clientY - cbox.top;
+      if (!cropDrag) {
+        const hit = cropHitTest(px, py, raw);
+        const cur = hit.type === "corner" ? (hit.i % 2 === 0 ? "nwse-resize" : "nesw-resize")
+          : hit.type === "side" ? (hit.i % 2 === 0 ? "ew-resize" : "ns-resize")
+          : hit.type === "move" ? "grab" : "crosshair";
+        cropCanvas.style.cursor = cur;
+        return;
+      }
+      if (e.pointerId !== cropDrag.id) return;
+      const nx = bound(px / raw.w, 0, 1), ny = bound(py / raw.h, 0, 1);
+      const ratio = CROP_RATIOS[cropRatio];
+      const minN = 0.04;
+      if (cropDrag.type === "move") {
+        const [ox, oy, ow, oh] = cropDrag.start;
+        cropRect = [bound(ox + nx - cropDrag.sx, 0, 1 - ow), bound(oy + ny - cropDrag.sy, 0, 1 - oh), ow, oh];
+      } else if (cropDrag.type === "corner" || cropDrag.type === "new") {
+        const next = clampCropWithRatio(cropDrag.ax, cropDrag.ay, nx, ny, ratio);
+        if (next[2] >= minN && next[3] >= minN) cropRect = next;
+      } else if (cropDrag.type === "side") {
+        const [ox, oy, ow, oh] = cropDrag.start;
+        let x0 = ox, y0 = oy, x1 = ox + ow, y1 = oy + oh;
+        if (cropDrag.i === 0) x0 = Math.min(nx, x1 - minN);
+        else if (cropDrag.i === 1) y0 = Math.min(ny, y1 - minN);
+        else if (cropDrag.i === 2) x1 = Math.max(nx, x0 + minN);
+        else y1 = Math.max(ny, y0 + minN);
+        if (ratio) {
+          const vw = v.videoWidth || 16, vh = v.videoHeight || 9;
+          const cx = (ox + ox + ow) / 2, cy = (oy + oy + oh) / 2;
+          if (cropDrag.i === 0 || cropDrag.i === 2) {
+            const nw = x1 - x0;
+            let nh = (nw * vw / ratio) / vh;
+            if (nh > 1) { nh = 1; const fw = (nh * vh * ratio) / vw; if (cropDrag.i === 0) x0 = x1 - fw; else x1 = x0 + fw; }
+            y0 = bound(cy - nh / 2, 0, 1 - nh); y1 = y0 + nh;
+          } else {
+            const nh = y1 - y0;
+            let nw = (nh * vh * ratio) / vw;
+            if (nw > 1) { nw = 1; const fh = (nw * vw / ratio) / vh; if (cropDrag.i === 1) y0 = y1 - fh; else y1 = y0 + fh; }
+            x0 = bound(cx - nw / 2, 0, 1 - nw); x1 = x0 + nw;
+          }
+        }
+        if (x1 - x0 >= minN && y1 - y0 >= minN) cropRect = [x0, y0, x1 - x0, y1 - y0];
+      }
+      if (!hasCrop()) cropRect = null;
+      syncCropControls();
+      paintCropOverlay();
+      syncDraft(false);
+    };
+    cropCanvas.onpointerdown = (e) => {
+      if (e.button !== 0) return;
+      const raw = rawImageRect();
+      if (!raw.w || !raw.h) return;
+      const cbox = cropCanvas.getBoundingClientRect();
+      const px = e.clientX - cbox.left, py = e.clientY - cbox.top;
+      const nx = bound(px / raw.w, 0, 1), ny = bound(py / raw.h, 0, 1);
+      const hit = cropHitTest(px, py, raw);
+      const start = hasCrop() ? cropRect.slice() : [0, 0, 1, 1];
+      const corners = [[start[0], start[1]], [start[0] + start[2], start[1]], [start[0] + start[2], start[1] + start[3]], [start[0], start[1] + start[3]]];
+      if (hit.type === "corner") {
+        const opp = corners[(hit.i + 2) % 4];
+        cropDrag = { id: e.pointerId, type: "corner", ax: opp[0], ay: opp[1] };
+      } else if (hit.type === "side") {
+        cropDrag = { id: e.pointerId, type: "side", i: hit.i, start };
+      } else if (hit.type === "move") {
+        cropDrag = { id: e.pointerId, type: "move", sx: nx, sy: ny, start };
+        cropCanvas.style.cursor = "grabbing";
+      } else {
+        cropDrag = { id: e.pointerId, type: "new", ax: nx, ay: ny };
+      }
+      cropCanvas.setPointerCapture(e.pointerId);
+    };
+    cropCanvas.onlostpointercapture = () => {
+      if (!cropDrag) return;
+      cropDrag = null;
+      if (!hasCrop()) cropRect = null;
+      syncCropControls();
+      paintCropOverlay();
+      commitEdit();
+      syncDraft(true);
+    };
+
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(() => { if (editor) paintSubtitleLive(v.currentTime); });
+    }
+    syncSubtitleControlsFromState();
+    renderSubtitleLane();
+
     send("ready");
   </script>
 </html>

@@ -20,6 +20,8 @@ fn edit() -> Edit {
         position: 0,
         speed: 1.0,
         overlays: Default::default(),
+        subtitles: Default::default(),
+        crop: None,
         caption_scale: 1.0,
         center: None,
         style: 0,
@@ -75,7 +77,11 @@ fn decode_png_frames(ff: &std::path::Path, file: &str) -> Vec<image::RgbImage> {
     starts.push(out.stdout.len());
     starts
         .windows(2)
-        .map(|w| image::load_from_memory(&out.stdout[w[0]..w[1]]).unwrap().to_rgb8())
+        .map(|w| {
+            image::load_from_memory(&out.stdout[w[0]..w[1]])
+                .unwrap()
+                .to_rgb8()
+        })
         .collect()
 }
 
@@ -100,7 +106,11 @@ fn decode_mono_16k(ff: &std::path::Path, file: &str) -> Vec<f32> {
 fn slice_rms(samples: &[f32], start_s: f64, end_s: f64) -> f32 {
     let s0 = (start_s * 16000.0).round() as usize;
     let s1 = ((end_s * 16000.0).round() as usize).min(samples.len());
-    assert!(s1 > s0, "empty audio slice [{start_s}, {end_s}] for {} samples", samples.len());
+    assert!(
+        s1 > s0,
+        "empty audio slice [{start_s}, {end_s}] for {} samples",
+        samples.len()
+    );
     let sum_sq: f32 = samples[s0..s1].iter().map(|&v| v * v).sum();
     (sum_sq / (s1 - s0) as f32).sqrt()
 }
@@ -133,12 +143,31 @@ fn editing_an_outside_file_saves_into_the_clips_folder() {
     // The clips folder may not exist yet.
     let clips = library.path().join("Clips");
     let sample = outside.path().join("Mis vídeos クリップ.mp4");
-    assert!(Command::new(&ff).args([
-        "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=10:duration=3", "-c:v", "libx264",
-    ]).arg(&sample).status().unwrap().success());
+    assert!(Command::new(&ff)
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x180:rate=10:duration=3",
+            "-c:v",
+            "libx264",
+        ])
+        .arg(&sample)
+        .status()
+        .unwrap()
+        .success());
     let before = std::fs::read(&sample).unwrap();
     let entry = clip_it::core::clips::entry_for_file(&sample, &[]);
-    let job = || Edit { start: 0.5, end: 2., cut: None, height: 0, text: String::new(), ..edit() };
+    let job = || Edit {
+        start: 0.5,
+        end: 2.,
+        cut: None,
+        height: 0,
+        text: String::new(),
+        ..edit()
+    };
     let first = clip_it::core::edit::export_into(entry.clone(), job(), &clips).unwrap();
     let second = clip_it::core::edit::export_into(entry, job(), &clips).unwrap();
     assert_ne!(first.file, second.file);
@@ -146,10 +175,18 @@ fn editing_an_outside_file_saves_into_the_clips_folder() {
         let path = std::path::Path::new(&saved.file);
         assert_eq!(path.parent(), Some(clips.as_path()));
         assert!(path.metadata().unwrap().len() > 0);
-        assert!(path.file_name().unwrap().to_string_lossy().starts_with("Mis vídeos クリップ - edited "));
+        assert!(path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("Mis vídeos クリップ - edited "));
     }
     assert_eq!(std::fs::read(&sample).unwrap(), before);
-    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 1, "nothing is left beside the original");
+    assert_eq!(
+        std::fs::read_dir(outside.path()).unwrap().count(),
+        1,
+        "nothing is left beside the original"
+    );
 }
 
 #[test]
@@ -159,29 +196,66 @@ fn long_cuts_keep_the_original_frames() {
     let dir = tempfile::tempdir().unwrap();
     // The tone starts 20 seconds in.
     let tone = dir.path().join("tone.wav");
-    let spec = hound::WavSpec { channels: 1, sample_rate: 48_000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: 48_000,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
     let mut wav = hound::WavWriter::create(&tone, spec).unwrap();
     for i in 0..48_000 * 40 {
         let loud = if i < 48_000 * 20 { 0. } else { 16_000. };
-        wav.write_sample((loud * (i as f64 * 440. * std::f64::consts::TAU / 48_000.).sin()) as i16).unwrap();
+        wav.write_sample((loud * (i as f64 * 440. * std::f64::consts::TAU / 48_000.).sin()) as i16)
+            .unwrap();
     }
     wav.finalize().unwrap();
     let make = |name: &str, bframes: &str| {
         let path = dir.path().join(name);
         // A keyframe every second, like the recorder.
-        assert!(Command::new(&ff).args([
-            "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=10:duration=40",
-            "-i",
-        ]).arg(&tone).args([
-            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", "10", "-sc_threshold", "0", "-bf", bframes, "-c:a", "aac",
-        ]).arg(&path).status().unwrap().success());
+        assert!(Command::new(&ff)
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=320x180:rate=10:duration=40",
+                "-i",
+            ])
+            .arg(&tone)
+            .args([
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-g",
+                "10",
+                "-sc_threshold",
+                "0",
+                "-bf",
+                bframes,
+                "-c:a",
+                "aac",
+            ])
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success());
         path.to_string_lossy().into_owned()
     };
     let plain = make("plain.mp4", "0");
     let source = decode_png_frames(&ff, &plain);
     assert_eq!(source.len(), 400);
     let job = |start: f64, cut: Option<[f64; 2]>| Edit {
-        start, end: 40., cut, height: 0, volume: 1., fade_in: 0., fade_out: 0., text: String::new(), ..edit()
+        start,
+        end: 40.,
+        cut,
+        height: 0,
+        volume: 1.,
+        fade_in: 0.,
+        fade_out: 0.,
+        text: String::new(),
+        ..edit()
     };
     let run = |file: &str, job: Edit| {
         let mut entry = item();
@@ -191,8 +265,14 @@ fn long_cuts_keep_the_original_frames() {
     };
     let tone_at = |file: &str, at: f64| {
         let sound = decode_mono_16k(&ff, file);
-        assert!(slice_rms(&sound, at - 0.5, at - 0.05) < 0.01, "sound is early");
-        assert!(slice_rms(&sound, at + 0.05, at + 0.5) > 0.2, "sound is late");
+        assert!(
+            slice_rms(&sound, at - 0.5, at - 0.05) < 0.01,
+            "sound is early"
+        );
+        assert!(
+            slice_rms(&sound, at + 0.05, at + 0.5) > 0.2,
+            "sound is late"
+        );
     };
 
     // 5.3 moves to the keyframe at 5.0, and every kept frame is untouched.
@@ -207,20 +287,62 @@ fn long_cuts_keep_the_original_frames() {
     tone_at(&saved.file, 15.2);
 
     // An edited copy can be cut again.
-    let (again, _) = run(&saved.file, Edit { end: 35.2, ..job(0., Some([20.0, 22.0])) });
+    let (again, _) = run(
+        &saved.file,
+        Edit {
+            end: 35.2,
+            ..job(0., Some([20.0, 22.0]))
+        },
+    );
     assert!(again.len() > 300 && again[..200] == frames[..200]);
 
     // Exact cuts land on the asked frame.
-    assert_eq!(run(&plain, Edit { exact: true, ..job(5.3, None) }).0.len(), 347);
+    assert_eq!(
+        run(
+            &plain,
+            Edit {
+                exact: true,
+                ..job(5.3, None)
+            }
+        )
+        .0
+        .len(),
+        347
+    );
 
     // A cut that can't fit is never copied first, and is encoded at the asked length.
     let big = dir.path().join("big.mp4").to_string_lossy().into_owned();
-    assert!(Command::new(&ff).args(["-v", "error", "-i", &plain, "-c:v", "libx264", "-preset", "ultrafast",
-        "-qp", "4", "-g", "10", "-bf", "0", "-c:a", "copy", &big]).status().unwrap().success());
+    assert!(Command::new(&ff)
+        .args([
+            "-v",
+            "error",
+            "-i",
+            &plain,
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-qp",
+            "4",
+            "-g",
+            "10",
+            "-bf",
+            "0",
+            "-c:a",
+            "copy",
+            &big
+        ])
+        .status()
+        .unwrap()
+        .success());
     let source_bytes = fs::metadata(&big).unwrap().len();
     let small = dir.path().join("small");
     let done = std::sync::atomic::AtomicBool::new(false);
-    for (start, cut, frames) in [(5.3, None, 347), (5.0, None, 350), (0., Some([10.2, 14.8]), 354)] {
+    for (start, cut, frames) in [
+        (5.3, None, 347),
+        (5.0, None, 350),
+        (0., Some([10.2, 14.8]), 354),
+    ] {
         done.store(false, std::sync::atomic::Ordering::Relaxed);
         let (saved, largest) = std::thread::scope(|s| {
             let watch = s.spawn(|| {
@@ -236,7 +358,14 @@ fn long_cuts_keep_the_original_frames() {
             });
             let mut entry = item();
             entry.file = big.clone();
-            let saved = clip_it::core::edit::export_into(entry, Edit { max_mb: 1, ..job(start, cut) }, &small);
+            let saved = clip_it::core::edit::export_into(
+                entry,
+                Edit {
+                    max_mb: 1,
+                    ..job(start, cut)
+                },
+                &small,
+            );
             done.store(true, std::sync::atomic::Ordering::Relaxed);
             (saved.unwrap(), watch.join().unwrap())
         });
@@ -249,8 +378,22 @@ fn long_cuts_keep_the_original_frames() {
     // Everything else stays exact: short results, tiny trims, sound changes and reordered frames.
     assert_eq!(run(&plain, job(15.3, None)).0.len(), 247);
     assert_eq!(run(&plain, job(0.3, None)).0.len(), 397);
-    assert_eq!(run(&plain, Edit { volume: 0.5, ..job(5.3, None) }).0.len(), 347);
-    assert_eq!(run(&make("reordered.mp4", "2"), job(5.3, None)).0.len(), 347);
+    assert_eq!(
+        run(
+            &plain,
+            Edit {
+                volume: 0.5,
+                ..job(5.3, None)
+            }
+        )
+        .0
+        .len(),
+        347
+    );
+    assert_eq!(
+        run(&make("reordered.mp4", "2"), job(5.3, None)).0.len(),
+        347
+    );
 }
 
 #[test]
@@ -260,17 +403,35 @@ fn real_exports() {
     let dir = tempfile::tempdir().unwrap();
     // A plain cover must force re-encoding even on a copy-eligible clip.
     let sample = dir.path().join("overlays.mp4");
-    assert!(Command::new(&ff).args([
-        "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=10:duration=3",
-        "-c:v", "libx264", "-bf", "0",
-    ]).arg(&sample).status().unwrap().success());
+    assert!(Command::new(&ff)
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x180:rate=10:duration=3",
+            "-c:v",
+            "libx264",
+            "-bf",
+            "0",
+        ])
+        .arg(&sample)
+        .status()
+        .unwrap()
+        .success());
     let mut entry = item();
     entry.file = sample.to_string_lossy().into_owned();
     let job = || Edit {
-        start: 0., end: 3., cut: None, height: 0, text: String::new(),
+        start: 0.,
+        end: 3.,
+        cut: None,
+        height: 0,
+        text: String::new(),
         overlays: serde_json::from_value(serde_json::json!({
             "covers":[{"rect":[0.,0.,1.,1.],"from":0.5,"to":2.5,"color":"#000000"}]
-        })).unwrap(),
+        }))
+        .unwrap(),
         ..edit()
     };
     let saved = export(entry.clone(), job()).unwrap();
@@ -291,24 +452,39 @@ fn real_exports() {
     })).unwrap();
     let out = export(entry.clone(), stacked).unwrap();
     let stacked_frames = decode_png_frames(&ff, &out.file);
-    assert_eq!(stacked_frames.len(),20);
-    for i in [7,12] {
+    assert_eq!(stacked_frames.len(), 20);
+    for i in [7, 12] {
         let f = &stacked_frames[i];
-        assert!(f.get_pixel(310,10).0.iter().all(|&v| v < 20));
-        for (x,channel) in [(208,0),(272,1)] {
-            assert!(f.get_pixel(x,90).0[channel] > 150, "Missing color {channel} at {i}");
+        assert!(f.get_pixel(310, 10).0.iter().all(|&v| v < 20));
+        for (x, channel) in [(208, 0), (272, 1)] {
+            assert!(
+                f.get_pixel(x, 90).0[channel] > 150,
+                "Missing color {channel} at {i}"
+            );
         }
         // Blur spreads a sharp edge over many pixels, preserving total contrast.
-        let edge_energy = |img: &image::RgbImage| (0..150).flat_map(|x| (0..170).map(move |y| (x,y)))
-            .map(|(x,y)| (img.get_pixel(x,y).0[1].abs_diff(img.get_pixel(x+1,y).0[1]) as u64).pow(2)).sum::<u64>();
-        assert!(edge_energy(f)*4 < edge_energy(&stacked_frames[3]), "Missing blur at {i}");
+        let edge_energy = |img: &image::RgbImage| {
+            (0..150)
+                .flat_map(|x| (0..170).map(move |y| (x, y)))
+                .map(|(x, y)| {
+                    (img.get_pixel(x, y).0[1].abs_diff(img.get_pixel(x + 1, y).0[1]) as u64).pow(2)
+                })
+                .sum::<u64>()
+        };
+        assert!(
+            edge_energy(f) * 4 < edge_energy(&stacked_frames[3]),
+            "Missing blur at {i}"
+        );
     }
     let mut dash = job();
     dash.cut = Some([1.25, 1.75]);
-    dash.overlays.texts.push(serde_json::from_value(serde_json::json!({
-        "text":"-","style":2,"center":[0.061,0.958],"caption_scale":10.,"ink":[0.07,0.34],
-        "fades":[0.5,0.5],"from":0.5,"to":2.5,"color":"#ffffff"
-    })).unwrap());
+    dash.overlays.texts.push(
+        serde_json::from_value(serde_json::json!({
+            "text":"-","style":2,"center":[0.061,0.958],"caption_scale":10.,"ink":[0.07,0.34],
+            "fades":[0.5,0.5],"from":0.5,"to":2.5,"color":"#ffffff"
+        }))
+        .unwrap(),
+    );
     dash.from = 0.5;
     dash.to = 2.5;
     let saved = export(entry, dash).unwrap();
@@ -318,18 +494,32 @@ fn real_exports() {
     assert!(edge(11) > 220 && edge(14) > 220 && edge(19) < 160);
     // Rotated portrait footage (stored 320x180, displayed 180x320): covers and blur must land on displayed coordinates.
     let rotated = dir.path().join("rotated_portrait.mp4");
-    assert!(Command::new(&ff).args([
-        "-v", "error", "-display_rotation", "90", "-i",
-    ]).arg(&sample).args(["-c", "copy"]).arg(&rotated).status().unwrap().success());
+    assert!(Command::new(&ff)
+        .args(["-v", "error", "-display_rotation", "90", "-i",])
+        .arg(&sample)
+        .args(["-c", "copy"])
+        .arg(&rotated)
+        .status()
+        .unwrap()
+        .success());
     let mut rot_entry = item();
     rot_entry.file = rotated.to_string_lossy().into_owned();
-    let rot_solid = export(rot_entry.clone(), Edit {
-        start: 0., end: 2., cut: None, height: 0, text: String::new(),
-        overlays: serde_json::from_value(serde_json::json!({
-            "covers":[{"rect":[0.6,0.0,1.0,1.0],"from":0.0,"to":2.0,"color":"#000000"}]
-        })).unwrap(),
-        ..edit()
-    }).unwrap();
+    let rot_solid = export(
+        rot_entry.clone(),
+        Edit {
+            start: 0.,
+            end: 2.,
+            cut: None,
+            height: 0,
+            text: String::new(),
+            overlays: serde_json::from_value(serde_json::json!({
+                "covers":[{"rect":[0.6,0.0,1.0,1.0],"from":0.0,"to":2.0,"color":"#000000"}]
+            }))
+            .unwrap(),
+            ..edit()
+        },
+    )
+    .unwrap();
     let rot_frames = decode_png_frames(&ff, &rot_solid.file);
     assert_eq!(rot_frames[0].dimensions(), (180, 320));
     assert!(
@@ -349,42 +539,104 @@ fn real_exports() {
     let path = dir.path().join("keyframe.mp4");
     let mut original = item();
     original.file = path.to_string_lossy().into_owned();
-    let made = Command::new(&ff).args([
-        "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=128x72:rate=24:duration=4",
-        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=4",
-        "-c:v", "libx264", "-g", "24", "-bf", "0", "-c:a", "aac",
-    ]).arg(&path).output().unwrap();
-    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    let made = Command::new(&ff)
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=128x72:rate=24:duration=4",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=4",
+            "-c:v",
+            "libx264",
+            "-g",
+            "24",
+            "-bf",
+            "0",
+            "-c:a",
+            "aac",
+        ])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
     let frames = decode_png_frames(&ff, &original.file);
     for speed in [0.5, 2.0] {
-        let result = export(original.clone(), Edit {
-            speed, start: 0., end: 4., height: 0, cut: Some([1., 2.]), text: String::new(),
-            volume: 1., fade_in: 0., fade_out: 0., ..edit()
-        }).unwrap();
+        let result = export(
+            original.clone(),
+            Edit {
+                speed,
+                start: 0.,
+                end: 4.,
+                height: 0,
+                cut: Some([1., 2.]),
+                text: String::new(),
+                volume: 1.,
+                fade_in: 0.,
+                fade_out: 0.,
+                ..edit()
+            },
+        )
+        .unwrap();
         let pcm = decode_mono_16k(&ff, &result.file);
         assert!(pcm.len().abs_diff((48000. / speed) as usize) < 800);
-        let crossings = pcm[3200..19200].windows(2).filter(|s| s[0] < 0. && s[1] >= 0.).count();
+        let crossings = pcm[3200..19200]
+            .windows(2)
+            .filter(|s| s[0] < 0. && s[1] >= 0.)
+            .count();
         assert!(crossings.abs_diff(440) < 10, "Pitch changed: {crossings}");
-        let log = Command::new(&ff).args(["-hide_banner","-i",&result.file,"-an","-f","null","-"]).output().unwrap();
+        let log = Command::new(&ff)
+            .args(["-hide_banner", "-i", &result.file, "-an", "-f", "null", "-"])
+            .output()
+            .unwrap();
         let log = String::from_utf8_lossy(&log.stderr);
-        let time: f64 = log.rsplit("time=00:00:").next().unwrap().split_whitespace().next().unwrap().parse().unwrap();
-        assert!((time-3./speed).abs() < 0.15, "{log}");
+        let time: f64 = log
+            .rsplit("time=00:00:")
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!((time - 3. / speed).abs() < 0.15, "{log}");
         // Faster playback keeps the source frame rate instead of doubling it.
         let frames = decode_png_frames(&ff, &result.file).len();
         let expected = if speed > 1. { 36 } else { 72 };
-        assert!(frames.abs_diff(expected) <= 1, "{speed}x wrote {frames} frames");
+        assert!(
+            frames.abs_diff(expected) <= 1,
+            "{speed}x wrote {frames} frames"
+        );
     }
-    for (start,end) in [(0,60), (24,72), (48,96)] {
-        let trimmed = export(original.clone(), Edit {
-            start: start as f64 / 24.0, end: end as f64 / 24.0,
-            cut: None, height: 0, text: String::new(), volume: 1.,
-            fade_in: 0., fade_out: 0., ..edit()
-        }).unwrap();
+    for (start, end) in [(0, 60), (24, 72), (48, 96)] {
+        let trimmed = export(
+            original.clone(),
+            Edit {
+                start: start as f64 / 24.0,
+                end: end as f64 / 24.0,
+                cut: None,
+                height: 0,
+                text: String::new(),
+                volume: 1.,
+                fade_in: 0.,
+                fade_out: 0.,
+                ..edit()
+            },
+        )
+        .unwrap();
         let decoded = decode_png_frames(&ff, &trimmed.file);
-        assert_eq!(decoded.len(), end-start);
+        assert_eq!(decoded.len(), end - start);
         assert!(decoded == frames[start..end], "lossy trim {start}..{end}");
         let sound = decode_mono_16k(&ff, &trimmed.file);
-        assert!(sound.len().abs_diff((end-start)*16000/24) < 350);
+        assert!(sound.len().abs_diff((end - start) * 16000 / 24) < 350);
         assert!(slice_rms(&sound, 0.01, 0.1) > 0.05);
     }
     for (start, end, first, last) in [
@@ -392,26 +644,65 @@ fn real_exports() {
         (1., 2.37, 24, 57),
         (1. / 3., 2. / 3., 8, 16),
     ] {
-        let trimmed = export(original.clone(), Edit {
-            start, end, cut: None, height: 0, text: String::new(),
-            volume: 1., fade_in: 0., fade_out: 0., ..edit()
-        }).unwrap();
+        let trimmed = export(
+            original.clone(),
+            Edit {
+                start,
+                end,
+                cut: None,
+                height: 0,
+                text: String::new(),
+                volume: 1.,
+                fade_in: 0.,
+                fade_out: 0.,
+                ..edit()
+            },
+        )
+        .unwrap();
         let decoded = decode_png_frames(&ff, &trimmed.file);
         assert_eq!(decoded.len(), last - first, "{start}..{end}");
         if first % 24 == 0 {
             assert!(decoded == frames[first..last], "lossy trim {start}..{end}");
         }
         let sound = decode_mono_16k(&ff, &trimmed.file);
-        assert!(sound.len().abs_diff(((end - start) * 16000.).round() as usize) < 350);
+        assert!(
+            sound
+                .len()
+                .abs_diff(((end - start) * 16000.).round() as usize)
+                < 350
+        );
     }
     // All-intra files omit the sync table. The audio also extends past the video.
     let intra = dir.path().join("all intra.mp4");
-    let made = Command::new(&ff).args([
-        "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=128x72:rate=24:duration=2",
-        "-itsoffset", "0.25", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2",
-        "-c:v", "libx264", "-g", "1", "-c:a", "aac",
-    ]).arg(&intra).output().unwrap();
-    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    let made = Command::new(&ff)
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=128x72:rate=24:duration=2",
+            "-itsoffset",
+            "0.25",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=2",
+            "-c:v",
+            "libx264",
+            "-g",
+            "1",
+            "-c:a",
+            "aac",
+        ])
+        .arg(&intra)
+        .output()
+        .unwrap();
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
     original.file = intra.to_string_lossy().into_owned();
     let intra_frames = decode_png_frames(&ff, &original.file);
     for (start, end, first, last) in [
@@ -419,15 +710,34 @@ fn real_exports() {
         (0., 1.23456789, 0, 30),
         (2. / 3., 2.25, 16, 48),
     ] {
-        let trimmed = export(original.clone(), Edit {
-            start, end, cut: None, height: 0, text: String::new(),
-            volume: 1., fade_in: 0., fade_out: 0., ..edit()
-        }).unwrap();
+        let trimmed = export(
+            original.clone(),
+            Edit {
+                start,
+                end,
+                cut: None,
+                height: 0,
+                text: String::new(),
+                volume: 1.,
+                fade_in: 0.,
+                fade_out: 0.,
+                ..edit()
+            },
+        )
+        .unwrap();
         let decoded = decode_png_frames(&ff, &trimmed.file);
-        assert!(decoded == intra_frames[first..last], "all-intra trim {start}..{end}");
+        assert!(
+            decoded == intra_frames[first..last],
+            "all-intra trim {start}..{end}"
+        );
         if end > 1. {
             let sound = decode_mono_16k(&ff, &trimmed.file);
-            assert!(sound.len().abs_diff(((end - start) * 16000.).round() as usize) < 350);
+            assert!(
+                sound
+                    .len()
+                    .abs_diff(((end - start) * 16000.).round() as usize)
+                    < 350
+            );
             if start == 0. {
                 assert!(slice_rms(&sound, 0., 0.18) < 0.005);
                 assert!(slice_rms(&sound, 0.3, 0.5) > 0.03);
@@ -436,18 +746,55 @@ fn real_exports() {
     }
     // No AAC priming edit, 40 video frames and 75 complete audio packets.
     let aligned = dir.path().join("aligned audio.mp4");
-    let made = Command::new(&ff).args([
-        "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=128x72:rate=25:duration=3",
-        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=3",
-        "-c:v", "libx264", "-g", "25", "-bf", "0", "-c:a", "aac",
-        "-use_editlist", "0", "-avoid_negative_ts", "disabled",
-    ]).arg(&aligned).output().unwrap();
-    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    let made = Command::new(&ff)
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=128x72:rate=25:duration=3",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=3",
+            "-c:v",
+            "libx264",
+            "-g",
+            "25",
+            "-bf",
+            "0",
+            "-c:a",
+            "aac",
+            "-use_editlist",
+            "0",
+            "-avoid_negative_ts",
+            "disabled",
+        ])
+        .arg(&aligned)
+        .output()
+        .unwrap();
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
     original.file = aligned.to_string_lossy().into_owned();
-    let result = export(original.clone(), Edit {
-        start: 0., end: 1.6, cut: None, height: 0, text: String::new(),
-        volume: 1., fade_in: 0., fade_out: 0., ..edit()
-    }).unwrap();
+    let result = export(
+        original.clone(),
+        Edit {
+            start: 0.,
+            end: 1.6,
+            cut: None,
+            height: 0,
+            text: String::new(),
+            volume: 1.,
+            fade_in: 0.,
+            fade_out: 0.,
+            ..edit()
+        },
+    )
+    .unwrap();
     let before = decode_mono_16k(&ff, &original.file);
     let after = decode_mono_16k(&ff, &result.file);
     assert_eq!(after.len(), 25600);
@@ -561,6 +908,8 @@ fn real_exports() {
                 position: 0,
                 speed: 1.0,
                 overlays: Default::default(),
+                subtitles: Default::default(),
+                crop: None,
                 caption_scale: 1.0,
                 center: None,
                 style: 0,
@@ -589,6 +938,8 @@ fn real_exports() {
                 position: 0,
                 speed: 1.0,
                 overlays: Default::default(),
+                subtitles: Default::default(),
+                crop: None,
                 caption_scale: 1.0,
                 center: None,
                 style: 0,
@@ -619,6 +970,8 @@ fn real_exports() {
                 position: 0,
                 speed: 1.0,
                 overlays: Default::default(),
+                subtitles: Default::default(),
+                crop: None,
                 caption_scale: 1.0,
                 center: None,
                 style: 0,
@@ -666,6 +1019,8 @@ fn real_exports() {
                 position: 0,
                 speed: 1.0,
                 overlays: Default::default(),
+                subtitles: Default::default(),
+                crop: None,
                 caption_scale: 1.0,
                 center: None,
                 style: 0,
@@ -730,6 +1085,8 @@ fn real_exports() {
                 position: 0,
                 speed: 1.0,
                 overlays: Default::default(),
+                subtitles: Default::default(),
+                crop: None,
                 caption_scale: 1.0,
                 center: None,
                 style: 0,
@@ -737,7 +1094,11 @@ fn real_exports() {
         )
         .unwrap();
         let frames = decode_png_frames(&ff, &out.file);
-        assert_eq!(frames.len(), 48, "expected exact 48 frames on B-frame end trim");
+        assert_eq!(
+            frames.len(),
+            48,
+            "expected exact 48 frames on B-frame end trim"
+        );
         for (idx, frame) in frames.iter().enumerate() {
             let center = frame.get_pixel(32, 32);
             assert!(
@@ -766,6 +1127,8 @@ fn real_exports() {
                 position: 0,
                 speed: 1.0,
                 overlays: Default::default(),
+                subtitles: Default::default(),
+                crop: None,
                 caption_scale: 1.0,
                 center: None,
                 style: 0,
@@ -840,6 +1203,8 @@ fn real_exports() {
                 position: 0,
                 speed: 1.0,
                 overlays: Default::default(),
+                subtitles: Default::default(),
+                crop: None,
                 caption_scale: 1.0,
                 center: None,
                 style: 0,
@@ -877,6 +1242,8 @@ fn real_exports() {
                 position: 0,
                 speed: 1.0,
                 overlays: Default::default(),
+                subtitles: Default::default(),
+                crop: None,
                 caption_scale: 1.0,
                 center: None,
                 style: 0,
@@ -926,11 +1293,23 @@ fn real_exports() {
         let mut src = item();
         src.file = delay_src.to_string_lossy().into();
         // Exercise hardware export where available and the same job on CPU elsewhere.
-        let long = export(src.clone(), Edit {
-            start: 0.01, end: 17., cut: Some([1., 2.]), height: 0,
-            volume: 1., fade_in: 0., fade_out: 0., text: "Timing".into(),
-            from: 0.5, to: 9., ..edit()
-        }).unwrap();
+        let long = export(
+            src.clone(),
+            Edit {
+                start: 0.01,
+                end: 17.,
+                cut: Some([1., 2.]),
+                height: 0,
+                volume: 1.,
+                fade_in: 0.,
+                fade_out: 0.,
+                text: "Timing".into(),
+                from: 0.5,
+                to: 9.,
+                ..edit()
+            },
+        )
+        .unwrap();
         assert_eq!(count_decoded_frames(&ff, &long.file), 383);
         let pcm = decode_mono_16k(&ff, &long.file);
         assert!(pcm.len().abs_diff(255840) < 350);
@@ -953,6 +1332,8 @@ fn real_exports() {
                 position: 0,
                 speed: 1.0,
                 overlays: Default::default(),
+                subtitles: Default::default(),
+                crop: None,
                 caption_scale: 1.0,
                 center: None,
                 style: 0,
@@ -985,6 +1366,8 @@ fn real_exports() {
                 position: 0,
                 speed: 1.0,
                 overlays: Default::default(),
+                subtitles: Default::default(),
+                crop: None,
                 caption_scale: 1.0,
                 center: None,
                 style: 0,
@@ -1045,6 +1428,8 @@ fn real_exports() {
                 position: 1,
                 speed: 1.0,
                 overlays: Default::default(),
+                subtitles: Default::default(),
+                crop: None,
                 caption_scale: 1.0,
                 center: Some([0.5, 0.5]),
                 style: 2,
@@ -1075,10 +1460,22 @@ fn real_exports() {
                 .filter(|p| p.0.iter().all(|&c| c > 200))
                 .count()
         };
-        assert!(white_count("0.20") < 20, "caption appeared too early before `from`");
-        assert!(white_count("0.75") > 100, "caption missing on first side of middle cut");
-        assert!(white_count("1.25") > 100, "caption missing on second side of middle cut");
-        assert!(white_count("1.75") < 20, "caption stayed visible after `to`");
+        assert!(
+            white_count("0.20") < 20,
+            "caption appeared too early before `from`"
+        );
+        assert!(
+            white_count("0.75") > 100,
+            "caption missing on first side of middle cut"
+        );
+        assert!(
+            white_count("1.25") > 100,
+            "caption missing on second side of middle cut"
+        );
+        assert!(
+            white_count("1.75") < 20,
+            "caption stayed visible after `to`"
+        );
     }
 }
 
@@ -1092,32 +1489,75 @@ fn benchmark_video_exports() {
     let src = dir.path().join("game.mp4");
     let made = Command::new(&ff)
         .args([
-            "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=60:duration=12",
-            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=12",
-            "-c:v", "libx264", "-threads", "3", "-preset", "ultrafast", "-b:v", "10M",
-            "-g", "60", "-bf", "0", "-c:a", "aac",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=1920x1080:rate=60:duration=12",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=12",
+            "-c:v",
+            "libx264",
+            "-threads",
+            "3",
+            "-preset",
+            "ultrafast",
+            "-b:v",
+            "10M",
+            "-g",
+            "60",
+            "-bf",
+            "0",
+            "-c:a",
+            "aac",
         ])
-        .arg(&src).output().unwrap();
-    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        .arg(&src)
+        .output()
+        .unwrap();
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
     let mut source = item();
     source.file = src.to_string_lossy().into_owned();
-    for (label,start,end,frames,caption) in [
-        ("aligned", 1.0, 7., 360, ""), ("off-key", 1.1, 7., 354, ""),
+    for (label, start, end, frames, caption) in [
+        ("aligned", 1.0, 7., 360, ""),
+        ("off-key", 1.1, 7., 354, ""),
         ("caption", 1.0, 11., 600, "Clip it!"),
     ] {
         let job = Edit {
-            start, end, cut: None, height: 0, text: caption.into(), volume: 1.,
-            fade_in: 0., fade_out: 0., from: 1., to: 7., ..edit()
+            start,
+            end,
+            cut: None,
+            height: 0,
+            text: caption.into(),
+            volume: 1.,
+            fade_in: 0.,
+            fade_out: 0.,
+            from: 1.,
+            to: 7.,
+            ..edit()
         };
         let at = Instant::now();
         let result = export(source.clone(), job).unwrap();
         let elapsed = at.elapsed();
-        let out = Command::new(&ff).args(["-hide_banner", "-i", &result.file])
-            .output().unwrap();
+        let out = Command::new(&ff)
+            .args(["-hide_banner", "-i", &result.file])
+            .output()
+            .unwrap();
         let meta = String::from_utf8_lossy(&out.stderr);
-        let encoder = meta.lines().find(|line| line.contains("h264_mf") || line.contains("libx264"));
-        println!("{label}: {elapsed:.1?}, {} bytes, {}", fs::metadata(&result.file).unwrap().len(),
-            encoder.unwrap_or("no encoder tag").trim());
+        let encoder = meta
+            .lines()
+            .find(|line| line.contains("h264_mf") || line.contains("libx264"));
+        println!(
+            "{label}: {elapsed:.1?}, {} bytes, {}",
+            fs::metadata(&result.file).unwrap().len(),
+            encoder.unwrap_or("no encoder tag").trim()
+        );
         assert_eq!(count_decoded_frames(&ff, &result.file), frames);
         let audio = decode_mono_16k(&ff, &result.file);
         assert!(audio.len().abs_diff(frames * 16000 / 60) <= 350);
@@ -1130,23 +1570,254 @@ fn fit_for_discord_stays_under_the_limit() {
     let ff = clip_it::core::edit::ffmpeg_path().expect("Missing bundled ffmpeg.exe");
     let dir = tempfile::tempdir().unwrap();
     let clip = dir.path().join("large.mp4");
-    assert!(Command::new(&ff).args([
-        "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=60:duration=8",
-        "-f", "lavfi", "-i", "sine=duration=8", "-c:v", "libx264", "-preset", "ultrafast", "-qp", "1", "-c:a", "aac",
-    ]).arg(&clip).status().unwrap().success());
+    assert!(Command::new(&ff)
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=1280x720:rate=60:duration=8",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=duration=8",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-qp",
+            "1",
+            "-c:a",
+            "aac",
+        ])
+        .arg(&clip)
+        .status()
+        .unwrap()
+        .success());
     let mut entry = item();
     entry.file = clip.to_string_lossy().into_owned();
     assert!(fs::metadata(&clip).unwrap().len() > 4_000_000);
     for (speed, max_mb) in [(1.0, 2), (0.5, 3)] {
-        let job = Edit { start: 0., end: 8., cut: None, height: 0, max_mb, speed, text: String::new(), ..edit() };
+        let job = Edit {
+            start: 0.,
+            end: 8.,
+            cut: None,
+            height: 0,
+            max_mb,
+            speed,
+            text: String::new(),
+            ..edit()
+        };
         let saved = export(entry.clone(), job).unwrap();
         let bytes = fs::metadata(&saved.file).unwrap().len();
         assert!(bytes <= u64::from(max_mb) * 1_000_000, "{bytes}");
-        assert!(bytes > u64::from(max_mb) * 600_000, "wasted quality: {bytes}");
+        assert!(
+            bytes > u64::from(max_mb) * 600_000,
+            "wasted quality: {bytes}"
+        );
         assert_eq!(saved.length, (8. / speed) as u32);
     }
     // Clips already under the limit keep their picture untouched.
-    let job = Edit { start: 0., end: 8.1, cut: None, max_mb: 500, height: 0, volume: 1., fade_in: 0., fade_out: 0., text: String::new(), ..edit() };
+    let job = Edit {
+        start: 0.,
+        end: 8.1,
+        cut: None,
+        max_mb: 500,
+        height: 0,
+        volume: 1.,
+        fade_in: 0.,
+        fade_out: 0.,
+        text: String::new(),
+        ..edit()
+    };
     let same = export(entry, job).unwrap();
     assert!(count_decoded_frames(&ff, &same.file) >= 479);
+}
+
+#[test]
+fn invalid_subtitles_rejected() {
+    use clip_it::core::subtitles::{SubtitleCue, SubtitleTrack, SubtitleWord};
+    let mut e = edit();
+    e.subtitles = SubtitleTrack {
+        style: 9,
+        cues: vec![SubtitleCue {
+            start: 0.5,
+            end: 1.5,
+            words: vec![SubtitleWord {
+                text: "Hello".into(),
+                start: 0.5,
+                end: 1.5,
+            }],
+        }],
+        ..Default::default()
+    };
+    assert!(export(item(), e)
+        .unwrap_err()
+        .to_string()
+        .contains("subtitle style"));
+}
+
+#[test]
+#[ignore = "run with bundled ffmpeg.exe beside the test binary"]
+fn subtitle_burn_in_renders_highlights_and_clears_pauses() {
+    use clip_it::core::subtitles::{SubtitleCue, SubtitleTrack, SubtitleWord};
+    let ff = clip_it::core::edit::ffmpeg_path().expect("Missing bundled ffmpeg.exe");
+    let dir = tempfile::tempdir().unwrap();
+    let clip = dir.path().join("dark.mp4");
+    assert!(Command::new(&ff)
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=1280x720:rate=10:duration=4",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=4",
+            "-vf",
+            "drawbox=x=0:y=0:w=iw:h=ih:color=0x101420:t=fill",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+        ])
+        .arg(&clip)
+        .status()
+        .unwrap()
+        .success());
+
+    let mut entry = item();
+    entry.file = clip.to_string_lossy().into_owned();
+
+    let dump_dir = std::env::var_os("SUBTITLE_DUMP_DIR").map(PathBuf::from);
+    for style in 0..=3u8 {
+        let track = SubtitleTrack {
+            style,
+            cues: vec![SubtitleCue {
+                start: 1.0,
+                end: 2.6,
+                words: vec![
+                    SubtitleWord {
+                        text: "Clip".into(),
+                        start: 1.0,
+                        end: 1.8,
+                    },
+                    SubtitleWord {
+                        text: "that!".into(),
+                        start: 1.8,
+                        end: 2.6,
+                    },
+                ],
+            }],
+            ..Default::default()
+        };
+        let job = Edit {
+            start: 0.0,
+            end: 4.0,
+            cut: None,
+            height: 0,
+            text: String::new(),
+            volume: 1.0,
+            fade_in: 0.0,
+            fade_out: 0.0,
+            subtitles: track,
+            ..edit()
+        };
+        let saved = export(entry.clone(), job).expect("subtitle export failed");
+        let frames = decode_png_frames(&ff, &saved.file);
+        assert!(
+            frames.len() >= 38,
+            "style {style}: expected ~40 frames, got {}",
+            frames.len()
+        );
+        if let Some(ref dd) = dump_dir {
+            let _ = frames[14].save(dd.join(format!("style_{style}_word1.png")));
+            let _ = frames[22].save(dd.join(format!("style_{style}_word2.png")));
+        }
+        let bright_in_band = |img: &image::RgbImage| -> usize {
+            (540..680)
+                .flat_map(|y| (200..1080).map(move |x| img.get_pixel(x, y)))
+                .filter(|p| p[0] > 120 || p[1] > 120 || p[2] > 120)
+                .count()
+        };
+        // t=0.4s (frame 4): before subtitle -> clean dark frame
+        assert_eq!(
+            bright_in_band(&frames[4]),
+            0,
+            "style {style}: leaked text before start"
+        );
+        // t=1.4s (frame 14): first word active -> visible bright pixels
+        assert!(
+            bright_in_band(&frames[14]) > 200,
+            "style {style}: missing subtitle at t=1.4s"
+        );
+        // t=2.2s (frame 22): second word active -> visible bright pixels
+        assert!(
+            bright_in_band(&frames[22]) > 200,
+            "style {style}: missing subtitle at t=2.2s"
+        );
+        // t=3.2s (frame 32): after cue end -> cleared cleanly
+        assert_eq!(
+            bright_in_band(&frames[32]),
+            0,
+            "style {style}: leaked text after cue end"
+        );
+    }
+
+    // Verify trim + middle cut + speed with subtitles exports cleanly without error.
+    let cut_track = SubtitleTrack {
+        style: 0,
+        cues: vec![
+            SubtitleCue {
+                start: 0.6,
+                end: 1.2,
+                words: vec![SubtitleWord {
+                    text: "First".into(),
+                    start: 0.6,
+                    end: 1.2,
+                }],
+            },
+            SubtitleCue {
+                start: 1.7,
+                end: 2.2,
+                words: vec![SubtitleWord {
+                    text: "Removed".into(),
+                    start: 1.7,
+                    end: 2.2,
+                }],
+            },
+            SubtitleCue {
+                start: 2.7,
+                end: 3.3,
+                words: vec![SubtitleWord {
+                    text: "Second".into(),
+                    start: 2.7,
+                    end: 3.3,
+                }],
+            },
+        ],
+        ..Default::default()
+    };
+    let cut_job = Edit {
+        start: 0.4,
+        end: 3.6,
+        cut: Some([1.5, 2.5]),
+        height: 0,
+        text: String::new(),
+        volume: 1.0,
+        fade_in: 0.0,
+        fade_out: 0.0,
+        speed: 1.25,
+        subtitles: cut_track,
+        ..edit()
+    };
+    let cut_saved = export(entry, cut_job).expect("trimmed/cut/sped subtitle export failed");
+    assert!(fs::metadata(&cut_saved.file).unwrap().len() > 2_000);
 }

@@ -23,9 +23,8 @@ pub const SCREENSHOT_PHRASE: &str = "screenshot this";
 pub const ALL_VOICE_PHRASES: &[&str] = &["clip that", "clip it", "save a clip"];
 pub const DEFAULT_SILENCE_LEVEL: f32 = 0.0015;
 pub const VIDEO_FPS_CHOICES: &[u32] = &[30, 60, 120, 240, 360];
-pub const VIDEO_RESOLUTIONS: [&str; 7] = [
-    "360p", "480p", "720p", "1080p", "1440p", "2160p", "native",
-];
+pub const VIDEO_RESOLUTIONS: [&str; 7] =
+    ["360p", "480p", "720p", "1080p", "1440p", "2160p", "native"];
 
 /// Snap any saved frame rate to a supported choice.
 pub fn snap_video_fps(fps: u64) -> u32 {
@@ -129,16 +128,19 @@ impl DetectionProfile {
     // Missing entries (including older profiles) always mean mic only.
     // Even selecting every current output must not opt in future devices.
     pub fn listens_to(&self, sound: &str, source: &str) -> bool {
-        self.sound_sources.get(sound).map_or(source == "mic", |ids| {
-            ids.iter().any(|id| id == source)
-        })
+        self.sound_sources
+            .get(sound)
+            .map_or(source == "mic", |ids| ids.iter().any(|id| id == source))
     }
 
     pub fn set_sound_source(&mut self, sound: &str, source: &str, enabled: bool) {
         if enabled == self.listens_to(sound, source) {
             return;
         }
-        let ids = self.sound_sources.entry(sound.into()).or_insert_with(|| vec!["mic".into()]);
+        let ids = self
+            .sound_sources
+            .entry(sound.into())
+            .or_insert_with(|| vec!["mic".into()]);
         if enabled {
             ids.push(source.into());
         } else {
@@ -176,7 +178,8 @@ impl DetectionProfile {
             for (k, v) in map {
                 if SOUND_KEYS.contains(&k.as_str()) {
                     if let Some(num) = as_f64_num(v) {
-                        s.sound_levels.insert(k.clone(), (num as f32).clamp(0.05, 0.90));
+                        s.sound_levels
+                            .insert(k.clone(), (num as f32).clamp(0.05, 0.90));
                     }
                 }
             }
@@ -254,6 +257,9 @@ pub struct Settings {
     pub audio_format: String,
     pub video_capture_cursor: bool,
     pub skip_unchanged_frames: bool,
+    /// One-time v2.41 migration flag so upgrading enables `skip_unchanged_frames` once
+    /// while still respecting users who turn it off afterwards.
+    pub skip_unchanged_frames_v241_migrated: bool,
     /// Labs: buffers over a minute keep their older video on the drive.
     pub long_buffer_on_drive: bool,
     pub hotkey: String,
@@ -267,6 +273,8 @@ pub struct Settings {
     pub lazy_tray_ui: bool,
     /// Labs: use the new look. Read once at startup.
     pub new_look: bool,
+    /// Labs: enable offline subtitles in the clip editor (off by default).
+    pub subtitles_lab: bool,
     /// Offer the new look once on Home to people updating from an older version.
     pub look_card: bool,
     pub exclude_mic_from_clips: bool,
@@ -356,7 +364,8 @@ impl Default for Settings {
             video_format: "h264".to_string(),
             audio_format: "wav".to_string(),
             video_capture_cursor: true,
-            skip_unchanged_frames: false,
+            skip_unchanged_frames: true,
+            skip_unchanged_frames_v241_migrated: true,
             long_buffer_on_drive: false,
             hotkey: "f9".to_string(),
             auto_clip: false,
@@ -366,7 +375,8 @@ impl Default for Settings {
             voice_always_awake: false,
             voice_lite_mode: false,
             lazy_tray_ui: false,
-            new_look: false,
+            new_look: true,
+            subtitles_lab: false,
             look_card: false,
             exclude_mic_from_clips: false,
             voice_cancel: false,
@@ -505,8 +515,6 @@ pub fn required_buffer_secs(s: &Settings) -> f64 {
 }
 
 impl Settings {
-
-
     /// Parse from raw JSON map with migrations and clamping.
     pub fn from_json_value(val: &Value) -> Result<Self, String> {
         let obj = val
@@ -562,7 +570,11 @@ impl Settings {
         if let Some(v) = obj.get("audio_clips_folder").and_then(Value::as_str) {
             s.audio_clips_folder = v.to_string();
         }
-        s.video_display_id = obj.get("video_display_id").and_then(Value::as_str).unwrap_or_default().to_owned();
+        s.video_display_id = obj
+            .get("video_display_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
         if let Some(v) = obj.get("video_monitor").and_then(as_u64_num) {
             s.video_monitor = (v as usize).max(1);
         }
@@ -578,9 +590,12 @@ impl Settings {
             s.video_bitrate_mbps = (v.round() as i64).clamp(2, 30) as u32;
         }
         // Older profiles shared one preset. Split it once, keeping the user's choice.
-        s.screenshot_quality = quality_preset(obj.get("screenshot_quality")
-            .and_then(Value::as_u64).and_then(|v| u32::try_from(v).ok())
-            .unwrap_or(s.video_bitrate_mbps));
+        s.screenshot_quality = quality_preset(
+            obj.get("screenshot_quality")
+                .and_then(Value::as_u64)
+                .and_then(|v| u32::try_from(v).ok())
+                .unwrap_or(s.video_bitrate_mbps),
+        );
         if let Some(v) = obj.get("video_format").and_then(Value::as_str) {
             if matches!(v, "h264" | "av1" | "hevc") {
                 s.video_format = v.to_string();
@@ -594,9 +609,18 @@ impl Settings {
         if let Some(v) = obj.get("video_capture_cursor").and_then(Value::as_bool) {
             s.video_capture_cursor = v;
         }
-        if let Some(v) = obj.get("skip_unchanged_frames").and_then(Value::as_bool) {
-            s.skip_unchanged_frames = v;
+        let migrated_skip = obj
+            .get("skip_unchanged_frames_v241_migrated")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if migrated_skip {
+            if let Some(v) = obj.get("skip_unchanged_frames").and_then(Value::as_bool) {
+                s.skip_unchanged_frames = v;
+            }
+        } else {
+            s.skip_unchanged_frames = true;
         }
+        s.skip_unchanged_frames_v241_migrated = true;
         if let Some(v) = obj.get("long_buffer_on_drive").and_then(Value::as_bool) {
             s.long_buffer_on_drive = v;
         }
@@ -612,7 +636,10 @@ impl Settings {
         if let Some(v) = obj.get("max_wait").and_then(as_f64_num) {
             s.max_wait = v.clamp(0.0, 180.0);
         }
-        s.tray_status_colors = obj.get("tray_status_colors").and_then(Value::as_bool).unwrap_or(true);
+        s.tray_status_colors = obj
+            .get("tray_status_colors")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
         if let Some(v) = obj.get("voice_always_awake").and_then(Value::as_bool) {
             s.voice_always_awake = v;
         }
@@ -622,11 +649,12 @@ impl Settings {
         if let Some(v) = obj.get("lazy_tray_ui").and_then(Value::as_bool) {
             s.lazy_tray_ui = v;
         }
-        if let Some(v) = obj.get("new_look").and_then(Value::as_bool) {
-            s.new_look = v;
+        // The redesigned look is now always active; ignore legacy new_look/look_card flags.
+        s.new_look = true;
+        s.look_card = false;
+        if let Some(v) = obj.get("subtitles_lab").and_then(Value::as_bool) {
+            s.subtitles_lab = v;
         }
-        // Saved settings without this key come from before the new look existed.
-        s.look_card = obj.get("look_card").and_then(Value::as_bool).unwrap_or(!s.new_look);
         if let Some(v) = obj.get("exclude_mic_from_clips").and_then(Value::as_bool) {
             s.exclude_mic_from_clips = v;
         }
@@ -637,7 +665,8 @@ impl Settings {
             s.voice_screenshot = Some(v);
         }
         // Older versions stored prompt-only phrases separately.
-        let mut seen: HashSet<String> = ALL_VOICE_PHRASES.iter().map(|p| (*p).to_string()).collect();
+        let mut seen: HashSet<String> =
+            ALL_VOICE_PHRASES.iter().map(|p| (*p).to_string()).collect();
         for key in ["custom_clip_phrases", "custom_hype_phrases"] {
             if let Some(arr) = obj.get(key).and_then(Value::as_array) {
                 for phrase in arr.iter().filter_map(Value::as_str).map(clean_phrase) {
@@ -649,7 +678,10 @@ impl Settings {
         }
         seen.insert(SCREENSHOT_PHRASE.into());
         seen.insert("screen shot this".into());
-        if let Some(arr) = obj.get("custom_screenshot_phrases").and_then(Value::as_array) {
+        if let Some(arr) = obj
+            .get("custom_screenshot_phrases")
+            .and_then(Value::as_array)
+        {
             for phrase in arr.iter().filter_map(Value::as_str).map(clean_phrase) {
                 if !phrase.is_empty() && seen.insert(phrase.clone()) {
                     s.custom_screenshot_phrases.push(phrase);
@@ -657,7 +689,11 @@ impl Settings {
             }
         }
         if let Some(arr) = obj.get("screenshot_phrases_off").and_then(Value::as_array) {
-            let off: HashSet<_> = arr.iter().filter_map(Value::as_str).map(clean_phrase).collect();
+            let off: HashSet<_> = arr
+                .iter()
+                .filter_map(Value::as_str)
+                .map(clean_phrase)
+                .collect();
             s.screenshot_phrases_off = std::iter::once(SCREENSHOT_PHRASE)
                 .chain(s.custom_screenshot_phrases.iter().map(String::as_str))
                 .filter(|p| off.contains(*p))
@@ -670,12 +706,10 @@ impl Settings {
                 .filter_map(Value::as_str)
                 .map(clean_phrase)
                 .collect();
-            let mut known: Vec<String> = ALL_VOICE_PHRASES.iter().map(|p| (*p).to_string()).collect();
+            let mut known: Vec<String> =
+                ALL_VOICE_PHRASES.iter().map(|p| (*p).to_string()).collect();
             known.extend(s.custom_clip_phrases.iter().cloned());
-            s.phrases_off = known
-                .into_iter()
-                .filter(|p| off_set.contains(p))
-                .collect();
+            s.phrases_off = known.into_iter().filter(|p| off_set.contains(p)).collect();
         }
         if let Some(v) = obj.get("hype_phrases").and_then(Value::as_bool) {
             s.hype_phrases = v;
@@ -707,8 +741,15 @@ impl Settings {
         }
         if let Some(value) = obj.get("recording_hotkey").and_then(Value::as_str) {
             if let Some(combo) = super::hotkey::parse_hotkey(value) {
-                if ![&s.hotkey, &s.pause_hotkey, &s.screenshot_hotkey, &s.editor_undo, &s.editor_redo]
-                    .iter().any(|other| super::hotkey::parse_hotkey(other).as_ref() == Some(&combo))
+                if ![
+                    &s.hotkey,
+                    &s.pause_hotkey,
+                    &s.screenshot_hotkey,
+                    &s.editor_undo,
+                    &s.editor_redo,
+                ]
+                .iter()
+                .any(|other| super::hotkey::parse_hotkey(other).as_ref() == Some(&combo))
                 {
                     s.recording_hotkey = value.to_owned();
                 }
@@ -717,7 +758,8 @@ impl Settings {
         // Preserve existing global bindings if an older profile already used Ctrl+Z or Ctrl+Y.
         for binding in [&mut s.editor_undo, &mut s.editor_redo] {
             if let Some(key) = super::hotkey::parse_hotkey(binding) {
-                if [&s.hotkey, &s.pause_hotkey, &s.screenshot_hotkey].iter()
+                if [&s.hotkey, &s.pause_hotkey, &s.screenshot_hotkey]
+                    .iter()
                     .any(|global| super::hotkey::parse_hotkey(global).as_ref() == Some(&key))
                 {
                     binding.clear();
@@ -799,8 +841,14 @@ impl Settings {
                 }
             }
         }
-        s.confirm_delete = obj.get("confirm_delete").and_then(Value::as_bool).unwrap_or(true);
-        s.light_mode = obj.get("light_mode").and_then(Value::as_bool).unwrap_or(false);
+        s.confirm_delete = obj
+            .get("confirm_delete")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        s.light_mode = obj
+            .get("light_mode")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         // Migration: existing settings without setup_done count as already set up
         s.setup_done = obj
             .get("setup_done")
@@ -822,7 +870,10 @@ impl Settings {
             };
         }
         if s.cleanup_days != 0 {
-            s.cleanup_earliest = obj.get("cleanup_earliest").and_then(Value::as_i64).unwrap_or(0);
+            s.cleanup_earliest = obj
+                .get("cleanup_earliest")
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
         }
         if let Some(v) = obj.get("library_sort").and_then(Value::as_str) {
             if matches!(v, "newest" | "largest" | "smallest") {
@@ -838,7 +889,10 @@ impl Settings {
         if let Some(v) = obj.get("library_edited_only").and_then(Value::as_bool) {
             s.library_edited_only = v;
         }
-        s.library_screenshots_only = obj.get("library_screenshots_only").and_then(Value::as_bool).unwrap_or(false);
+        s.library_screenshots_only = obj
+            .get("library_screenshots_only")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
 
         Ok(s)
     }
@@ -935,7 +989,12 @@ pub fn load() -> (Settings, bool) {
 fn read_settled(path: &Path) -> std::io::Result<String> {
     for _ in 0..10 {
         match fs::read_to_string(path) {
-            Err(e) if !matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData) => {
+            Err(e)
+                if !matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData
+                ) =>
+            {
                 std::thread::sleep(std::time::Duration::from_millis(100));
             }
             other => return other,
@@ -987,7 +1046,13 @@ pub fn load_in(data_dir: &Path) -> (Settings, bool) {
             }
         }
     }
-    (Settings { voice_screenshot: Some(false), ..Settings::default() }, false)
+    (
+        Settings {
+            voice_screenshot: Some(false),
+            ..Settings::default()
+        },
+        false,
+    )
 }
 
 pub fn save(settings: &Settings) -> std::io::Result<()> {
@@ -1023,7 +1088,8 @@ pub fn hotkey_label(hk: &str) -> String {
     if parts.is_empty() {
         return "Not set".to_owned();
     }
-    parts.iter()
+    parts
+        .iter()
         .map(|p| match p.as_str() {
             "num plus" => "Num +".to_string(),
             "ctrl" | "control" => "Ctrl".to_string(),
@@ -1083,14 +1149,23 @@ mod tests {
         use std::os::windows::fs::OpenOptionsExt;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
-        let mut s = Settings { popup_seconds: 7, ..Settings::default() };
+        let mut s = Settings {
+            popup_seconds: 7,
+            ..Settings::default()
+        };
         save_to(&s, dir.path()).unwrap();
         assert!(load_in(dir.path()).1); // writes the backup
         s.popup_seconds = 9;
         save_to(&s, dir.path()).unwrap();
 
         // Held for good: use the backup, leave the newer file alone.
-        let lock = |p: &Path| fs::OpenOptions::new().read(true).share_mode(4).open(p).unwrap();
+        let lock = |p: &Path| {
+            fs::OpenOptions::new()
+                .read(true)
+                .share_mode(4)
+                .open(p)
+                .unwrap()
+        };
         let held = lock(&path);
         assert_eq!(load_in(dir.path()).0.popup_seconds, 7);
         drop(held);
@@ -1098,7 +1173,10 @@ mod tests {
 
         // Held for a moment: wait for it.
         let held = lock(&path);
-        let release = std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_millis(250)); drop(held) });
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            drop(held)
+        });
         assert_eq!(load_in(dir.path()).0.popup_seconds, 9);
         release.join().unwrap();
     }
@@ -1106,7 +1184,11 @@ mod tests {
     #[test]
     fn settings_from_other_folders_are_ignored() {
         let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("laugh_clipper_settings.json"), r#"{"audio_clips_folder":"C:\\\\planted"}"#).unwrap();
+        fs::write(
+            dir.path().join("laugh_clipper_settings.json"),
+            r#"{"audio_clips_folder":"C:\\\\planted"}"#,
+        )
+        .unwrap();
         let (settings, existed) = load_in(dir.path());
         assert!(!existed && settings.audio_clips_folder.is_empty());
     }
@@ -1116,7 +1198,11 @@ mod tests {
         let old = Settings::from_json_value(&serde_json::json!({})).unwrap();
         assert!(old.confirm_delete && !old.light_mode);
         let dir = tempdir().unwrap();
-        let settings = Settings { confirm_delete: false, light_mode: true, ..old };
+        let settings = Settings {
+            confirm_delete: false,
+            light_mode: true,
+            ..old
+        };
         save_to(&settings, dir.path()).unwrap();
         let (loaded, _) = load_in(dir.path());
         assert!(!loaded.confirm_delete && loaded.light_mode);
@@ -1126,7 +1212,8 @@ mod tests {
     fn startup_update_defaults_and_opt_out_survive_reload() {
         let legacy = Settings::from_json_value(&serde_json::json!({})).unwrap();
         assert!(legacy.install_on_startup());
-        let disabled = Settings::from_json_value(&serde_json::json!({"check_updates":false})).unwrap();
+        let disabled =
+            Settings::from_json_value(&serde_json::json!({"check_updates":false})).unwrap();
         assert!(!disabled.install_on_startup());
         let mut s = legacy;
         s.auto_install_updates = false;
@@ -1265,7 +1352,10 @@ mod tests {
         let (mut s, existed) = load_in(dir.path());
         assert!(!existed && !s.setup_done, "a new install starts with setup");
         save_to(&s, dir.path()).unwrap();
-        assert!(!load_in(dir.path()).0.setup_done, "closing setup early brings it back");
+        assert!(
+            !load_in(dir.path()).0.setup_done,
+            "closing setup early brings it back"
+        );
 
         s.setup_done = true;
         save_to(&s, dir.path()).unwrap();
@@ -1322,7 +1412,8 @@ mod tests {
     #[test]
     fn inherited_screenshot_voice_is_independent_after_loading() {
         for enabled in [false, true] {
-            let mut s = Settings::from_json_value(&serde_json::json!({"hype_phrases": enabled})).unwrap();
+            let mut s =
+                Settings::from_json_value(&serde_json::json!({"hype_phrases": enabled})).unwrap();
             s.hype_phrases = !enabled;
             assert_eq!(crate::core::voice::screenshot_enabled(&s), enabled);
         }
@@ -1334,7 +1425,11 @@ mod tests {
         assert!(settings.tray_status_colors);
         settings.tray_status_colors = false;
         let saved = serde_json::to_value(settings).unwrap();
-        assert!(!Settings::from_json_value(&saved).unwrap().tray_status_colors);
+        assert!(
+            !Settings::from_json_value(&saved)
+                .unwrap()
+                .tray_status_colors
+        );
     }
 
     #[test]
@@ -1344,7 +1439,10 @@ mod tests {
             let data = serde_json::json!({"voice_voxnexus": vox, "voice_lite_mode": lite});
             let s = Settings::from_json_value(&data).unwrap();
             assert_eq!(s.voice_lite_mode, lite);
-            assert!(serde_json::to_value(&s).unwrap().get("voice_voxnexus").is_none());
+            assert!(serde_json::to_value(&s)
+                .unwrap()
+                .get("voice_voxnexus")
+                .is_none());
         }
     }
 
@@ -1355,9 +1453,21 @@ mod tests {
         assert!(!s.voice_always_awake);
         assert!(!s.exclude_mic_from_clips);
         assert!(!s.voice_lite_mode);
-        assert!(!Settings::from_json_value(&serde_json::json!({})).unwrap().voice_always_awake);
-        assert!(!Settings::from_json_value(&serde_json::json!({})).unwrap().exclude_mic_from_clips);
-        assert!(!Settings::from_json_value(&serde_json::json!({})).unwrap().voice_lite_mode);
+        assert!(
+            !Settings::from_json_value(&serde_json::json!({}))
+                .unwrap()
+                .voice_always_awake
+        );
+        assert!(
+            !Settings::from_json_value(&serde_json::json!({}))
+                .unwrap()
+                .exclude_mic_from_clips
+        );
+        assert!(
+            !Settings::from_json_value(&serde_json::json!({}))
+                .unwrap()
+                .voice_lite_mode
+        );
         s.voice_always_awake = true;
         s.voice_lite_mode = true;
         s.exclude_mic_from_clips = true;
@@ -1383,7 +1493,10 @@ mod tests {
         assert!(loaded.exclude_mic_from_clips);
         assert!(loaded.hype_phrases);
         assert_eq!(loaded.voice_screenshot, Some(false));
-        assert_eq!(loaded.custom_screenshot_phrases, s.custom_screenshot_phrases);
+        assert_eq!(
+            loaded.custom_screenshot_phrases,
+            s.custom_screenshot_phrases
+        );
         assert_eq!(loaded.screenshot_phrases_off, s.screenshot_phrases_off);
         assert_eq!(loaded.custom_clip_phrases, s.custom_clip_phrases);
         assert_eq!(loaded.phrases_off, s.phrases_off);
@@ -1407,7 +1520,10 @@ mod tests {
         let dir = tempdir().unwrap();
         let def = Settings::default();
         assert_eq!(def.clip_mode, "video");
-        let migrated = Settings::from_json_value(&serde_json::json!({"clip_mode":"legacy", "audio_clip_length":45})).unwrap();
+        let migrated = Settings::from_json_value(
+            &serde_json::json!({"clip_mode":"legacy", "audio_clip_length":45}),
+        )
+        .unwrap();
         assert!(migrated.use_video_mode());
         assert_eq!(migrated.audio_clip_length, 45);
         assert!(def.use_video_mode());
@@ -1417,14 +1533,30 @@ mod tests {
         assert_eq!(def.video_format, "h264");
         assert_eq!(def.audio_format, "wav");
         assert!(def.video_capture_cursor);
-        assert!(!def.skip_unchanged_frames && !def.long_buffer_on_drive);
+        assert!(def.skip_unchanged_frames && !def.long_buffer_on_drive);
+        assert!(migrated.skip_unchanged_frames && migrated.skip_unchanged_frames_v241_migrated);
+        // Pre-v2.41 profiles with skip_unchanged_frames=false migrate once to true.
+        let pre_v241_off =
+            Settings::from_json_value(&serde_json::json!({"skip_unchanged_frames": false}))
+                .unwrap();
+        assert!(pre_v241_off.skip_unchanged_frames && pre_v241_off.skip_unchanged_frames_v241_migrated);
+        // Turning it off after v2.41 stays off.
+        let post_v241_off = Settings::from_json_value(&serde_json::json!({
+            "skip_unchanged_frames": false,
+            "skip_unchanged_frames_v241_migrated": true
+        }))
+        .unwrap();
+        assert!(!post_v241_off.skip_unchanged_frames);
         assert!(!def.lazy_tray_ui);
         assert!(!migrated.lazy_tray_ui);
-        assert!(!def.new_look && !migrated.new_look);
-        // Only people updating are offered the new look, and only until they answer.
-        assert!(!def.look_card && migrated.look_card);
+        assert!(def.new_look && migrated.new_look);
+        assert!(!def.subtitles_lab && !migrated.subtitles_lab);
+        // The redesigned look is now always active for fresh, migrated, and legacy profiles.
+        assert!(!def.look_card && !migrated.look_card);
+        let legacy = Settings::from_json_value(&serde_json::json!({"new_look": false})).unwrap();
+        assert!(legacy.new_look && !legacy.look_card);
         let chosen = Settings::from_json_value(&serde_json::json!({"new_look": true})).unwrap();
-        assert!(!chosen.look_card);
+        assert!(chosen.new_look && !chosen.look_card);
 
         let mut s = def;
         s.video_monitor = 2;
@@ -1434,7 +1566,7 @@ mod tests {
         s.video_format = "av1".into();
         s.audio_format = "m4a".into();
         s.video_capture_cursor = false;
-        s.skip_unchanged_frames = true;
+        s.skip_unchanged_frames = false;
         s.long_buffer_on_drive = true;
         s.lazy_tray_ui = true;
         s.new_look = true;
@@ -1450,7 +1582,7 @@ mod tests {
         assert_eq!(loaded.video_format, "av1");
         assert_eq!(loaded.audio_format, "m4a");
         assert!(!loaded.video_capture_cursor);
-        assert!(loaded.skip_unchanged_frames && loaded.long_buffer_on_drive);
+        assert!(!loaded.skip_unchanged_frames && loaded.long_buffer_on_drive);
         assert!(loaded.lazy_tray_ui);
         assert!(loaded.new_look && !loaded.look_card);
 
@@ -1506,7 +1638,10 @@ mod tests {
                 "video_resolution": invalid
             }))
             .unwrap();
-            assert_eq!(parsed.video_resolution, "1080p", "invalid preset {invalid:?}");
+            assert_eq!(
+                parsed.video_resolution, "1080p",
+                "invalid preset {invalid:?}"
+            );
         }
 
         let audio_with_new_res = Settings::from_json_value(&serde_json::json!({
@@ -1580,14 +1715,18 @@ mod tests {
         let mut settings = Settings::from_json_value(&serde_json::json!({
             "video_bitrate_mbps": 15,
             "screenshot_hotkey": "CTRL+Z"
-        })).unwrap();
+        }))
+        .unwrap();
         assert_eq!(settings.screenshot_quality, 15);
         assert!(settings.editor_undo.is_empty());
         assert_eq!(settings.screenshot_hotkey, "CTRL+Z");
         settings.screenshot_quality = 25;
         settings.video_bitrate_mbps = 8;
         let loaded = Settings::from_json_value(&serde_json::to_value(settings).unwrap()).unwrap();
-        assert_eq!((loaded.screenshot_quality, loaded.video_bitrate_mbps), (25, 8));
+        assert_eq!(
+            (loaded.screenshot_quality, loaded.video_bitrate_mbps),
+            (25, 8)
+        );
     }
 
     #[test]
@@ -1616,7 +1755,12 @@ mod tests {
 
         let (loaded, existed) = load_in(dir.path());
         assert!(existed);
-        assert!(loaded.screenshot_clipboard && loaded.clip_clipboard && loaded.quiet_in_games && !loaded.block_notice);
+        assert!(
+            loaded.screenshot_clipboard
+                && loaded.clip_clipboard
+                && loaded.quiet_in_games
+                && !loaded.block_notice
+        );
         assert_eq!(loaded.screenshot_hotkey, "ctrl+f7");
         assert_eq!(loaded.editor_undo, "ctrl+u");
         assert!(loaded.editor_redo.is_empty());

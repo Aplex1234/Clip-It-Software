@@ -21,12 +21,12 @@ use windows::Win32::Media::MediaFoundation::{
     MFAudioFormat_AAC, MFAudioFormat_FLAC, MFAudioFormat_PCM, MFCreateAttributes,
     MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFCreateSinkWriterFromURL,
     MFCreateSourceReaderFromURL, MFMediaType_Audio, MFStartup, MFTranscodeContainerType_FLAC,
-    MFTranscodeContainerType_MPEG4, MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION,
+    MFTranscodeContainerType_MPEG4, MFSTARTUP_NOSOCKET, MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION,
     MF_MT_AAC_PAYLOAD_TYPE, MF_MT_AUDIO_AVG_BYTES_PER_SECOND, MF_MT_AUDIO_BITS_PER_SAMPLE,
     MF_MT_AUDIO_BLOCK_ALIGNMENT, MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND,
     MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE, MF_READWRITE_DISABLE_CONVERTERS,
     MF_SINK_WRITER_DISABLE_THROTTLING, MF_SOURCE_READER_FIRST_AUDIO_STREAM,
-    MF_TRANSCODE_CONTAINERTYPE, MF_VERSION, MFSTARTUP_NOSOCKET,
+    MF_TRANSCODE_CONTAINERTYPE, MF_VERSION,
 };
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
 
@@ -199,16 +199,12 @@ impl MonoMicDetector {
         // Strong 4x hysteresis: engage below 5% crosstalk, release only above 20%.
         match self.mode {
             MonoCenterMode::Stereo => {
-                let instant_left =
-                    self.active_chunks == 1 && peak_l > 0.01 && peak_r < 1e-4;
-                let instant_right =
-                    self.active_chunks == 1 && peak_r > 0.01 && peak_l < 1e-4;
-                let sustained_left = self.active_chunks >= 4
-                    && self.ema_l > 0.012
-                    && self.ema_r < self.ema_l * 0.05;
-                let sustained_right = self.active_chunks >= 4
-                    && self.ema_r > 0.012
-                    && self.ema_l < self.ema_r * 0.05;
+                let instant_left = self.active_chunks == 1 && peak_l > 0.01 && peak_r < 1e-4;
+                let instant_right = self.active_chunks == 1 && peak_r > 0.01 && peak_l < 1e-4;
+                let sustained_left =
+                    self.active_chunks >= 4 && self.ema_l > 0.012 && self.ema_r < self.ema_l * 0.05;
+                let sustained_right =
+                    self.active_chunks >= 4 && self.ema_r > 0.012 && self.ema_l < self.ema_r * 0.05;
                 if instant_left || sustained_left {
                     self.mode = MonoCenterMode::UseLeft;
                 } else if instant_right || sustained_right {
@@ -235,11 +231,7 @@ pub fn to_stereo_pcm16(samples: &[f32], channels: usize) -> Vec<i16> {
     to_stereo_pcm16_with_mode(samples, channels, MonoCenterMode::Stereo)
 }
 
-fn to_stereo_pcm16_with_mode(
-    samples: &[f32],
-    channels: usize,
-    mode: MonoCenterMode,
-) -> Vec<i16> {
+fn to_stereo_pcm16_with_mode(samples: &[f32], channels: usize, mode: MonoCenterMode) -> Vec<i16> {
     if samples.is_empty() || channels == 0 {
         return Vec::new();
     }
@@ -351,9 +343,28 @@ pub fn game_folder_name(game: &str) -> String {
     let upper = cleaned.to_ascii_uppercase();
     let reserved = matches!(
         upper.as_str(),
-        "CON" | "PRN" | "AUX" | "NUL"
-            | "COM1" | "COM2" | "COM3" | "COM4" | "COM5" | "COM6" | "COM7" | "COM8" | "COM9"
-            | "LPT1" | "LPT2" | "LPT3" | "LPT4" | "LPT5" | "LPT6" | "LPT7" | "LPT8" | "LPT9"
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
     );
     if cleaned.is_empty() || reserved {
         "Desktop".to_string()
@@ -434,7 +445,12 @@ impl Chunk {
             Some(packed) => ChunkData::Packed(Arc::from(packed)),
             None => ChunkData::Plain(Arc::from(pcm)),
         };
-        Self { end_ts, channels, frames: pcm.len() / channels, data }
+        Self {
+            end_ts,
+            channels,
+            frames: pcm.len() / channels,
+            data,
+        }
     }
 
     fn frames(&self) -> usize {
@@ -445,7 +461,13 @@ impl Chunk {
         match &self.data {
             ChunkData::Plain(pcm) => pcm,
             ChunkData::Packed(data) => {
-                pcm_pack::unpack(data, self.frames, self.channels, &mut buf.pcm, &mut buf.scratch);
+                pcm_pack::unpack(
+                    data,
+                    self.frames,
+                    self.channels,
+                    &mut buf.pcm,
+                    &mut buf.scratch,
+                );
                 &buf.pcm
             }
         }
@@ -619,8 +641,7 @@ impl AudioRecorder {
         } else {
             MonoCenterMode::Stereo
         };
-        let mono = key.kind == SourceKind::Mic
-            && (channels == 1 || mode != MonoCenterMode::Stereo);
+        let mono = key.kind == SourceKind::Mic && (channels == 1 || mode != MonoCenterMode::Stereo);
         let pcm: Vec<i16> = if mono {
             // Only omit the duplicate channel that centering would have produced.
             let side = usize::from(mode == MonoCenterMode::UseRight);
@@ -638,7 +659,10 @@ impl AudioRecorder {
         let chunk = Chunk::new(end_ts, if mono { 1 } else { CHANNELS }, &pcm);
         let keep = self.keep_seconds(clip_length_secs);
         let mut cutoff = end_ts - keep;
-        for pin in (*self.retain_since.lock()).into_iter().chain(*self.manual_since.lock()) {
+        for pin in (*self.retain_since.lock())
+            .into_iter()
+            .chain(*self.manual_since.lock())
+        {
             let hard_max = self
                 .override_max
                 .unwrap_or(HARD_MAX_BUFFER_SECONDS)
@@ -691,7 +715,8 @@ impl AudioRecorder {
     pub fn buffered_range_for(&self, window: Range<f64>, include_mic: bool) -> Option<Range<f64>> {
         let map = self.buffers.lock();
         let sr = SR as f64;
-        let mut runs: Vec<_> = map.iter()
+        let mut runs: Vec<_> = map
+            .iter()
             .filter(|(k, _)| include_mic || k.kind != SourceKind::Mic)
             .filter_map(|(_, buf)| {
                 let mut chunks = buf.iter().rev();
@@ -742,16 +767,25 @@ impl AudioRecorder {
     }
 
     /// Fixed timeline for continuous video. Keep silence where inputs were missing.
-    pub(super) fn mix_recording_block(&self, start: f64, frames: usize, include_mic: bool) -> Vec<i16> {
+    pub(super) fn mix_recording_block(
+        &self,
+        start: f64,
+        frames: usize,
+        include_mic: bool,
+    ) -> Vec<i16> {
         let end = start + frames as f64 / SR as f64;
         self.mix_range(start, end, include_mic, true)
             .map(|(pcm, _)| pcm)
             .unwrap_or_else(|| vec![0; frames * CHANNELS])
     }
 
-    pub(super) fn mix_range(&self, req_start: f64, req_end: f64, include_mic: bool, exact: bool)
-        -> Option<(Vec<i16>, f64)>
-    {
+    pub(super) fn mix_range(
+        &self,
+        req_start: f64,
+        req_end: f64,
+        include_mic: bool,
+        exact: bool,
+    ) -> Option<(Vec<i16>, f64)> {
         if req_end <= req_start {
             return None;
         }
@@ -765,8 +799,11 @@ impl AudioRecorder {
                     }
                     let first = b.partition_point(|c| c.end_ts < req_start - OVERLAP_JITTER);
                     b.range(first..)
-                        .take_while(|c| c.end_ts - c.frames() as f64 / SR as f64 <= req_end + OVERLAP_JITTER)
-                        .cloned().collect()
+                        .take_while(|c| {
+                            c.end_ts - c.frames() as f64 / SR as f64 <= req_end + OVERLAP_JITTER
+                        })
+                        .cloned()
+                        .collect()
                 })
                 .collect()
         };
@@ -876,7 +913,8 @@ impl AudioRecorder {
                     let take_end = (src_hi - p_start).min(p_frames);
                     let dst_offset = (dst_lo - tile_start) + (p_start + take_start - src_lo);
                     let n_samples = (take_end - take_start) * CHANNELS;
-                    let src_slice = &part.pcm(unpacked)[take_start * part.channels..take_end * part.channels];
+                    let src_slice =
+                        &part.pcm(unpacked)[take_start * part.channels..take_end * part.channels];
                     let dst_slice =
                         &mut tile_buf[dst_offset * CHANNELS..dst_offset * CHANNELS + n_samples];
                     if part.channels == 1 {
@@ -908,7 +946,14 @@ impl AudioRecorder {
         for tile_start in (0..total_frames).step_by(TILE_FRAMES) {
             let tile_len = TILE_FRAMES.min(total_frames - tile_start);
             let slice = &mut tile_buf[..tile_len * CHANNELS];
-            mix_tile(&active_runs, &mut cursors, tile_start, tile_len, slice, &mut unpacked);
+            mix_tile(
+                &active_runs,
+                &mut cursors,
+                tile_start,
+                tile_len,
+                slice,
+                &mut unpacked,
+            );
             pcm_out.extend(
                 slice
                     .iter()
@@ -1030,8 +1075,8 @@ impl AudioRecorder {
 }
 
 fn write_wav_file(path: &Path, pcm: &[i16]) -> Result<()> {
-    let data_bytes = u32::try_from(pcm.len().saturating_mul(2))
-        .context("WAV clip exceeds 4 GiB RIFF limit")?;
+    let data_bytes =
+        u32::try_from(pcm.len().saturating_mul(2)).context("WAV clip exceeds 4 GiB RIFF limit")?;
     let riff_size = data_bytes
         .checked_add(36)
         .context("WAV clip exceeds 4 GiB RIFF limit")?;
@@ -1203,7 +1248,12 @@ fn wav_file_envelope(path: &Path, bars: usize) -> Option<Vec<f32>> {
     let stored = std::fs::metadata(path).ok()?.len() / 2;
     let step = ((reader.len() as u64).min(stored) as usize / bars).max(1);
     let mut sums = vec![Loudness::default(); bars];
-    for (i, sample) in reader.samples::<i16>().filter_map(Result::ok).take(step * bars).enumerate() {
+    for (i, sample) in reader
+        .samples::<i16>()
+        .filter_map(Result::ok)
+        .take(step * bars)
+        .enumerate()
+    {
         sums[i / step].add(sample);
     }
     normalized_envelope(&sums)
@@ -1218,7 +1268,9 @@ fn mf_audio_envelope(path: &Path, bars: usize) -> Option<Vec<f32>> {
         unsafe { MFCreateSourceReaderFromURL(PCWSTR(url.as_ptr()), None).ok()? };
     let pcm_type: IMFMediaType = unsafe { MFCreateMediaType().ok()? };
     unsafe {
-        pcm_type.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio).ok()?;
+        pcm_type
+            .SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)
+            .ok()?;
         pcm_type.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_PCM).ok()?;
         pcm_type.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16).ok()?;
         reader
@@ -1280,11 +1332,15 @@ fn mf_audio_envelope(path: &Path, bars: usize) -> Option<Vec<f32>> {
         return None;
     }
     // Very short clips have fewer blocks than bars, so neighbors share one instead of leaving gaps.
-    let sums: Vec<_> = (0..bars).map(|i| {
-        let from = i * blocks.len() / bars;
-        let to = ((i + 1) * blocks.len() / bars).max(from + 1);
-        blocks[from..to].iter().fold(Loudness::default(), |sum, block| sum.merged(block))
-    }).collect();
+    let sums: Vec<_> = (0..bars)
+        .map(|i| {
+            let from = i * blocks.len() / bars;
+            let to = ((i + 1) * blocks.len() / bars).max(from + 1);
+            blocks[from..to]
+                .iter()
+                .fold(Loudness::default(), |sum, block| sum.merged(block))
+        })
+        .collect();
     normalized_envelope(&sums)
 }
 
@@ -1302,7 +1358,10 @@ impl Loudness {
     }
 
     fn merged(self, other: &Self) -> Self {
-        Self { sum_sq: self.sum_sq + other.sum_sq, count: self.count + other.count }
+        Self {
+            sum_sq: self.sum_sq + other.sum_sq,
+            count: self.count + other.count,
+        }
     }
 }
 
@@ -1310,7 +1369,10 @@ fn normalized_envelope(bars: &[Loudness]) -> Option<Vec<f32>> {
     if bars.iter().all(|b| b.count == 0) {
         return None;
     }
-    let mut env: Vec<f32> = bars.iter().map(|b| (b.sum_sq / b.count.max(1) as f64).sqrt() as f32).collect();
+    let mut env: Vec<f32> = bars
+        .iter()
+        .map(|b| (b.sum_sq / b.count.max(1) as f64).sqrt() as f32)
+        .collect();
     let max_rms = env.iter().copied().fold(0.0, f32::max);
     if max_rms > 1e-6 {
         for v in &mut env {
@@ -1326,19 +1388,34 @@ mod tests {
     use tempfile::tempdir;
 
     fn read_wav_pcm16(path: &Path) -> Option<Vec<i16>> {
-        hound::WavReader::open(path).ok()?.samples::<i16>().collect::<Result<_, _>>().ok()
+        hound::WavReader::open(path)
+            .ok()?
+            .samples::<i16>()
+            .collect::<Result<_, _>>()
+            .ok()
     }
 
     /// The previous whole-file calculation, kept as the reference for the streaming one.
     fn whole_file_envelope(samples: &[i16], bars: usize) -> Vec<f32> {
         let step = (samples.len() / bars).max(1);
-        let rms: Vec<f32> = (0..bars).map(|i| {
-            let part = &samples[(i * step).min(samples.len())..((i + 1) * step).min(samples.len())];
-            let sum: f64 = part.iter().map(|&s| (s as f64 / 32768.0).powi(2)).sum();
-            (sum / part.len().max(1) as f64).sqrt() as f32
-        }).collect();
+        let rms: Vec<f32> = (0..bars)
+            .map(|i| {
+                let part =
+                    &samples[(i * step).min(samples.len())..((i + 1) * step).min(samples.len())];
+                let sum: f64 = part.iter().map(|&s| (s as f64 / 32768.0).powi(2)).sum();
+                (sum / part.len().max(1) as f64).sqrt() as f32
+            })
+            .collect();
         let max = rms.iter().copied().fold(0.0, f32::max);
-        rms.into_iter().map(|v| if max > 1e-6 { (v / max).clamp(0.0, 1.0) } else { v }).collect()
+        rms.into_iter()
+            .map(|v| {
+                if max > 1e-6 {
+                    (v / max).clamp(0.0, 1.0)
+                } else {
+                    v
+                }
+            })
+            .collect()
     }
 
     #[test]
@@ -1346,12 +1423,19 @@ mod tests {
         let dir = tempdir().unwrap();
         for frames in [3usize, 40, 4_801, 96_123] {
             let pcm: Vec<i16> = (0..frames * CHANNELS)
-                .map(|i| ((i as f32 * 0.07).sin() * 28000.0 * (i as f32 / (frames * CHANNELS) as f32)) as i16)
+                .map(|i| {
+                    ((i as f32 * 0.07).sin() * 28000.0 * (i as f32 / (frames * CHANNELS) as f32))
+                        as i16
+                })
                 .collect();
             let expected = whole_file_envelope(&pcm, 40);
             let wav = dir.path().join(format!("{frames}.wav"));
-            let spec = hound::WavSpec { channels: CHANNELS as u16, sample_rate: SR, bits_per_sample: 16,
-                sample_format: hound::SampleFormat::Int };
+            let spec = hound::WavSpec {
+                channels: CHANNELS as u16,
+                sample_rate: SR,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            };
             let mut writer = hound::WavWriter::create(&wav, spec).unwrap();
             pcm.iter().for_each(|&s| writer.write_sample(s).unwrap());
             writer.finalize().unwrap();
@@ -1359,9 +1443,15 @@ mod tests {
             // Lossless, but bars fall on 5 ms blocks instead of exact samples.
             let got = mf_audio_envelope(&wav, 40).unwrap();
             if frames > 48_000 {
-                assert!(got.iter().zip(&expected).all(|(a, b)| (a - b).abs() < 0.03), "{got:?}\n{expected:?}");
+                assert!(
+                    got.iter().zip(&expected).all(|(a, b)| (a - b).abs() < 0.03),
+                    "{got:?}\n{expected:?}"
+                );
             } else if frames > 4_000 {
-                assert!(got[2..].iter().all(|v| *v > 0.0), "gaps in a short clip: {got:?}");
+                assert!(
+                    got[2..].iter().all(|v| *v > 0.0),
+                    "gaps in a short clip: {got:?}"
+                );
             }
             // A file cut off mid-way still fills every bar.
             if frames > 48_000 {
@@ -1398,12 +1488,17 @@ mod tests {
                 let ts = (i + 1) as f64 * 0.05;
                 rec.feed(&mic, &samples, channels, 10.0, Some(ts));
                 let legacy = to_stereo_pcm16_with_mode(&samples, channels, mode);
-                reference.buffers.lock().entry(mic.clone()).or_default().push_back(Chunk {
-                    end_ts: ts,
-                    channels: 2,
-                    frames: legacy.len() / 2,
-                    data: ChunkData::Plain(Arc::from(legacy)),
-                });
+                reference
+                    .buffers
+                    .lock()
+                    .entry(mic.clone())
+                    .or_default()
+                    .push_back(Chunk {
+                        end_ts: ts,
+                        channels: 2,
+                        frames: legacy.len() / 2,
+                        data: ChunkData::Plain(Arc::from(legacy)),
+                    });
             }
             {
                 let map = rec.buffers.lock();
@@ -1411,7 +1506,10 @@ mod tests {
                 assert_eq!(map[&mic][20].channels, 1);
                 assert_eq!(map[&mic][59].channels, 2);
             }
-            assert_eq!(rec.buffered_seconds(Some(3.0)), reference.buffered_seconds(Some(3.0)));
+            assert_eq!(
+                rec.buffered_seconds(Some(3.0)),
+                reference.buffered_seconds(Some(3.0))
+            );
             for (start, end) in [(0.0, 3.0), (0.413, 2.89)] {
                 let actual = rec.mix_window(start, end).unwrap();
                 let expected = reference.mix_window(start, end).unwrap();
@@ -1456,7 +1554,10 @@ mod tests {
         assert!(block[..4800].iter().all(|&v| v == 0));
         assert!(block[4800..9600].iter().all(|&v| v > 0));
         assert!(block[9600..].iter().all(|&v| v == 0));
-        assert!(rec.mix_recording_block(1., 7200, false).iter().all(|&v| v == 0));
+        assert!(rec
+            .mix_recording_block(1., 7200, false)
+            .iter()
+            .all(|&v| v == 0));
     }
 
     #[test]
@@ -1479,12 +1580,23 @@ mod tests {
         let dir = tempdir().unwrap();
         let settings = Settings::default();
         let (path, secs) = rec
-            .save_clip(&settings, Some(2.0), Some(dir.path()), "laughter", "Rocket League", Some(2.0))
+            .save_clip(
+                &settings,
+                Some(2.0),
+                Some(dir.path()),
+                "laughter",
+                "Rocket League",
+                Some(2.0),
+            )
             .unwrap()
             .unwrap();
         assert_eq!(secs, 2);
         assert!(Path::new(&path).is_file());
-        assert!(Path::new(&path).file_name().unwrap().to_string_lossy().starts_with("Rocket_League_"));
+        assert!(Path::new(&path)
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("Rocket_League_"));
         assert_eq!(
             Path::new(&path)
                 .parent()
@@ -1569,7 +1681,10 @@ mod tests {
         let (_, dur) = rec
             .mix_window(0.0, 10.0)
             .expect("early footage must still be buffered while pinned");
-        assert!((dur - 10.0).abs() < 0.1, "expected full 10s early audio, got {dur}");
+        assert!(
+            (dur - 10.0).abs() < 0.1,
+            "expected full 10s early audio, got {dur}"
+        );
 
         // Once unpinned, normal rolling eviction trims old chunks on next feed
         rec.set_retain_since(None);
@@ -1606,7 +1721,10 @@ mod tests {
         for h in handles {
             let p = h.join().unwrap();
             assert!(Path::new(&p).is_file(), "saved clip must exist: {p}");
-            assert!(paths.insert(p), "concurrent same-second saves must produce unique paths");
+            assert!(
+                paths.insert(p),
+                "concurrent same-second saves must produce unique paths"
+            );
         }
         assert_eq!(paths.len(), 6);
 
@@ -1638,7 +1756,14 @@ mod tests {
         let mut s_wav = Settings::default();
         s_wav.audio_format = "wav".into();
         let (wav_path, _) = rec
-            .save_clip(&s_wav, Some(2.0), Some(dir.path()), "laughter", "Test", Some(2.0))
+            .save_clip(
+                &s_wav,
+                Some(2.0),
+                Some(dir.path()),
+                "laughter",
+                "Test",
+                Some(2.0),
+            )
             .unwrap()
             .unwrap();
         assert!(wav_path.ends_with(".wav"));
@@ -1647,7 +1772,14 @@ mod tests {
         let mut s_m4a = Settings::default();
         s_m4a.audio_format = "m4a".into();
         let (m4a_path, _) = rec
-            .save_clip(&s_m4a, Some(2.0), Some(dir.path()), "laughter", "Test", Some(2.0))
+            .save_clip(
+                &s_m4a,
+                Some(2.0),
+                Some(dir.path()),
+                "laughter",
+                "Test",
+                Some(2.0),
+            )
             .unwrap()
             .unwrap();
         assert!(m4a_path.ends_with(".m4a"), "expected .m4a, got {m4a_path}");
@@ -1662,10 +1794,20 @@ mod tests {
         let mut s_flac = Settings::default();
         s_flac.audio_format = "flac".into();
         let (flac_path, _) = rec
-            .save_clip(&s_flac, Some(2.0), Some(dir.path()), "laughter", "Test", Some(2.0))
+            .save_clip(
+                &s_flac,
+                Some(2.0),
+                Some(dir.path()),
+                "laughter",
+                "Test",
+                Some(2.0),
+            )
             .unwrap()
             .unwrap();
-        assert!(flac_path.ends_with(".flac"), "expected .flac, got {flac_path}");
+        assert!(
+            flac_path.ends_with(".flac"),
+            "expected .flac, got {flac_path}"
+        );
         let flac_size = fs::metadata(&flac_path).unwrap().len();
         assert!(
             flac_size < wav_size,
@@ -1733,12 +1875,22 @@ mod tests {
         // 1. Left-only 2ch USB/XLR mic locks to UseLeft immediately on digital-silent R,
         // and stays locked during pauses and light crosstalk (no 50ms chatter).
         let mut det = MonoMicDetector::default();
-        assert_eq!(det.update(&stereo_chunk(0.40, 0.0)), MonoCenterMode::UseLeft);
+        assert_eq!(
+            det.update(&stereo_chunk(0.40, 0.0)),
+            MonoCenterMode::UseLeft
+        );
         // Quiet noise / pause must NOT flip it back to stereo
-        assert_eq!(det.update(&stereo_chunk(0.002, 0.002)), MonoCenterMode::UseLeft);
+        assert_eq!(
+            det.update(&stereo_chunk(0.002, 0.002)),
+            MonoCenterMode::UseLeft
+        );
         // Brief low-level crosstalk (10% of L, below 20% release hysteresis) stays centered
-        assert_eq!(det.update(&stereo_chunk(0.40, 0.04)), MonoCenterMode::UseLeft);
-        let centered = to_stereo_pcm16_with_mode(&stereo_chunk(0.5, 0.0), 2, MonoCenterMode::UseLeft);
+        assert_eq!(
+            det.update(&stereo_chunk(0.40, 0.04)),
+            MonoCenterMode::UseLeft
+        );
+        let centered =
+            to_stereo_pcm16_with_mode(&stereo_chunk(0.5, 0.0), 2, MonoCenterMode::UseLeft);
         assert!((centered[0] - 16384).abs() <= 2);
         assert!((centered[1] - 16384).abs() <= 2);
 
@@ -1811,10 +1963,16 @@ mod tests {
         assert!(rec.buffered_range_for(0.0..2.0, false).is_some());
 
         let (with_mic, _) = rec.mix_window_for(0.5, 1.0, true).expect("mix with mic");
-        let (without_mic, _) = rec.mix_window_for(0.5, 1.0, false).expect("mix without mic");
+        let (without_mic, _) = rec
+            .mix_window_for(0.5, 1.0, false)
+            .expect("mix without mic");
         // With mic: 0.40 + 0.20 = 0.60 (~19660); without mic: 0.20 (~6553).
         assert!((with_mic[100] - 19660).abs() <= 40, "got {}", with_mic[100]);
-        assert!((without_mic[100] - 6553).abs() <= 40, "got {}", without_mic[100]);
+        assert!(
+            (without_mic[100] - 6553).abs() <= 40,
+            "got {}",
+            without_mic[100]
+        );
 
         // save_clip_window respects settings.exclude_mic_from_clips.
         let dir = tempdir().unwrap();
@@ -1826,6 +1984,10 @@ mod tests {
             .unwrap()
             .expect("saved audio clip");
         let read_back = read_wav_pcm16(Path::new(&path)).expect("valid wav");
-        assert!((read_back[100] - 6553).abs() <= 40, "got {}", read_back[100]);
+        assert!(
+            (read_back[100] - 6553).abs() <= 40,
+            "got {}",
+            read_back[100]
+        );
     }
 }

@@ -32,13 +32,25 @@ fn main() {
     // and the taskbar display the Clip it! icon and proper name.
     #[cfg(target_os = "windows")]
     {
-        let icon_name = if cfg!(feature = "preview-build") { "icon-preview.ico" } else if cfg!(feature = "dev-build") { "icon-dev.ico" } else { "icon.ico" };
+        let icon_name = if cfg!(feature = "preview-build") {
+            "icon-preview.ico"
+        } else if cfg!(feature = "dev-build") {
+            "icon-dev.ico"
+        } else {
+            "icon.ico"
+        };
         let ico_path = manifest_dir.join("assets").join(icon_name);
         let mut res = winresource::WindowsResource::new();
         if ico_path.is_file() {
             res.set_icon(&ico_path.to_string_lossy());
         }
-        let product = if cfg!(feature = "preview-build") { "Clip it! Preview" } else if cfg!(feature = "dev-build") { "Clip it! Dev" } else { "Clip it!" };
+        let product = if cfg!(feature = "preview-build") {
+            "Clip it! Preview"
+        } else if cfg!(feature = "dev-build") {
+            "Clip it! Dev"
+        } else {
+            "Clip it!"
+        };
         res.set("ProductName", product);
         res.set("FileDescription", product);
         res.set("OriginalFilename", "clip-it.exe");

@@ -44,7 +44,9 @@ impl CallSample {
     }
 
     pub fn uses_source(&self, source: &str) -> bool {
-        self.sounds.iter().any(|sound| self.profile.listens_to(sound, source))
+        self.sounds
+            .iter()
+            .any(|sound| self.profile.listens_to(sound, source))
     }
 
     pub fn has_scores(&self) -> bool {
@@ -198,7 +200,8 @@ mod tests {
     fn routine_call_keeps_two_standout_laughs_and_ignores_other_sources() {
         let mut s = Settings::default();
         s.defaults.triggers.push("screaming".into());
-        s.defaults.set_sound_source("laughter", "out:Speakers", true);
+        s.defaults
+            .set_sound_source("laughter", "out:Speakers", true);
         let mut sample = CallSample::new(&s, Some(""));
         assert_eq!(SLOTS, 1200);
         // A burst every five seconds on both inputs. Two are real highlights.

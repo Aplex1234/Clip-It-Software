@@ -26,9 +26,9 @@ use chrono::Local;
 mod bench;
 mod cursor;
 mod hdr;
+pub(crate) mod manual;
 mod pixel_check;
 pub(crate) mod spill;
-pub(crate) mod manual;
 
 use parking_lot::Mutex;
 
@@ -39,55 +39,54 @@ use windows::Win32::Graphics::Direct3D::{
 };
 use windows::Win32::Graphics::Direct3D11::{
     D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Multithread, ID3D11Texture2D,
-    ID3D11VideoContext, ID3D11VideoDevice, ID3D11VideoProcessor,
-    ID3D11VideoProcessorInputView, ID3D11VideoProcessorOutputView, D3D11_BIND_RENDER_TARGET,
-    D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
-    D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ,
-    D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING,
-    D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE, D3D11_VIDEO_PROCESSOR_CONTENT_DESC,
+    ID3D11VideoContext, ID3D11VideoDevice, ID3D11VideoProcessor, ID3D11VideoProcessorInputView,
+    ID3D11VideoProcessorOutputView, D3D11_BIND_RENDER_TARGET, D3D11_CPU_ACCESS_READ,
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_MAPPED_SUBRESOURCE,
+    D3D11_MAP_READ, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT,
+    D3D11_USAGE_STAGING, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE, D3D11_VIDEO_PROCESSOR_CONTENT_DESC,
     D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC, D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0,
     D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC, D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0,
-    D3D11_VIDEO_PROCESSOR_STREAM, D3D11_VIDEO_USAGE_PLAYBACK_NORMAL, D3D11_VPIV_DIMENSION_TEXTURE2D,
-    D3D11_VPOV_DIMENSION_TEXTURE2D,
+    D3D11_VIDEO_PROCESSOR_STREAM, D3D11_VIDEO_USAGE_PLAYBACK_NORMAL,
+    D3D11_VPIV_DIMENSION_TEXTURE2D, D3D11_VPOV_DIMENSION_TEXTURE2D,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_NV12, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
-    CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory1, IDXGIOutput1, IDXGIOutputDuplication,
-    IDXGIOutput5, IDXGIResource, DXGI_ERROR_ACCESS_DENIED, DXGI_ERROR_ACCESS_LOST,
-    DXGI_ERROR_INVALID_CALL, DXGI_ERROR_WAIT_TIMEOUT,
-    DXGI_OUTDUPL_FRAME_INFO,
+    CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory1, IDXGIOutput1, IDXGIOutput5,
+    IDXGIOutputDuplication, IDXGIResource, DXGI_ERROR_ACCESS_DENIED, DXGI_ERROR_ACCESS_LOST,
+    DXGI_ERROR_INVALID_CALL, DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO,
 };
 use windows::Win32::Media::MediaFoundation::{
     eAVEncCommonRateControlMode_UnconstrainedVBR, eAVEncH264VProfile_Main,
-    eAVEncH265VProfile_Main_420_8, CODECAPI_AVEncCommonLowLatency,
-    CODECAPI_AVEncCommonMeanBitRate, CODECAPI_AVEncCommonRateControlMode,
-    CODECAPI_AVEncMPVDefaultBPictureCount, CODECAPI_AVEncMPVGOPSize, CODECAPI_AVEncVideoForceKeyFrame, ICodecAPI, IMFActivate,
+    eAVEncH265VProfile_Main_420_8, CODECAPI_AVEncCommonLowLatency, CODECAPI_AVEncCommonMeanBitRate,
+    CODECAPI_AVEncCommonRateControlMode, CODECAPI_AVEncMPVDefaultBPictureCount,
+    CODECAPI_AVEncMPVGOPSize, CODECAPI_AVEncVideoForceKeyFrame, ICodecAPI, IMFActivate,
     IMFAttributes, IMFDXGIDeviceManager, IMFMediaBuffer, IMFMediaEventGenerator, IMFMediaType,
     IMFSample, IMFShutdown, IMFSinkWriter, IMFSourceReader, IMFTransform, METransformHaveOutput,
     METransformNeedInput, MFAudioFormat_AAC, MFAudioFormat_PCM, MFCreateAttributes,
-    MFCreateDXGIDeviceManager, MFCreateDXGISurfaceBuffer, MFCreateMediaType,
-    MFCreateMemoryBuffer, MFCreateSample, MFCreateSinkWriterFromURL, MFCreateSourceReaderFromURL,
-    MFMediaType_Audio, MFMediaType_Video, MFStartup, MFTEnumEx, MFTranscodeContainerType_MPEG4,
-    MFVideoFormat_AV1, MFVideoFormat_H264, MFVideoFormat_HEVC, MFVideoFormat_NV12,
-    MFVideoFormat_RGB32, MFVideoInterlace_Progressive, MFT_CATEGORY_VIDEO_ENCODER,
-    MFT_ENUM_FLAG_ASYNCMFT, MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER,
-    MFT_ENUM_FLAG_SYNCMFT, MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
-    MFT_MESSAGE_NOTIFY_END_OF_STREAM, MFT_MESSAGE_NOTIFY_END_STREAMING,
-    MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER,
-    MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MFT_REGISTER_TYPE_INFO, MF_E_NOTACCEPTING,
-    MF_E_NO_EVENTS_AVAILABLE, MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE,
-    MF_EVENT_FLAG_NO_WAIT, MF_SINK_WRITER_STATISTICS, MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION, MF_MT_AAC_PAYLOAD_TYPE,
+    MFCreateDXGIDeviceManager, MFCreateDXGISurfaceBuffer, MFCreateMediaType, MFCreateMemoryBuffer,
+    MFCreateSample, MFCreateSinkWriterFromURL, MFCreateSourceReaderFromURL, MFMediaType_Audio,
+    MFMediaType_Video, MFSampleExtension_CleanPoint, MFStartup, MFTEnumEx,
+    MFTranscodeContainerType_MPEG4, MFVideoFormat_AV1, MFVideoFormat_H264, MFVideoFormat_HEVC,
+    MFVideoFormat_NV12, MFVideoFormat_RGB32, MFVideoInterlace_Progressive, MFSTARTUP_NOSOCKET,
+    MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_ASYNCMFT, MFT_ENUM_FLAG_HARDWARE,
+    MFT_ENUM_FLAG_SORTANDFILTER, MFT_ENUM_FLAG_SYNCMFT, MFT_MESSAGE_COMMAND_FLUSH,
+    MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_NOTIFY_END_OF_STREAM,
+    MFT_MESSAGE_NOTIFY_END_STREAMING, MFT_MESSAGE_NOTIFY_START_OF_STREAM,
+    MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES,
+    MFT_REGISTER_TYPE_INFO, MF_EVENT_FLAG_NO_WAIT, MF_E_NOTACCEPTING, MF_E_NO_EVENTS_AVAILABLE,
+    MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE,
+    MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION, MF_MT_AAC_PAYLOAD_TYPE,
     MF_MT_AUDIO_AVG_BYTES_PER_SECOND, MF_MT_AUDIO_BITS_PER_SAMPLE, MF_MT_AUDIO_BLOCK_ALIGNMENT,
     MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND, MF_MT_AVG_BITRATE,
     MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE,
     MF_MT_MAJOR_TYPE, MF_MT_MPEG2_PROFILE, MF_MT_MPEG_SEQUENCE_HEADER, MF_MT_PIXEL_ASPECT_RATIO,
     MF_MT_SUBTYPE, MF_MT_USER_DATA, MF_PD_DURATION, MF_READWRITE_DISABLE_CONVERTERS,
-    MF_SA_D3D11_AWARE, MF_SINK_WRITER_DISABLE_THROTTLING,
+    MF_SA_D3D11_AWARE, MF_SINK_WRITER_DISABLE_THROTTLING, MF_SINK_WRITER_STATISTICS,
     MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, MF_SOURCE_READER_FIRST_VIDEO_STREAM,
     MF_SOURCE_READER_MEDIASOURCE, MF_TRANSCODE_CONTAINERTYPE, MF_TRANSFORM_ASYNC,
-    MF_TRANSFORM_ASYNC_UNLOCK, MF_VERSION, MFSTARTUP_NOSOCKET, MFSampleExtension_CleanPoint,
+    MF_TRANSFORM_ASYNC_UNLOCK, MF_VERSION,
 };
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::{
@@ -99,10 +98,10 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsIconic,
-    SetWindowPos, GetWindowPlacement, SetWindowPlacement, WINDOWPLACEMENT, WPF_ASYNCWINDOWPLACEMENT,
-    GWL_STYLE, WS_POPUP, WS_CAPTION, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SWP_NOOWNERZORDER, SWP_ASYNCWINDOWPOS,
-    GetCursorInfo, CURSORINFO, CURSOR_SHOWING,
+    GetCursorInfo, GetForegroundWindow, GetWindowLongW, GetWindowPlacement, GetWindowRect,
+    GetWindowThreadProcessId, IsIconic, SetWindowPlacement, SetWindowPos, CURSORINFO,
+    CURSOR_SHOWING, GWL_STYLE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
+    SWP_NOZORDER, WINDOWPLACEMENT, WPF_ASYNCWINDOWPLACEMENT, WS_CAPTION, WS_POPUP,
 };
 
 use super::config::{self, Settings};
@@ -517,7 +516,9 @@ pub struct VideoCaptureConfig {
 
 impl VideoCaptureConfig {
     pub fn from_settings(s: &Settings) -> Self {
-        let keep_secs = config::required_buffer_secs(s).ceil().clamp(5.0, config::MAX_LOOKBACK_SECS as f64) as u32;
+        let keep_secs = config::required_buffer_secs(s)
+            .ceil()
+            .clamp(5.0, config::MAX_LOOKBACK_SECS as f64) as u32;
         Self {
             display_id: s.video_display_id.clone(),
             monitor: s.video_monitor.max(1),
@@ -532,7 +533,8 @@ impl VideoCaptureConfig {
     }
 
     fn capture_shape_differs(&self, other: &Self) -> bool {
-        self.monitor != other.monitor || self.display_id != other.display_id
+        self.monitor != other.monitor
+            || self.display_id != other.display_id
             || self.resolution != other.resolution
             || self.fps != other.fps
             || self.bitrate_mbps != other.bitrate_mbps
@@ -601,17 +603,26 @@ impl VideoStatus {
 
     pub(super) fn observations(&self) -> Vec<String> {
         let mut lines = Vec::new();
-        if !self.active { return lines; }
+        if !self.active {
+            return lines;
+        }
         if !self.hardware {
             lines.push("  Note: software encoding is using the CPU.".into());
         }
         if !self.gpu_conversion {
             lines.push("  Note: video color conversion is using the CPU.".into());
         }
-        if self.last_output.or(self.stream_started).is_some_and(|t| t.elapsed().as_secs() >= 5) {
+        if self
+            .last_output
+            .or(self.stream_started)
+            .is_some_and(|t| t.elapsed().as_secs() >= 5)
+        {
             lines.push("  Warning: no recent encoder output for at least 5 seconds.".into());
         } else if self.skipped_static > 0 {
-            lines.push(format!("  Skipped {} unchanged frames in the last sample.", self.skipped_static));
+            lines.push(format!(
+                "  Skipped {} unchanged frames in the last sample.",
+                self.skipped_static
+            ));
         } else if self.output_fps.is_some_and(|f| f < self.fps as f64 * 0.9) {
             lines.push("  Note: recent encoder output was below 90% of target.".into());
         }
@@ -620,9 +631,14 @@ impl VideoStatus {
 
     pub(super) fn report(&self, codec: &str) -> Vec<String> {
         let mut lines = Vec::new();
-        if let Some(error) = &self.error { lines.push(format!("  Error: {error}")); }
+        if let Some(error) = &self.error {
+            lines.push(format!("  Error: {error}"));
+        }
         if let Some(reason) = &self.last_restart {
-            lines.push(format!("  Capture restarts: {} | last: {reason}", self.restarts));
+            lines.push(format!(
+                "  Capture restarts: {} | last: {reason}",
+                self.restarts
+            ));
         }
         if self.encoder_name.is_empty() {
             lines.push("  No active encoder".into());
@@ -630,14 +646,30 @@ impl VideoStatus {
         }
         let codec = self.stream_codec.unwrap_or(codec);
         let stream = if self.active { "Active" } else { "Last stream" };
-        lines.push(format!("  {stream}: {}x{}, {codec}, target {} fps", self.width, self.height, self.fps));
-        let rate = self.output_fps.map(|f| format!("{f:.1} fps")).unwrap_or_else(|| "no sample yet".into());
-        lines.push(format!("  Encoded (last ~2 s): {rate} | skipped capture frames this stream: {}", self.missed_frames));
-        lines.push(format!("  Encoder: {} | color conversion: {} | input: {}",
+        lines.push(format!(
+            "  {stream}: {}x{}, {codec}, target {} fps",
+            self.width, self.height, self.fps
+        ));
+        let rate = self
+            .output_fps
+            .map(|f| format!("{f:.1} fps"))
+            .unwrap_or_else(|| "no sample yet".into());
+        lines.push(format!(
+            "  Encoded (last ~2 s): {rate} | skipped capture frames this stream: {}",
+            self.missed_frames
+        ));
+        lines.push(format!(
+            "  Encoder: {} | color conversion: {} | input: {}",
             self.encoder_name,
-            if self.gpu_conversion {"GPU"} else {"CPU"}, if self.direct_input {"D3D11"} else {"system memory"}));
+            if self.gpu_conversion { "GPU" } else { "CPU" },
+            if self.direct_input {
+                "D3D11"
+            } else {
+                "system memory"
+            }
+        ));
         if !self.fallback.is_empty() {
-            lines.push(format!("  Fallback: {}",self.fallback));
+            lines.push(format!("  Fallback: {}", self.fallback));
         }
         lines
     }
@@ -645,16 +677,28 @@ impl VideoStatus {
 
 #[test]
 fn video_report_distinguishes_warmup_slow_output_and_stopped_capture() {
-    let mut st = VideoStatus { active:true, hardware:true, gpu_conversion:true,
-        encoder_name:"Test".into(), fps:60, ..Default::default() };
+    let mut st = VideoStatus {
+        active: true,
+        hardware: true,
+        gpu_conversion: true,
+        encoder_name: "Test".into(),
+        fps: 60,
+        ..Default::default()
+    };
     assert!(st.observations().is_empty());
     st.output_fps = Some(30.0);
     st.missed_frames = 14;
     assert!(st.observations().join(" ").contains("below 90%"));
-    assert!(st.report("H264").join(" ").contains("30.0 fps | skipped capture frames this stream: 14"));
+    assert!(st
+        .report("H264")
+        .join(" ")
+        .contains("30.0 fps | skipped capture frames this stream: 14"));
     st.restarting("DXGI desktop duplication access lost".into());
     assert!(st.observations().is_empty());
-    assert!(st.report("H264").join(" ").contains("Capture restarts: 1 | last: DXGI"));
+    assert!(st
+        .report("H264")
+        .join(" ")
+        .contains("Capture restarts: 1 | last: DXGI"));
 }
 
 #[derive(Debug, Clone, Default)]
@@ -726,7 +770,11 @@ impl VideoRingBuffer {
             }
         }
         self.head_seq += popped as u64;
-        while self.keyframe_seqs.front().is_some_and(|&seq| seq < self.head_seq) {
+        while self
+            .keyframe_seqs
+            .front()
+            .is_some_and(|&seq| seq < self.head_seq)
+        {
             self.keyframe_seqs.pop_front();
         }
     }
@@ -837,9 +885,11 @@ impl VideoRingBuffer {
     fn needs_recovery(&self, now: f64) -> bool {
         // A held picture still advances the tail. Silence and low frame
         // rates are healthy as long as the clip remains decodable.
-        self.keyframe_seqs.is_empty() || self.packets.back().is_none_or(|p| {
-            now - (p.pts_secs + p.duration_secs) >= 10.0
-        })
+        self.keyframe_seqs.is_empty()
+            || self
+                .packets
+                .back()
+                .is_none_or(|p| now - (p.pts_secs + p.duration_secs) >= 10.0)
     }
 
     fn buffered_seconds(&self, now_secs: f64) -> f64 {
@@ -857,7 +907,11 @@ impl VideoRingBuffer {
     }
 
     /// Snapshot keyframe-aligned packets covering `[req_start, req_end]`.
-    fn snapshot_window(&self, req_start: f64, req_end: f64) -> Option<(StreamMeta, Vec<EncodedPacket>)> {
+    fn snapshot_window(
+        &self,
+        req_start: f64,
+        req_end: f64,
+    ) -> Option<(StreamMeta, Vec<EncodedPacket>)> {
         let meta = self.meta.clone()?;
         self.buffered_range(req_start..req_end)?;
 
@@ -961,7 +1015,11 @@ impl VideoRecorder {
         let ring = self.ring.lock();
         VideoDiagnostics {
             status,
-            codec: ring.meta.as_ref().map(|m| m.codec.as_str()).unwrap_or("none"),
+            codec: ring
+                .meta
+                .as_ref()
+                .map(|m| m.codec.as_str())
+                .unwrap_or("none"),
             buffered_secs: ring.buffered_seconds(now),
             buffer_mb: ring.total_bytes as f64 / (1024.0 * 1024.0),
             drive_mb: ring.drive_bytes as f64 / (1024.0 * 1024.0),
@@ -1011,15 +1069,26 @@ impl VideoRecorder {
     /// Ask the capture loop to recheck the actual buffer before rebuilding.
     /// Never join a potentially blocked driver thread from the controller.
     pub(super) fn check_output(&self, allow_repair: bool) -> (bool, bool, u32) {
-        let stopped = self.worker.lock().as_ref().is_none_or(|w| w.join.is_finished());
+        let stopped = self
+            .worker
+            .lock()
+            .as_ref()
+            .is_none_or(|w| w.join.is_finished());
         let mut st = self.status.lock();
         if st.blocked.is_some() {
             return (false, false, st.restarts);
         }
-        let stalled = st.active && st.stream_started.is_some_and(|t| t.elapsed().as_secs() >= 10)
+        let stalled = st.active
+            && st
+                .stream_started
+                .is_some_and(|t| t.elapsed().as_secs() >= 10)
             && self.ring.lock().needs_recovery(self.now_secs());
         st.check_output = allow_repair && !stopped && stalled;
-        (stopped, stalled || !st.active || st.error.is_some(), st.restarts)
+        (
+            stopped,
+            stalled || !st.active || st.error.is_some(),
+            st.restarts,
+        )
     }
 
     pub fn is_running(&self) -> bool {
@@ -1094,14 +1163,19 @@ impl VideoRecorder {
                 if let Some(previous) = previous {
                     let since = Instant::now();
                     while !previous.is_finished() {
-                        if since.elapsed() > Duration::from_secs(3) && !stop_c.load(Ordering::Acquire) {
-                            status.lock().error = Some("Waiting for the previous display to stop".into());
+                        if since.elapsed() > Duration::from_secs(3)
+                            && !stop_c.load(Ordering::Acquire)
+                        {
+                            status.lock().error =
+                                Some("Waiting for the previous display to stop".into());
                         }
                         std::thread::sleep(Duration::from_millis(25));
                     }
                     let _ = previous.join();
                 }
-                if stop_c.load(Ordering::Acquire) { return; }
+                if stop_c.load(Ordering::Acquire) {
+                    return;
+                }
                 capture_thread_main(epoch, cfg_clone, live_cfg, ring, status, stop_c);
             }) {
             Ok(join) => {
@@ -1193,13 +1267,21 @@ impl VideoRecorder {
             .unwrap_or(end_ts);
         // Never mix audio past the last encoded frame, even on a short encoder delay.
         if end_ts - captured_end > 1.0 {
-            log::warn!("Video ended {:.1}s early; display capture was interrupted", end_ts - captured_end);
+            log::warn!(
+                "Video ended {:.1}s early; display capture was interrupted",
+                end_ts - captured_end
+            );
         }
         let video_end = captured_end.min(end_ts);
         let actual_dur = (video_end - video_start).max(0.5);
 
         let audio_pcm = audio_recorder
-            .mix_range(video_start, video_end, !settings.exclude_mic_from_clips, true)
+            .mix_range(
+                video_start,
+                video_end,
+                !settings.exclude_mic_from_clips,
+                true,
+            )
             .map(|(pcm, _)| pcm);
 
         let base_dir = folder_override
@@ -1226,8 +1308,8 @@ impl VideoRecorder {
             return Err(e);
         }
 
-        let out_path =
-            recorder::publish_unique_file(&tmp_path, &target_dir, &stem, ".mp4").map_err(|e| {
+        let out_path = recorder::publish_unique_file(&tmp_path, &target_dir, &stem, ".mp4")
+            .map_err(|e| {
                 let _ = fs::remove_file(&tmp_path);
                 e
             })?;
@@ -1330,7 +1412,8 @@ fn capture_thread_main(
         };
 
         let (out_w, out_h) = compute_output_size(capturer.width, capturer.height, &cfg.resolution);
-        let fps = config::capture_fps(cfg.fps, capturer.refresh_hz).min(fps_cap.unwrap_or(u32::MAX));
+        let fps =
+            config::capture_fps(cfg.fps, capturer.refresh_hz).min(fps_cap.unwrap_or(u32::MAX));
         let desired_codec = if force_h264 {
             VideoCodec::H264
         } else {
@@ -1382,7 +1465,10 @@ fn capture_thread_main(
                         "{} hardware encoder init failed ({e:#}); falling back to H.264",
                         active_codec.display_name()
                     );
-                    fallback.push(format!("{} init failed: {e:#}", active_codec.display_name()));
+                    fallback.push(format!(
+                        "{} init failed: {e:#}",
+                        active_codec.display_name()
+                    ));
                     force_h264 = true;
                     active_codec = VideoCodec::H264;
                     bitrate_bps = active_codec.effective_bitrate_bps(cfg.bitrate_mbps);
@@ -1440,7 +1526,9 @@ fn capture_thread_main(
         );
 
         let mut buffer = ring.lock();
-        if stop.load(Ordering::Acquire) { break; }
+        if stop.load(Ordering::Acquire) {
+            break;
+        }
         let stream_gen = buffer.start_stream(
             active_codec,
             out_w,
@@ -1511,7 +1599,11 @@ fn capture_thread_main(
             let frame = capturer.poll_frame(0);
             #[cfg(test)]
             let frame = if std::mem::take(&mut status.lock().inject_loss) {
-                let code = if capturer.last_loss.is_some() { DXGI_ERROR_INVALID_CALL } else { DXGI_ERROR_ACCESS_LOST };
+                let code = if capturer.last_loss.is_some() {
+                    DXGI_ERROR_INVALID_CALL
+                } else {
+                    DXGI_ERROR_ACCESS_LOST
+                };
                 Err(duplication_error(windows::core::Error::from_hresult(code)))
             } else {
                 frame
@@ -1519,9 +1611,15 @@ fn capture_thread_main(
             match frame {
                 Ok(true) => {
                     #[cfg(test)]
-                    { status.lock().fresh_frames += 1; }
+                    {
+                        status.lock().fresh_frames += 1;
+                    }
                     have_first_frame = true;
-                    if loss_streak > 0 && capturer.last_loss.is_some_and(|t| t.elapsed() > Duration::from_secs(1)) {
+                    if loss_streak > 0
+                        && capturer
+                            .last_loss
+                            .is_some_and(|t| t.elapsed() > Duration::from_secs(1))
+                    {
                         status.lock().error = None;
                         loss_streak = 0;
                         log::info!("Display capture is stable again");
@@ -1538,11 +1636,16 @@ fn capture_thread_main(
                     break;
                 }
                 Err(CaptureErr::AccessLost) => {
-                    if capturer.last_loss.is_none_or(|t| t.elapsed() > Duration::from_secs(5)) {
+                    if capturer
+                        .last_loss
+                        .is_none_or(|t| t.elapsed() > Duration::from_secs(5))
+                    {
                         loss_streak = 0;
                     }
                     loss_streak += 1;
-                    if loss_streak >= 3 && last_probe.is_none_or(|t| t.elapsed() >= Duration::from_secs(3)) {
+                    if loss_streak >= 3
+                        && last_probe.is_none_or(|t| t.elapsed() >= Duration::from_secs(3))
+                    {
                         last_probe = Some(Instant::now());
                         if let Some(guard) = MinecraftCapture::try_enable(&capturer) {
                             // GLFW can reset the same window on alt-tab. Transfer
@@ -1577,7 +1680,9 @@ fn capture_thread_main(
                             break;
                         }
                         Err(ReconnectErr::Other(e)) => {
-                            status.lock().restarting(format!("Capture source changed: {e:#}"));
+                            status
+                                .lock()
+                                .restarting(format!("Capture source changed: {e:#}"));
                             log::warn!("Rebuilding capture pipeline: {e:#}");
                             break;
                         }
@@ -1592,7 +1697,9 @@ fn capture_thread_main(
                     continue;
                 }
                 Err(CaptureErr::Fatal(e)) => {
-                    status.lock().restarting(format!("Screen capture error: {e:#}"));
+                    status
+                        .lock()
+                        .restarting(format!("Screen capture error: {e:#}"));
                     log::warn!("Screen capture error: {e:#}");
                     break;
                 }
@@ -1627,8 +1734,11 @@ fn capture_thread_main(
                 st.last_output = last_output;
                 if std::mem::take(&mut st.check_output) {
                     let rb = ring.lock();
-                    if rb.retain_since.is_none() && rb.needs_recovery(epoch.elapsed().as_secs_f64()) {
-                        log::warn!("Recording check: no usable video for 10 seconds, restarting capture");
+                    if rb.retain_since.is_none() && rb.needs_recovery(epoch.elapsed().as_secs_f64())
+                    {
+                        log::warn!(
+                            "Recording check: no usable video for 10 seconds, restarting capture"
+                        );
                         st.restarting("No usable video for 10 seconds".into());
                         break;
                     }
@@ -1645,7 +1755,9 @@ fn capture_thread_main(
                 output_frames = 0;
             }
             #[cfg(test)]
-            if status.lock().simulate_no_output { continue; }
+            if status.lock().simulate_no_output {
+                continue;
+            }
             if !have_first_frame {
                 continue;
             }
@@ -1654,8 +1766,8 @@ fn capture_thread_main(
                 let lc = live_cfg.lock();
                 (lc.capture_cursor, lc.keep_secs, lc.skip_unchanged_frames)
             };
-            let keep_secs = (keep_secs_u32 as f64 + VIDEO_BUFFER_MARGIN)
-                .clamp(5.0, VIDEO_MAX_BUFFER_SECONDS);
+            let keep_secs =
+                (keep_secs_u32 as f64 + VIDEO_BUFFER_MARGIN).clamp(5.0, VIDEO_MAX_BUFFER_SECONDS);
 
             let cursor = DxgiCapturer::cursor_state(capture_cursor);
             let picture = (capturer.desktop_revision, cursor);
@@ -1667,15 +1779,18 @@ fn capture_thread_main(
                 pixels = pixel_check::PixelCheck::default();
             }
             let force_key = std::mem::take(&mut ring.lock().request_key);
-            let unchanged = skip && !force_key && previous.is_some_and(|(revision, old_cursor)| {
-                old_cursor == cursor && (revision == picture.0 || pixels.matches(&capturer, revision))
-            });
+            let unchanged = skip
+                && !force_key
+                && previous.is_some_and(|(revision, old_cursor)| {
+                    old_cursor == cursor
+                        && (revision == picture.0 || pixels.matches(&capturer, revision))
+                });
             let key_due = last_keyframe.is_some_and(|at| pts_secs - at >= 0.85);
             let pending = completed + 0.0001 < submitted;
-            let drain_pending = pending && encoder.is_async
-                && pts_secs - submitted < 1.5 * frame_dur_secs;
-            let hold = unchanged && (drain_pending
-                || (!pending && last_keyframe.is_some() && !key_due));
+            let drain_pending =
+                pending && encoder.is_async && pts_secs - submitted < 1.5 * frame_dur_secs;
+            let hold =
+                unchanged && (drain_pending || (!pending && last_keyframe.is_some() && !key_due));
             let result = if hold {
                 previous = Some(picture);
                 // Hardware encoders often deliver the last picture a tick later.
@@ -1693,7 +1808,9 @@ fn capture_thread_main(
                 let nv12_input = match converted {
                     Ok(inp) => inp,
                     Err(e) => {
-                        status.lock().restarting(format!("Color conversion failed: {e:#}"));
+                        status
+                            .lock()
+                            .restarting(format!("Color conversion failed: {e:#}"));
                         log::warn!("BGRA->NV12 convert failed: {e:#}");
                         break;
                     }
@@ -1701,7 +1818,8 @@ fn capture_thread_main(
 
                 // If a driver ignores the request, keep submitting at full
                 // rate until a real keyframe arrives.
-                if force_key || (held_since_key && key_due && pts_secs - last_request >= 0.5)
+                if force_key
+                    || (held_since_key && key_due && pts_secs - last_request >= 0.5)
                     || (last_keyframe.is_some_and(|at| pts_secs - at > 1.0 + 3.0 * frame_dur_secs)
                         && pts_secs - last_request >= 1.0)
                 {
@@ -1719,7 +1837,9 @@ fn capture_thread_main(
                         output_frames += packets.len() as u64;
                         last_output = Some(cur_now);
                         let mut rb = ring.lock();
-                        if stop.load(Ordering::Acquire) { break; }
+                        if stop.load(Ordering::Acquire) {
+                            break;
+                        }
                         if !encoder.user_data.is_empty() {
                             rb.update_user_data(stream_gen, encoder.user_data.clone());
                         }
@@ -1746,7 +1866,9 @@ fn capture_thread_main(
                     }
                     if hold && completed + 0.0001 >= submitted {
                         let mut tail = ring.lock();
-                        if stop.load(Ordering::Acquire) { break; }
+                        if stop.load(Ordering::Acquire) {
+                            break;
+                        }
                         if let Some(feed) = &tail.game_feed {
                             feed.extend_tail(pts_secs + frame_dur_secs);
                         }
@@ -1761,15 +1883,28 @@ fn capture_thread_main(
                     if stop.load(Ordering::Acquire) {
                         break;
                     }
-                    status.lock().restarting(format!("{} encoder: {e:#}", active_codec.display_name()));
-                    log::warn!("{} encode error (will re-init): {e:#}", active_codec.display_name());
+                    status
+                        .lock()
+                        .restarting(format!("{} encoder: {e:#}", active_codec.display_name()));
+                    log::warn!(
+                        "{} encode error (will re-init): {e:#}",
+                        active_codec.display_name()
+                    );
                     if !produced_any_packet && !force_software && fallback.len() < 5 {
-                        fallback.push(format!("{} at {fps} fps failed: {e:#}", active_codec.display_name()));
+                        fallback.push(format!(
+                            "{} at {fps} fps failed: {e:#}",
+                            active_codec.display_name()
+                        ));
                     }
                     if !produced_any_packet && fps > 60 {
-                        log::warn!("Encoder failed at {fps} fps before producing output; using 60 fps");
+                        log::warn!(
+                            "Encoder failed at {fps} fps before producing output; using 60 fps"
+                        );
                         fps_cap = Some(60);
-                    } else if !produced_any_packet && active_codec != VideoCodec::H264 && !force_h264 {
+                    } else if !produced_any_packet
+                        && active_codec != VideoCodec::H264
+                        && !force_h264
+                    {
                         log::warn!(
                             "Hardware {} encoder failed before producing output; falling back to H.264",
                             active_codec.display_name()
@@ -1929,7 +2064,10 @@ fn stop_for_denial(
         return false;
     }
     // The app's name can be a window title, so only Detailed logs get the program's file name.
-    let exe = app.as_ref().filter(|_| super::crashlog::DETAILED.load(Ordering::Relaxed)).map_or("an open app", |a| a.exe.as_str());
+    let exe = app
+        .as_ref()
+        .filter(|_| super::crashlog::DETAILED.load(Ordering::Relaxed))
+        .map_or("an open app", |a| a.exe.as_str());
     log::info!("Display capture denied by {exe} ({error}); stopping capture");
     st.active = false;
     st.error = None;
@@ -1988,9 +2126,15 @@ impl MinecraftCapture {
             }
             let mut original = RECT::default();
             GetWindowRect(hwnd, &mut original).ok()?;
-            let mut guard = Self { hwnd, pid: game.pid, original, applied: false };
+            let mut guard = Self {
+                hwnd,
+                pid: game.pid,
+                original,
+                applied: false,
+            };
             if !guard.owns_window()
-                || original.left != capture.mon_left || original.top != capture.mon_top
+                || original.left != capture.mon_left
+                || original.top != capture.mon_top
                 || original.right - original.left != capture.width as i32
                 || original.bottom - original.top != capture.height as i32
             {
@@ -2015,8 +2159,15 @@ impl MinecraftCapture {
     fn resize(&self, extra: i32) -> windows::core::Result<()> {
         let r = self.original;
         unsafe {
-            SetWindowPos(self.hwnd, None, 0, 0, r.right - r.left, r.bottom - r.top + extra,
-                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS)
+            SetWindowPos(
+                self.hwnd,
+                None,
+                0,
+                0,
+                r.right - r.left,
+                r.bottom - r.top + extra,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS,
+            )
         }
     }
 }
@@ -2025,12 +2176,18 @@ impl Drop for MinecraftCapture {
     fn drop(&mut self) {
         // Never undo a user resize, monitor move, or switch to windowed mode.
         unsafe {
-            if !self.applied || !self.owns_window() { return; }
+            if !self.applied || !self.owns_window() {
+                return;
+            }
             let mut expected = self.original;
             expected.bottom += 1;
             if IsIconic(self.hwnd).as_bool() {
-                let mut wp = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
-                if GetWindowPlacement(self.hwnd, &mut wp).is_ok() && wp.rcNormalPosition == expected {
+                let mut wp = WINDOWPLACEMENT {
+                    length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+                    ..Default::default()
+                };
+                if GetWindowPlacement(self.hwnd, &mut wp).is_ok() && wp.rcNormalPosition == expected
+                {
                     wp.rcNormalPosition = self.original;
                     wp.flags |= WPF_ASYNCWINDOWPLACEMENT;
                     let _ = SetWindowPlacement(self.hwnd, &wp);
@@ -2044,7 +2201,6 @@ impl Drop for MinecraftCapture {
         }
     }
 }
-
 
 struct DxgiCapturer {
     device: ID3D11Device,
@@ -2067,19 +2223,24 @@ struct DxgiCapturer {
 }
 
 impl DxgiCapturer {
-    fn duplicate(output: &IDXGIOutput1, device: &ID3D11Device) -> windows::core::Result<IDXGIOutputDuplication> {
+    fn duplicate(
+        output: &IDXGIOutput1,
+        device: &ID3D11Device,
+    ) -> windows::core::Result<IDXGIOutputDuplication> {
         unsafe {
             // Windows' own HDR conversion blows out or washes out colors, so ask for the real ones.
             if hdr::is_on(output) {
-                let real = output.cast::<IDXGIOutput5>()
-                    .and_then(|out| out.DuplicateOutput1(device, 0, &[DXGI_FORMAT_R16G16B16A16_FLOAT]));
+                let real = output.cast::<IDXGIOutput5>().and_then(|out| {
+                    out.DuplicateOutput1(device, 0, &[DXGI_FORMAT_R16G16B16A16_FLOAT])
+                });
                 match real {
                     Ok(dup) => return Ok(dup),
                     Err(e) => log::warn!("HDR colors unavailable, using Windows' conversion: {e}"),
                 }
             }
             // Request the converter's exact format even when the game owns the display.
-            output.cast::<IDXGIOutput5>()
+            output
+                .cast::<IDXGIOutput5>()
                 .and_then(|out| out.DuplicateOutput1(device, 0, &[DXGI_FORMAT_B8G8R8A8_UNORM]))
                 .or_else(|_| output.DuplicateOutput(device))
         }
@@ -2095,14 +2256,16 @@ impl DxgiCapturer {
 
     fn open(monitor_index: usize, id: &str) -> std::result::Result<Self, OpenCaptureErr> {
         let monitors = winutil::enumerate_monitors();
-        let target_mon = monitors.iter().find(|m| m.matches_capture(monitor_index, id))
+        let target_mon = monitors
+            .iter()
+            .find(|m| m.matches_capture(monitor_index, id))
             .context("Selected display disconnected. Reconnect it or choose another display.")
             .map_err(OpenCaptureErr::Other)?;
 
-        let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1().map_err(|e| OpenCaptureErr::Other(e.into()))? };
+        let factory: IDXGIFactory1 =
+            unsafe { CreateDXGIFactory1().map_err(|e| OpenCaptureErr::Other(e.into()))? };
 
         let mut chosen: Option<(IDXGIAdapter1, IDXGIOutput1, RECT, [u16; 32])> = None;
-
 
         let mut adapter_idx = 0u32;
         while let Ok(adapter) = unsafe { factory.EnumAdapters1(adapter_idx) } {
@@ -2130,8 +2293,9 @@ impl DxgiCapturer {
             }
         }
 
-        let (adapter, output1, rect, device_name) = chosen
-            .ok_or_else(|| OpenCaptureErr::Other(anyhow!("No active display output found for DXGI capture")))?;
+        let (adapter, output1, rect, device_name) = chosen.ok_or_else(|| {
+            OpenCaptureErr::Other(anyhow!("No active display output found for DXGI capture"))
+        })?;
 
         let width = (rect.right - rect.left).max(1) as u32;
         let height = (rect.bottom - rect.top).max(1) as u32;
@@ -2172,10 +2336,12 @@ impl DxgiCapturer {
             }
         }
 
-        let device = device_opt
-            .ok_or_else(|| OpenCaptureErr::Other(anyhow!("D3D11CreateDevice returned null device")))?;
-        let context = context_opt
-            .ok_or_else(|| OpenCaptureErr::Other(anyhow!("D3D11CreateDevice returned null context")))?;
+        let device = device_opt.ok_or_else(|| {
+            OpenCaptureErr::Other(anyhow!("D3D11CreateDevice returned null device"))
+        })?;
+        let context = context_opt.ok_or_else(|| {
+            OpenCaptureErr::Other(anyhow!("D3D11CreateDevice returned null context"))
+        })?;
 
         if let Ok(mt) = context.cast::<ID3D11Multithread>() {
             unsafe {
@@ -2211,11 +2377,15 @@ impl DxgiCapturer {
         };
         let mut latest_bgra = None;
         let readable = D3D11_TEXTURE2D_DESC {
-            BindFlags: latest_desc.BindFlags | windows::Win32::Graphics::Direct3D11::D3D11_BIND_SHADER_RESOURCE.0 as u32,
+            BindFlags: latest_desc.BindFlags
+                | windows::Win32::Graphics::Direct3D11::D3D11_BIND_SHADER_RESOURCE.0 as u32,
             ..latest_desc
         };
         unsafe {
-            if device.CreateTexture2D(&readable, None, Some(&mut latest_bgra)).is_err() {
+            if device
+                .CreateTexture2D(&readable, None, Some(&mut latest_bgra))
+                .is_err()
+            {
                 device
                     .CreateTexture2D(&latest_desc, None, Some(&mut latest_bgra))
                     .map_err(|e| OpenCaptureErr::Other(e.into()))?;
@@ -2252,7 +2422,9 @@ impl DxgiCapturer {
             let mut j = 0;
             while let Ok(output) = unsafe { adapter.EnumOutputs(j) } {
                 j += 1;
-                let Ok(desc) = (unsafe { output.GetDesc() }) else { continue };
+                let Ok(desc) = (unsafe { output.GetDesc() }) else {
+                    continue;
+                };
                 if desc.AttachedToDesktop.as_bool() && desc.DeviceName == self.display_name {
                     self.output = output.cast()?;
                     return Ok(());
@@ -2268,9 +2440,16 @@ impl DxgiCapturer {
     }
 
     /// `stay` keeps an open manual recording on its display while that display still exists.
-    fn reconnect(&mut self, stop: &AtomicBool, stay: bool, streak: u32) -> std::result::Result<(), ReconnectErr> {
+    fn reconnect(
+        &mut self,
+        stop: &AtomicBool,
+        stay: bool,
+        streak: u32,
+    ) -> std::result::Result<(), ReconnectErr> {
         self.duplication = None;
-        let repeated = self.last_loss.replace(Instant::now())
+        let repeated = self
+            .last_loss
+            .replace(Instant::now())
             .is_some_and(|last| last.elapsed() < Duration::from_secs(5));
         if repeated {
             // Avoid spinning while an exclusive game owns the display.
@@ -2286,16 +2465,26 @@ impl DxgiCapturer {
                 sleep_interruptible(stop, Duration::from_millis(100));
                 continue;
             }
-            let desc = unsafe { self.output.GetDesc().map_err(|e| ReconnectErr::Other(e.into()))? };
+            let desc = unsafe {
+                self.output
+                    .GetDesc()
+                    .map_err(|e| ReconnectErr::Other(e.into()))?
+            };
             let rect = desc.DesktopCoordinates;
             if !desc.AttachedToDesktop.as_bool()
-                || (rect.right - rect.left, rect.bottom - rect.top) != (self.width as i32, self.height as i32)
+                || (rect.right - rect.left, rect.bottom - rect.top)
+                    != (self.width as i32, self.height as i32)
             {
-                return Err(ReconnectErr::Other(anyhow!("Monitor disconnected or resized")));
+                return Err(ReconnectErr::Other(anyhow!(
+                    "Monitor disconnected or resized"
+                )));
             }
             // Windows can hand this output's name to another display, or move the main display.
             let monitors = winutil::enumerate_monitors();
-            match monitors.iter().find(|m| m.matches_capture(self.wanted.0, &self.wanted.1)) {
+            match monitors
+                .iter()
+                .find(|m| m.matches_capture(self.wanted.0, &self.wanted.1))
+            {
                 Some(m) if m.handle == desc.Monitor.0 as isize => {}
                 Some(_) if stay && self.wanted.1.is_empty() => {}
                 Some(_) => return Err(ReconnectErr::Other(anyhow!("Capture display changed"))),
@@ -2310,7 +2499,9 @@ impl DxgiCapturer {
             match Self::duplicate(&self.output, &self.device) {
                 Ok(dup) => {
                     self.duplication = Some(dup);
-                    if !repeated { log::info!("Desktop capture reconnected, retaining video"); }
+                    if !repeated {
+                        log::info!("Desktop capture reconnected, retaining video");
+                    }
                     return Ok(());
                 }
                 Err(e) if is_capture_denied(e.code()) => {
@@ -2320,7 +2511,9 @@ impl DxgiCapturer {
             }
             sleep_interruptible(stop, Duration::from_millis(100));
         }
-        Err(ReconnectErr::Other(anyhow!("Monitor capture unavailable after retries")))
+        Err(ReconnectErr::Other(anyhow!(
+            "Monitor capture unavailable after retries"
+        )))
     }
 
     fn poll_frame(&mut self, timeout_ms: u32) -> std::result::Result<bool, CaptureErr> {
@@ -2328,17 +2521,16 @@ impl DxgiCapturer {
         let mut frame_info = DXGI_OUTDUPL_FRAME_INFO::default();
         let mut resource: Option<IDXGIResource> = None;
 
-        let hr = unsafe {
-            duplication
-                .AcquireNextFrame(timeout_ms, &mut frame_info, &mut resource)
-        };
+        let hr =
+            unsafe { duplication.AcquireNextFrame(timeout_ms, &mut frame_info, &mut resource) };
 
         match hr {
             Ok(()) => {
                 let copy_res = (|| -> Result<bool> {
                     // DXGI can wake solely for pointer motion. The cursor is drawn
                     // independently, so keep the desktop pixels we already have.
-                    if self.desktop_revision != 0 && frame_info.LastPresentTime == 0
+                    if self.desktop_revision != 0
+                        && frame_info.LastPresentTime == 0
                         && frame_info.LastMouseUpdateTime != 0
                     {
                         return Ok(false);
@@ -2351,12 +2543,16 @@ impl DxgiCapturer {
                     unsafe { tex.GetDesc(&mut desc) };
                     if desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT {
                         if self.tone_map.is_none() {
-                            self.tone_map = Some(hdr::ToneMap::new(&self.device, &self.latest_bgra)?);
+                            self.tone_map =
+                                Some(hdr::ToneMap::new(&self.device, &self.latest_bgra)?);
                         }
                         let map = self.tone_map.as_mut().context("Missing HDR conversion")?;
                         let white = map.refresh_white(&self.display_name);
                         if let Some(white) = white {
-                            log::info!("HDR display: saving normal colors, SDR white is {:.0} nits", white * 80.);
+                            log::info!(
+                                "HDR display: saving normal colors, SDR white is {:.0} nits",
+                                white * 80.
+                            );
                         }
                         map.draw(&self.context, &tex, white)?;
                     } else {
@@ -2505,7 +2701,10 @@ impl BgraToNv12 {
             video_context.VideoProcessorSetOutputTargetRect(&processor, true, Some(&dst_rect));
             // Full-range RGB in, BT.709 with 16-235 brightness out, which is what players expect.
             // Left unset, some drivers write 0-255 and dark areas play back as solid black.
-            let color = |bits| windows::Win32::Graphics::Direct3D11::D3D11_VIDEO_PROCESSOR_COLOR_SPACE { _bitfield: bits };
+            let color =
+                |bits| windows::Win32::Graphics::Direct3D11::D3D11_VIDEO_PROCESSOR_COLOR_SPACE {
+                    _bitfield: bits,
+                };
             video_context.VideoProcessorSetStreamColorSpace(&processor, 0, &color(0));
             video_context.VideoProcessorSetOutputColorSpace(&processor, &color(1 << 2 | 1 << 4));
         }
@@ -2560,7 +2759,12 @@ impl BgraToNv12 {
         };
         let mut desktop_view = None;
         unsafe {
-            video_device.CreateVideoProcessorInputView(&capture.latest_bgra, &enumerator, &desc, Some(&mut desktop_view))?;
+            video_device.CreateVideoProcessorInputView(
+                &capture.latest_bgra,
+                &enumerator,
+                &desc,
+                Some(&mut desktop_view),
+            )?;
         }
         Ok(GpuVideoProcessor {
             desktop_view: desktop_view.context("Missing video processor input view")?,
@@ -2606,7 +2810,11 @@ impl BgraToNv12 {
     }
 
     /// Convert the desktop image exactly as it is right now.
-    fn convert_desktop(&mut self, capture: &DxgiCapturer, want_gpu_surface: bool) -> Result<Nv12Frame> {
+    fn convert_desktop(
+        &mut self,
+        capture: &DxgiCapturer,
+        want_gpu_surface: bool,
+    ) -> Result<Nv12Frame> {
         let context = &capture.context;
         if let Some(gpu) = self.gpu.as_mut() {
             gpu.last_frame = None;
@@ -2619,8 +2827,12 @@ impl BgraToNv12 {
                 ..Default::default()
             }];
             let blt_res = unsafe {
-                gpu.video_context
-                    .VideoProcessorBlt(&gpu.processor, &gpu.nv12_views[idx], 0, &streams)
+                gpu.video_context.VideoProcessorBlt(
+                    &gpu.processor,
+                    &gpu.nv12_views[idx],
+                    0,
+                    &streams,
+                )
             };
             // Drop input view held inside ManuallyDrop
             unsafe {
@@ -2642,9 +2854,14 @@ impl BgraToNv12 {
                     desc.Usage = D3D11_USAGE_STAGING;
                     desc.BindFlags = 0;
                     desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
-                    capture.device.CreateTexture2D(&desc, None, Some(&mut gpu.nv12_staging))?;
+                    capture
+                        .device
+                        .CreateTexture2D(&desc, None, Some(&mut gpu.nv12_staging))?;
                 }
-                let staging = gpu.nv12_staging.as_ref().context("Missing NV12 staging texture")?;
+                let staging = gpu
+                    .nv12_staging
+                    .as_ref()
+                    .context("Missing NV12 staging texture")?;
                 context.CopyResource(staging, &gpu.nv12_pool[idx]);
                 let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
                 context.Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
@@ -2664,11 +2881,7 @@ impl BgraToNv12 {
                 let uv_src = src.add(h * pitch);
                 let uv_dst = buf.as_mut_ptr().add(w * h);
                 for y in 0..uv_h {
-                    std::ptr::copy_nonoverlapping(
-                        uv_src.add(y * pitch),
-                        uv_dst.add(y * w),
-                        w,
-                    );
+                    std::ptr::copy_nonoverlapping(uv_src.add(y * pitch), uv_dst.add(y * w), w);
                 }
                 context.Unmap(staging, 0);
                 return Ok(Nv12Frame::CpuBuffer(buf));
@@ -2685,10 +2898,8 @@ impl BgraToNv12 {
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
             context.Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
             let pitch = mapped.RowPitch as usize;
-            let src = std::slice::from_raw_parts(
-                mapped.pData as *const u8,
-                pitch * self.src_h as usize,
-            );
+            let src =
+                std::slice::from_raw_parts(mapped.pData as *const u8, pitch * self.src_h as usize);
             let nv12 = bgra_to_nv12_cpu(
                 src,
                 pitch,
@@ -2810,7 +3021,8 @@ impl MfVideoEncoder {
                 height,
                 fps,
                 bitrate_bps,
-            ).with_context(|| failure.clone())?;
+            )
+            .with_context(|| failure.clone())?;
             enc.fallback = Some(failure);
             return Ok(enc);
         }
@@ -2909,7 +3121,10 @@ impl MfVideoEncoder {
             ) {
                 Ok(enc) => return Ok(enc),
                 Err(e) => {
-                    log::debug!("Skipping {} MFT encoder candidate: {e:#}", codec.display_name());
+                    log::debug!(
+                        "Skipping {} MFT encoder candidate: {e:#}",
+                        codec.display_name()
+                    );
                     last_err = e;
                 }
             }
@@ -3047,11 +3262,14 @@ impl MfVideoEncoder {
                 codec,
                 is_hardware: hardware,
                 fallback: if hardware && allow_d3d11 && !uses_d3d11_input {
-                    Some(if d3d11_aware {
-                        "D3D11 device manager setup failed"
-                    } else {
-                        "encoder does not advertise D3D11 input"
-                    }.into())
+                    Some(
+                        if d3d11_aware {
+                            "D3D11 device manager setup failed"
+                        } else {
+                            "encoder does not advertise D3D11 input"
+                        }
+                        .into(),
+                    )
                 } else {
                     None
                 },
@@ -3083,9 +3301,8 @@ impl MfVideoEncoder {
         let sample: IMFSample = unsafe { MFCreateSample()? };
         match frame {
             Nv12Frame::GpuTexture(tex) => {
-                let buf: IMFMediaBuffer = unsafe {
-                    MFCreateDXGISurfaceBuffer(&ID3D11Texture2D::IID, &tex, 0, false)?
-                };
+                let buf: IMFMediaBuffer =
+                    unsafe { MFCreateDXGISurfaceBuffer(&ID3D11Texture2D::IID, &tex, 0, false)? };
                 // Set current length for MF DXGI buffer if supported
                 if let Ok(b2d) = buf.cast::<windows::Win32::Media::MediaFoundation::IMF2DBuffer>() {
                     if let Ok(len) = unsafe { b2d.GetContiguousLength() } {
@@ -3134,7 +3351,9 @@ impl MfVideoEncoder {
                     break;
                 }
                 if Instant::now() >= deadline {
-                    return Err(anyhow!("Timed out waiting for the video encoder to accept a frame"));
+                    return Err(anyhow!(
+                        "Timed out waiting for the video encoder to accept a frame"
+                    ));
                 }
                 if !progressed {
                     std::thread::sleep(Duration::from_millis(1));
@@ -3327,17 +3546,22 @@ fn shutdown_mft(mft: &IMFTransform, activate: &IMFActivate, detach_d3d: bool) {
 /// Keep a stopped encoder in memory a little longer. NVIDIA's encoder can still be running a
 /// background callback after it shuts down, and freeing it then crashes the whole app.
 fn release_later(mft: IMFTransform, activate: IMFActivate) {
-    struct Retired(#[allow(dead_code)] IMFTransform, #[allow(dead_code)] IMFActivate);
+    struct Retired(
+        #[allow(dead_code)] IMFTransform,
+        #[allow(dead_code)] IMFActivate,
+    );
     // SAFETY: Media Foundation transforms are free-threaded, and only the final release happens there.
     unsafe impl Send for Retired {}
     // If the thread can't start, leaking one encoder is better than crashing.
     let retired = std::mem::ManuallyDrop::new(Retired(mft, activate));
-    let _ = std::thread::Builder::new().name("clip-it-encoder-release".into()).spawn(move || {
-        let retired = retired;
-        std::thread::sleep(Duration::from_secs(5));
-        let _com = com_init_mta();
-        drop(std::mem::ManuallyDrop::into_inner(retired));
-    });
+    let _ = std::thread::Builder::new()
+        .name("clip-it-encoder-release".into())
+        .spawn(move || {
+            let retired = retired;
+            std::thread::sleep(Duration::from_secs(5));
+            let _com = com_init_mta();
+            drop(std::mem::ManuallyDrop::into_inner(retired));
+        });
 }
 
 fn set_codec_u32(api: &ICodecAPI, key: &GUID, val: u32) {
@@ -3512,9 +3736,9 @@ impl Mp4Writer {
                     false,
                 )?;
                 let idx = unsafe {
-                    writer
-                        .AddStream(&fallback_type)
-                        .with_context(|| format!("SinkWriter AddStream({})", meta.codec.display_name()))?
+                    writer.AddStream(&fallback_type).with_context(|| {
+                        format!("SinkWriter AddStream({})", meta.codec.display_name())
+                    })?
                 };
                 (idx, fallback_type)
             }
@@ -3595,7 +3819,10 @@ impl Mp4Writer {
     }
 
     fn write_video(&mut self, pkt: &EncodedPacket) -> Result<()> {
-        anyhow::ensure!(pkt.gen == self.meta.gen, "Video stream changed during recording");
+        anyhow::ensure!(
+            pkt.gen == self.meta.gen,
+            "Video stream changed during recording"
+        );
         let hns = self.video_time(pkt);
         let data = self.reader.read(&pkt.data)?;
         let writer = &self.writer;
@@ -3609,7 +3836,12 @@ impl Mp4Writer {
                 prepend_header = true;
             }
         }
-        let total_len = data.len() + if prepend_header { meta.sps_pps.len() } else { 0 };
+        let total_len = data.len()
+            + if prepend_header {
+                meta.sps_pps.len()
+            } else {
+                0
+            };
         let buf: IMFMediaBuffer = unsafe { MFCreateMemoryBuffer(total_len as u32)? };
         unsafe {
             let mut ptr = std::ptr::null_mut();
@@ -3697,7 +3929,9 @@ impl Mp4Writer {
                 cb: std::mem::size_of::<MF_SINK_WRITER_STATISTICS>() as u32,
                 ..Default::default()
             };
-            unsafe { self.writer.GetStatistics(self.video_stream, &mut stats) }.ok().map(|_| stats.dwByteCountQueued)
+            unsafe { self.writer.GetStatistics(self.video_stream, &mut stats) }
+                .ok()
+                .map(|_| stats.dwByteCountQueued)
         };
         let mut since = Instant::now();
         let mut least = u32::MAX;
@@ -3855,10 +4089,7 @@ fn extract_video_thumbnail_mf(path: &Path, max_width: usize) -> Option<VideoThum
 
     // Seek to ~25% into the clip so thumbnails don't land on a black intro frame
     if let Ok(dur_pv) = unsafe {
-        reader.GetPresentationAttribute(
-            MF_SOURCE_READER_MEDIASOURCE.0 as u32,
-            &MF_PD_DURATION,
-        )
+        reader.GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION)
     } {
         if let Ok(dur_i64) = i64::try_from(&dur_pv) {
             if dur_i64 > 10_000_000 {
@@ -3871,21 +4102,8 @@ fn extract_video_thumbnail_mf(path: &Path, max_width: usize) -> Option<VideoThum
         }
     }
 
-    let cur_type = unsafe {
-        reader
-            .GetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32)
-            .ok()?
-    };
-    let (src_w, src_h) = unpack_u64(unsafe { cur_type.GetUINT64(&MF_MT_FRAME_SIZE).ok()? });
-    if src_w == 0 || src_h == 0 {
-        return None;
-    }
-
-    let default_stride = unsafe { cur_type.GetUINT32(&MF_MT_DEFAULT_STRIDE).ok() }
-        .map(|u| u as i32)
-        .unwrap_or((src_w * 4) as i32);
-
-    // Read until we get a non-null video sample (up to a few reads for stream-tick/preroll)
+    // Read until we get a non-null video sample (up to a few reads for stream-tick/preroll
+    // or MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED on the first decoded H.264/HEVC frame).
     let mut sample_opt: Option<IMFSample> = None;
     for _ in 0..8 {
         let mut flags = 0u32;
@@ -3914,42 +4132,109 @@ fn extract_video_thumbnail_mf(path: &Path, max_width: usize) -> Option<VideoThum
     }
 
     let sample = sample_opt?;
-    let buf: IMFMediaBuffer = unsafe { sample.ConvertToContiguousBuffer().ok()? };
-    let raw = unsafe {
-        let mut ptr = std::ptr::null_mut();
-        let mut cur_len = 0u32;
-        buf.Lock(&mut ptr, None, Some(&mut cur_len)).ok()?;
-        let v = std::slice::from_raw_parts(ptr, cur_len as usize).to_vec();
-        buf.Unlock().ok()?;
-        v
-    };
 
+    // Query the current media type AFTER ReadSample so we see any stride or coded-size
+    // change announced on the first decoded frame (e.g. 1080px-wide H.264 padded to 1088).
+    let cur_type = unsafe {
+        reader
+            .GetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32)
+            .ok()?
+    };
+    let (src_w, src_h) = unpack_u64(unsafe { cur_type.GetUINT64(&MF_MT_FRAME_SIZE).ok()? });
+    if src_w == 0 || src_h == 0 {
+        return None;
+    }
     let sw = src_w as usize;
     let sh = src_h as usize;
-    let abs_stride = default_stride.unsigned_abs() as usize;
-    let row_stride = if abs_stride >= sw * 4 {
-        abs_stride
+
+    let mf_stride = unsafe { cur_type.GetUINT32(&MF_MT_DEFAULT_STRIDE).ok() }.map(|u| u as i32);
+
+    let buf: IMFMediaBuffer = unsafe { sample.ConvertToContiguousBuffer().ok()? };
+
+    // Prefer IMF2DBuffer::Lock2D when available because it reports the buffer's exact
+    // row pitch and top-row pointer directly (handling padded widths and negative strides).
+    let (raw, row_stride, flip_y) = if let Ok(b2d) =
+        buf.cast::<windows::Win32::Media::MediaFoundation::IMF2DBuffer>()
+    {
+        let mut scanline0: *mut u8 = std::ptr::null_mut();
+        let mut pitch: i32 = 0;
+        let locked = unsafe { b2d.Lock2D(&mut scanline0, &mut pitch).is_ok() };
+        if locked && !scanline0.is_null() && (pitch.unsigned_abs() as usize) >= sw * 4 {
+            let row_bytes = sw * 4;
+            let mut packed = vec![0u8; row_bytes * sh];
+            for y in 0..sh {
+                // SAFETY: `Lock2D` guarantees `scanline0` points to row 0 and each subsequent row
+                // is spaced by `pitch` bytes (positive top-down or negative bottom-up) for `sh` rows.
+                unsafe {
+                    let src_row = scanline0.offset((y as isize) * (pitch as isize));
+                    std::ptr::copy_nonoverlapping(
+                        src_row,
+                        packed.as_mut_ptr().add(y * row_bytes),
+                        row_bytes,
+                    );
+                }
+            }
+            unsafe {
+                let _ = b2d.Unlock2D();
+            }
+            (packed, row_bytes, false)
+        } else {
+            if locked {
+                unsafe {
+                    let _ = b2d.Unlock2D();
+                }
+            }
+            let bytes = unsafe {
+                let mut ptr = std::ptr::null_mut();
+                let mut cur_len = 0u32;
+                buf.Lock(&mut ptr, None, Some(&mut cur_len)).ok()?;
+                let v = std::slice::from_raw_parts(ptr, cur_len as usize).to_vec();
+                buf.Unlock().ok()?;
+                v
+            };
+            let stride = mf_stride
+                .map(|s| s.unsigned_abs() as usize)
+                .filter(|&s| s >= sw * 4)
+                .or_else(|| {
+                    (bytes.len() >= sw * 4 * sh && bytes.len() % sh == 0)
+                        .then_some(bytes.len() / sh)
+                })
+                .unwrap_or(sw * 4);
+            (bytes, stride, mf_stride.is_some_and(|s| s < 0))
+        }
     } else {
-        sw * 4
+        let bytes = unsafe {
+            let mut ptr = std::ptr::null_mut();
+            let mut cur_len = 0u32;
+            buf.Lock(&mut ptr, None, Some(&mut cur_len)).ok()?;
+            let v = std::slice::from_raw_parts(ptr, cur_len as usize).to_vec();
+            buf.Unlock().ok()?;
+            v
+        };
+        let stride = mf_stride
+            .map(|s| s.unsigned_abs() as usize)
+            .filter(|&s| s >= sw * 4)
+            .or_else(|| {
+                (bytes.len() >= sw * 4 * sh && bytes.len() % sh == 0).then_some(bytes.len() / sh)
+            })
+            .unwrap_or(sw * 4);
+        (bytes, stride, mf_stride.is_some_and(|s| s < 0))
     };
+
     if raw.len() < row_stride * sh {
         return None;
     }
-    let flip_y = default_stride < 0;
 
-    // HEVC can store 720 visible rows in a 736-row surface. MFVideoArea
-    // contains two 4-byte offsets followed by the visible width and height.
-    // Widths are padded the same way (e.g. 1366 visible in a 1376-wide surface).
+    // HEVC/H.264 can store 1080x1440 visible pixels in a 1088x1440 padded surface.
+    // MFVideoArea contains two 4-byte offsets followed by the visible width and height.
     use windows::Win32::Media::MediaFoundation::{
         MF_MT_GEOMETRIC_APERTURE, MF_MT_MINIMUM_DISPLAY_APERTURE,
     };
-    let native = unsafe {
-        reader.GetNativeMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32, 0)
-    }
-    .ok();
-    let aperture = |key: &GUID| -> Option<(usize, usize)> {
+    let native =
+        unsafe { reader.GetNativeMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32, 0) }.ok();
+    let aperture_on = |mt: &IMFMediaType, key: &GUID| -> Option<(usize, usize)> {
         let mut area = [0u8; 16];
-        unsafe { native.as_ref()?.GetBlob(key, &mut area, None) }.ok()?;
+        unsafe { mt.GetBlob(key, &mut area, None) }.ok()?;
         if area[..8] != [0; 8] {
             return None;
         }
@@ -3957,8 +4242,18 @@ fn extract_video_thumbnail_mf(path: &Path, max_width: usize) -> Option<VideoThum
         let h = u32::from_le_bytes(area[12..].try_into().ok()?) as usize;
         (w > 0 && h > 0 && w <= sw && h <= sh).then_some((w, h))
     };
-    let (visible_w, visible_h) = aperture(&MF_MT_MINIMUM_DISPLAY_APERTURE)
-        .or_else(|| aperture(&MF_MT_GEOMETRIC_APERTURE))
+    let (visible_w, visible_h) = aperture_on(&cur_type, &MF_MT_MINIMUM_DISPLAY_APERTURE)
+        .or_else(|| aperture_on(&cur_type, &MF_MT_GEOMETRIC_APERTURE))
+        .or_else(|| {
+            native
+                .as_ref()
+                .and_then(|n| aperture_on(n, &MF_MT_MINIMUM_DISPLAY_APERTURE))
+        })
+        .or_else(|| {
+            native
+                .as_ref()
+                .and_then(|n| aperture_on(n, &MF_MT_GEOMETRIC_APERTURE))
+        })
         .unwrap_or((sw, sh));
     let (dst_w, dst_h) = thumbnail_dims(visible_w, visible_h, max_width);
     let rgba = resample_bgrx_to_rgba(
@@ -3975,7 +4270,9 @@ fn extract_video_thumbnail_mf(path: &Path, max_width: usize) -> Option<VideoThum
 /// Output size for a `src_w`x`src_h` frame limited to `max_width` (never upscales).
 fn thumbnail_dims(src_w: usize, src_h: usize, max_width: usize) -> (usize, usize) {
     if max_width > 0 && src_w > max_width {
-        let h = ((src_h as f64) * (max_width as f64) / (src_w as f64)).round().max(1.0) as usize;
+        let h = ((src_h as f64) * (max_width as f64) / (src_w as f64))
+            .round()
+            .max(1.0) as usize;
         (max_width, h)
     } else {
         (src_w, src_h)
@@ -4050,7 +4347,12 @@ fn resample_bgrx_to_rgba(
             }
         }
         let out = &mut rgba[dy * dst_w * 4..(dy + 1) * dst_w * 4];
-        for (px, c) in out.as_chunks_mut::<4>().0.iter_mut().zip(acc.as_chunks::<3>().0) {
+        for (px, c) in out
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(acc.as_chunks::<3>().0)
+        {
             for (o, v) in px.iter_mut().zip(c) {
                 *o = (v + 0.5).clamp(0.0, 255.0) as u8;
             }
@@ -4077,14 +4379,42 @@ mod tests {
             [v[w * (h / 2) + w / 2], v[uv], v[uv + 1]]
         };
         let mut worst = 0;
-        for color in [0xffff0000u32, 0xff00ff00, 0xff0000ff, 0xffffffff, 0xff000000, 0xff808080, 0xffc85028] {
+        for color in [
+            0xffff0000u32,
+            0xff00ff00,
+            0xff0000ff,
+            0xffffffff,
+            0xff000000,
+            0xff808080,
+            0xffc85028,
+        ] {
             let pixels = vec![color; w * h];
-            unsafe { c.context.UpdateSubresource(&c.latest_bgra, 0, None, pixels.as_ptr().cast(), c.width * 4, 0) };
-            let Nv12Frame::CpuBuffer(gpu) = conv.convert_desktop(&c, false).unwrap() else { panic!("expected pixels") };
+            unsafe {
+                c.context.UpdateSubresource(
+                    &c.latest_bgra,
+                    0,
+                    None,
+                    pixels.as_ptr().cast(),
+                    c.width * 4,
+                    0,
+                )
+            };
+            let Nv12Frame::CpuBuffer(gpu) = conv.convert_desktop(&c, false).unwrap() else {
+                panic!("expected pixels")
+            };
             let bytes: Vec<u8> = pixels.iter().flat_map(|p| p.to_le_bytes()).collect();
-            let (gpu, cpu) = (center(&gpu), center(&bgra_to_nv12_cpu(&bytes, w * 4, w, h, w, h)));
+            let (gpu, cpu) = (
+                center(&gpu),
+                center(&bgra_to_nv12_cpu(&bytes, w * 4, w, h, w, h)),
+            );
             println!("{color:08x}: graphics card {gpu:?}, processor {cpu:?}");
-            worst = gpu.iter().zip(cpu).map(|(a, b)| a.abs_diff(b)).chain([worst]).max().unwrap();
+            worst = gpu
+                .iter()
+                .zip(cpu)
+                .map(|(a, b)| a.abs_diff(b))
+                .chain([worst])
+                .max()
+                .unwrap();
         }
         assert!(worst <= 2, "colors differ by {worst}");
     }
@@ -4096,7 +4426,9 @@ mod tests {
         let hwnd = unsafe { GetForegroundWindow() };
         assert!(winutil::foreground_window().is_some_and(|w| w.minecraft_java));
         let mut original = RECT::default();
-        unsafe { GetWindowRect(hwnd, &mut original).unwrap(); }
+        unsafe {
+            GetWindowRect(hwnd, &mut original).unwrap();
+        }
         let mut settings = Settings::default();
         settings.clip_mode = "video".into();
         settings.video_format = "av1".into();
@@ -4107,17 +4439,24 @@ mod tests {
         let mut rates = Vec::new();
         for _ in 0..15 {
             std::thread::sleep(Duration::from_secs(1));
-            if unsafe { GetForegroundWindow() } != hwnd { break; }
+            if unsafe { GetForegroundWindow() } != hwnd {
+                break;
+            }
             let current = video.status().fresh_frames;
             rates.push(current - previous);
             previous = current;
         }
         video.stop();
-        println!("fresh frames/s={rates:?}, reconnects={}", video.status().reconnections);
+        println!(
+            "fresh frames/s={rates:?}, reconnects={}",
+            video.status().reconnections
+        );
         assert_eq!(rates.len(), 15, "game lost focus during measurement");
         std::thread::sleep(Duration::from_millis(250));
         let mut restored = RECT::default();
-        unsafe { GetWindowRect(hwnd, &mut restored).unwrap(); }
+        unsafe {
+            GetWindowRect(hwnd, &mut restored).unwrap();
+        }
         assert_eq!(restored, original);
         assert!(rates[2..].iter().all(|n| *n >= 25));
     }
@@ -4128,7 +4467,8 @@ mod tests {
         let _com = com_init_mta();
         let mut capture = DxgiCapturer::new(1)?;
         let mut pattern = Command::new("python")
-            .arg("tools/fullscreen_qa.py").spawn()?;
+            .arg("tools/fullscreen_qa.py")
+            .spawn()?;
         let stop = AtomicBool::new(false);
         let mut losses = 0;
         let mut frames = [0; 16];
@@ -4158,7 +4498,12 @@ mod tests {
     fn paint_desktop(capture: &mut DxgiCapturer, pixels: &[u32]) {
         unsafe {
             capture.context.UpdateSubresource(
-                &capture.latest_bgra, 0, None, pixels.as_ptr().cast(), capture.width * 4, 0,
+                &capture.latest_bgra,
+                0,
+                None,
+                pixels.as_ptr().cast(),
+                capture.width * 4,
+                0,
             );
         }
         capture.desktop_revision += 1;
@@ -4172,15 +4517,27 @@ mod tests {
             desc.Usage = D3D11_USAGE_STAGING;
             desc.BindFlags = 0;
             desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
-            capture.device.CreateTexture2D(&desc, None, Some(&mut staging))?;
+            capture
+                .device
+                .CreateTexture2D(&desc, None, Some(&mut staging))?;
             let staging = staging.unwrap();
             capture.context.CopyResource(&staging, &capture.latest_bgra);
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-            capture.context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+            capture
+                .context
+                .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
             let mut out = Vec::new();
             for y in 0..capture.height as usize {
-                let row = mapped.pData.cast::<u8>().add(y * mapped.RowPitch as usize).cast::<u32>();
-                out.extend(std::slice::from_raw_parts(row, capture.width as usize).iter().map(|p| p & 0xff_ffff));
+                let row = mapped
+                    .pData
+                    .cast::<u8>()
+                    .add(y * mapped.RowPitch as usize)
+                    .cast::<u32>();
+                out.extend(
+                    std::slice::from_raw_parts(row, capture.width as usize)
+                        .iter()
+                        .map(|p| p & 0xff_ffff),
+                );
             }
             capture.context.Unmap(&staging, 0);
             Ok(out)
@@ -4202,8 +4559,13 @@ mod tests {
         let beam = unsafe { LoadCursorW(None, IDC_IBEAM)? };
         let mut count = 0;
         // Each distinct picture converts once, however long it stays on screen.
-        for pointer in [None, Some((arrow, left + 100, top + 100)), Some((arrow, left + 101, top + 100)),
-                        Some((beam, left + 101, top + 100)), None] {
+        for pointer in [
+            None,
+            Some((arrow, left + 100, top + 100)),
+            Some((arrow, left + 101, top + 100)),
+            Some((beam, left + 101, top + 100)),
+            None,
+        ] {
             for _ in 0..120 {
                 converter.convert(&capture, pointer, true)?;
             }
@@ -4232,17 +4594,30 @@ mod tests {
     #[ignore = "requires an interactive Windows desktop and D3D11"]
     fn gpu_cursor_matches_windows_drawing() -> Result<()> {
         use windows::Win32::Graphics::Gdi::*;
-        use windows::Win32::UI::WindowsAndMessaging::{DrawIconEx, GetIconInfo, LoadCursorW, DI_NORMAL, ICONINFO,
-            IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_IBEAM, IDC_SIZEALL, IDC_WAIT};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            DrawIconEx, GetIconInfo, LoadCursorW, DI_NORMAL, ICONINFO, IDC_ARROW, IDC_CROSS,
+            IDC_HAND, IDC_IBEAM, IDC_SIZEALL, IDC_WAIT,
+        };
         let mut capture = DxgiCapturer::new(1)?;
         let (w, h) = (capture.width as i32, capture.height as i32);
         // A colorful backdrop, so blending and inversion are both exercised.
-        let backdrop: Vec<u32> = (0..h).flat_map(|y| (0..w).map(move |x| {
-            ((x * 7 & 255) << 16 | (y * 5 & 255) << 8 | ((x + y) * 3 & 255)) as u32
-        })).collect();
+        let backdrop: Vec<u32> = (0..h)
+            .flat_map(|y| {
+                (0..w).map(move |x| {
+                    ((x * 7 & 255) << 16 | (y * 5 & 255) << 8 | ((x + y) * 3 & 255)) as u32
+                })
+            })
+            .collect();
         paint_desktop(&mut capture, &backdrop);
         let mut overlay = cursor::Overlay::default();
-        for id in [IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_IBEAM, IDC_SIZEALL, IDC_WAIT] {
+        for id in [
+            IDC_ARROW,
+            IDC_CROSS,
+            IDC_HAND,
+            IDC_IBEAM,
+            IDC_SIZEALL,
+            IDC_WAIT,
+        ] {
             let handle = unsafe { LoadCursorW(None, id)? };
             let mut info = ICONINFO::default();
             unsafe {
@@ -4252,31 +4627,67 @@ mod tests {
             }
             for (x, y) in [(300, 200), (0, 0), (w - 1, h - 1), (w - 3, 2), (3, h - 4)] {
                 let expected = unsafe {
-                    let bmi = BITMAPINFO { bmiHeader: BITMAPINFOHEADER {
-                        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h,
-                        biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
+                    let bmi = BITMAPINFO {
+                        bmiHeader: BITMAPINFOHEADER {
+                            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                            biWidth: w,
+                            biHeight: -h,
+                            biPlanes: 1,
+                            biBitCount: 32,
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    };
                     let mut bits = std::ptr::null_mut();
                     let dib = CreateDIBSection(None, &bmi, DIB_RGB_COLORS, &mut bits, None, 0)?;
                     let dc = CreateCompatibleDC(None);
                     let old = SelectObject(dc, dib.into());
                     let len = backdrop.len();
-                    std::slice::from_raw_parts_mut(bits.cast::<u32>(), len).copy_from_slice(&backdrop);
-                    DrawIconEx(dc, x - info.xHotspot as i32, y - info.yHotspot as i32, handle.into(), 0, 0, 0, None, DI_NORMAL)?;
+                    std::slice::from_raw_parts_mut(bits.cast::<u32>(), len)
+                        .copy_from_slice(&backdrop);
+                    DrawIconEx(
+                        dc,
+                        x - info.xHotspot as i32,
+                        y - info.yHotspot as i32,
+                        handle.into(),
+                        0,
+                        0,
+                        0,
+                        None,
+                        DI_NORMAL,
+                    )?;
                     let _ = GdiFlush();
-                    let out: Vec<u32> = std::slice::from_raw_parts(bits.cast::<u32>(), len).iter().map(|p| p & 0xff_ffff).collect();
+                    let out: Vec<u32> = std::slice::from_raw_parts(bits.cast::<u32>(), len)
+                        .iter()
+                        .map(|p| p & 0xff_ffff)
+                        .collect();
                     SelectObject(dc, old);
                     let _ = DeleteDC(dc);
                     let _ = DeleteObject(dib.into());
                     out
                 };
-                let at = overlay.place(&capture, Some((handle, capture.mon_left + x, capture.mon_top + y)))
+                let at = overlay
+                    .place(
+                        &capture,
+                        Some((handle, capture.mon_left + x, capture.mon_top + y)),
+                    )
                     .context("cursor should be visible")?;
                 assert!(overlay.draw(&capture, at));
                 let drawn = read_desktop(&capture)?;
                 overlay.restore(&capture, at);
-                let off = drawn.iter().zip(&expected).map(|(a, b)| {
-                    a.to_le_bytes().iter().zip(b.to_le_bytes()).map(|(a, b)| a.abs_diff(b)).max().unwrap()
-                }).max().unwrap();
+                let off = drawn
+                    .iter()
+                    .zip(&expected)
+                    .map(|(a, b)| {
+                        a.to_le_bytes()
+                            .iter()
+                            .zip(b.to_le_bytes())
+                            .map(|(a, b)| a.abs_diff(b))
+                            .max()
+                            .unwrap()
+                    })
+                    .max()
+                    .unwrap();
                 assert!(off <= 2, "{id:?} at {x},{y} differs by {off}");
                 assert!(expected != backdrop);
                 assert!(read_desktop(&capture)? == backdrop, "cursor left a trail");
@@ -4291,39 +4702,67 @@ mod tests {
     fn restarting_a_busy_encoder_is_safe() -> Result<()> {
         let _com = com_init_mta();
         ensure_mf_started();
-        let secs = std::env::var("CLIP_IT_STRESS_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(20);
+        let secs = std::env::var("CLIP_IT_STRESS_SECS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(20);
         let started = Instant::now();
         let restarts = std::sync::atomic::AtomicUsize::new(0);
         std::thread::scope(|scope| {
-            let workers: Vec<_> = (0..3).map(|worker| {
-                let (started, restarts) = (&started, &restarts);
-                scope.spawn(move || -> Result<Duration> {
-                    let _com = com_init_mta();
-                    let mut device = None;
-                    unsafe {
-                        D3D11CreateDevice(None, windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE, HMODULE::default(),
-                            D3D11_CREATE_DEVICE_VIDEO_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut device), None, None)?;
-                    }
-                    let device = device.unwrap();
-                    let stop = AtomicBool::new(false);
-                    let (mut run, mut slowest) = (worker, Duration::ZERO);
-                    while started.elapsed() < Duration::from_secs(secs) {
-                        let codec = if run % 2 == 0 { VideoCodec::Av1 } else { VideoCodec::H264 };
-                        let mut enc = MfVideoEncoder::new(codec, &device, false, 1280, 720, 30, 4_000_000)?;
-                        assert!(enc.is_hardware);
-                        for i in 0..run % 5 {
-                            // A busy PC can time out here, which is exactly when the app restarts the encoder.
-                            let _ = enc.encode_frame(Nv12Frame::CpuBuffer(vec![90; 1280 * 720 * 3 / 2]), i as f64 / 30., 1. / 30., &stop);
+            let workers: Vec<_> = (0..3)
+                .map(|worker| {
+                    let (started, restarts) = (&started, &restarts);
+                    scope.spawn(move || -> Result<Duration> {
+                        let _com = com_init_mta();
+                        let mut device = None;
+                        unsafe {
+                            D3D11CreateDevice(
+                                None,
+                                windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE,
+                                HMODULE::default(),
+                                D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+                                None,
+                                D3D11_SDK_VERSION,
+                                Some(&mut device),
+                                None,
+                                None,
+                            )?;
                         }
-                        let at = Instant::now();
-                        enc.shutdown();
-                        slowest = slowest.max(at.elapsed());
-                        run += 1;
-                        eprintln!("{} restarts, slowest shutdown {slowest:?}", restarts.fetch_add(1, Ordering::Relaxed) + 1);
-                    }
-                    Ok(slowest)
+                        let device = device.unwrap();
+                        let stop = AtomicBool::new(false);
+                        let (mut run, mut slowest) = (worker, Duration::ZERO);
+                        while started.elapsed() < Duration::from_secs(secs) {
+                            let codec = if run % 2 == 0 {
+                                VideoCodec::Av1
+                            } else {
+                                VideoCodec::H264
+                            };
+                            let mut enc = MfVideoEncoder::new(
+                                codec, &device, false, 1280, 720, 30, 4_000_000,
+                            )?;
+                            assert!(enc.is_hardware);
+                            for i in 0..run % 5 {
+                                // A busy PC can time out here, which is exactly when the app restarts the encoder.
+                                let _ = enc.encode_frame(
+                                    Nv12Frame::CpuBuffer(vec![90; 1280 * 720 * 3 / 2]),
+                                    i as f64 / 30.,
+                                    1. / 30.,
+                                    &stop,
+                                );
+                            }
+                            let at = Instant::now();
+                            enc.shutdown();
+                            slowest = slowest.max(at.elapsed());
+                            run += 1;
+                            eprintln!(
+                                "{} restarts, slowest shutdown {slowest:?}",
+                                restarts.fetch_add(1, Ordering::Relaxed) + 1
+                            );
+                        }
+                        Ok(slowest)
+                    })
                 })
-            }).collect();
+                .collect();
             for worker in workers {
                 worker.join().unwrap()?;
             }
@@ -4339,7 +4778,13 @@ mod tests {
         let mut capture = DxgiCapturer::new(1)?;
         let mut converter = BgraToNv12::new(&capture, 1920, 1080)?;
         let mut encoder = MfVideoEncoder::new(
-            VideoCodec::Av1, &capture.device, true, 1920, 1080, 30, 4_400_000,
+            VideoCodec::Av1,
+            &capture.device,
+            true,
+            1920,
+            1080,
+            30,
+            4_400_000,
         )?;
         assert!(encoder.uses_d3d11_input && converter.uses_gpu_nv12());
         let stop = AtomicBool::new(false);
@@ -4350,7 +4795,12 @@ mod tests {
                 let pixels = vec![color; (capture.width * capture.height) as usize];
                 unsafe {
                     capture.context.UpdateSubresource(
-                        &capture.latest_bgra, 0, None, pixels.as_ptr().cast(), capture.width * 4, 0,
+                        &capture.latest_bgra,
+                        0,
+                        None,
+                        pixels.as_ptr().cast(),
+                        capture.width * 4,
+                        0,
                     );
                 }
                 capture.desktop_revision += 1;
@@ -4419,7 +4869,10 @@ mod tests {
                 let (w, h) = compute_output_size(src_w, src_h, preset);
                 assert_eq!(w % 2, 0, "{src_w}x{src_h} @ {preset} width {w} not even");
                 assert_eq!(h % 2, 0, "{src_w}x{src_h} @ {preset} height {h} not even");
-                assert!(w <= src_w && h <= src_h, "{src_w}x{src_h} @ {preset} upscaled to {w}x{h}");
+                assert!(
+                    w <= src_w && h <= src_h,
+                    "{src_w}x{src_h} @ {preset} upscaled to {w}x{h}"
+                );
                 let ideal_w = (src_w as f64) * (h as f64) / (src_h as f64);
                 assert!(
                     (w as f64 - ideal_w).abs() <= 2.0,
@@ -4454,13 +4907,21 @@ mod tests {
             assert_eq!(taps.len(), dst);
             for t in &taps {
                 let sum: f32 = t.iter().map(|&(_, w)| w).sum();
-                assert!((sum - 1.0).abs() < 1e-4, "{src}->{dst} weights sum to {sum}");
+                assert!(
+                    (sum - 1.0).abs() < 1e-4,
+                    "{src}->{dst} weights sum to {sum}"
+                );
                 assert!(t.iter().all(|&(s, _)| s < src));
             }
         }
     }
 
-    fn bgrx_frame(w: usize, h: usize, stride: usize, px: impl Fn(usize, usize) -> [u8; 3]) -> Vec<u8> {
+    fn bgrx_frame(
+        w: usize,
+        h: usize,
+        stride: usize,
+        px: impl Fn(usize, usize) -> [u8; 3],
+    ) -> Vec<u8> {
         let mut raw = vec![0u8; stride * h];
         for y in 0..h {
             for x in 0..w {
@@ -4476,7 +4937,12 @@ mod tests {
         // 1-px black/white stripes: nearest-neighbour picked only one colour (harsh
         // aliasing); area averaging must blend every source pixel into mid-grey.
         let (w, h) = (8, 4);
-        let raw = bgrx_frame(w, h, w * 4, |x, _| if x % 2 == 0 { [255; 3] } else { [0; 3] });
+        let raw = bgrx_frame(
+            w,
+            h,
+            w * 4,
+            |x, _| if x % 2 == 0 { [255; 3] } else { [0; 3] },
+        );
         let out = resample_bgrx_to_rgba(&raw, w * 4, h, false, w, h, 4, 2);
         assert_eq!(out.len(), 4 * 2 * 4);
         for px in out.chunks_exact(4) {
@@ -4493,7 +4959,10 @@ mod tests {
         let raw = bgrx_frame(w, h, stride, |x, y| [10 + x as u8, 20 + y as u8, 30]);
         // Same size: exact copy with BGR -> RGB and padding rows skipped.
         let out = resample_bgrx_to_rgba(&raw, stride, h, false, w, h, w, h);
-        assert_eq!(out, vec![10, 20, 30, 255, 11, 20, 30, 255, 10, 21, 30, 255, 11, 21, 30, 255]);
+        assert_eq!(
+            out,
+            vec![10, 20, 30, 255, 11, 20, 30, 255, 10, 21, 30, 255, 11, 21, 30, 255]
+        );
         // Bottom-up frames come out upright.
         let flipped = resample_bgrx_to_rgba(&raw, stride, h, true, w, h, w, h);
         assert_eq!(&flipped[..4], &[10, 21, 30, 255]);
@@ -4504,11 +4973,20 @@ mod tests {
     fn resample_ignores_padded_columns_beyond_visible_width() {
         // 6 visible columns stored in an 8-wide surface whose padding is green.
         let (w, h, padded) = (6, 2, 8);
-        let raw = bgrx_frame(padded, h, padded * 4, |x, _| if x < w { [200, 0, 0] } else { [0, 255, 0] });
+        let raw = bgrx_frame(padded, h, padded * 4, |x, _| {
+            if x < w {
+                [200, 0, 0]
+            } else {
+                [0, 255, 0]
+            }
+        });
         for (dw, dh) in [(w, h), (3, 1)] {
             let out = resample_bgrx_to_rgba(&raw, padded * 4, h, false, w, h, dw, dh);
             assert_eq!(out.len(), dw * dh * 4);
-            assert!(out.chunks_exact(4).all(|p| p == [200, 0, 0, 255]), "{dw}x{dh}: {out:?}");
+            assert!(
+                out.chunks_exact(4).all(|p| p == [200, 0, 0, 255]),
+                "{dw}x{dh}: {out:?}"
+            );
         }
     }
 
@@ -4527,7 +5005,7 @@ mod tests {
         let sample = [
             0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1E, // SPS (type 7)
             0, 0, 0, 1, 0x68, 0xCE, 0x38, 0x80, // PPS (type 8)
-            0, 0, 0, 1, 0x65, 0x88, 0x84,       // IDR (type 5)
+            0, 0, 0, 1, 0x65, 0x88, 0x84, // IDR (type 5)
         ];
         let (idr, sp) = parse_annex_b_nals(&sample);
         assert!(idr);
@@ -4546,16 +5024,17 @@ mod tests {
     fn test_parse_hevc_and_av1_and_bitrate_scaling() {
         // HEVC NAL types: VPS=32 (0x40), SPS=33 (0x42), PPS=34 (0x44), IDR_W_RADL=19 (0x26)
         let hevc = [
-            0, 0, 0, 1, 0x40, 0x01, 0xAA,
-            0, 0, 0, 1, 0x42, 0x01, 0xBB,
-            0, 0, 0, 1, 0x44, 0x01, 0xCC,
-            0, 0, 0, 1, 0x26, 0x01, 0xDD,
+            0, 0, 0, 1, 0x40, 0x01, 0xAA, 0, 0, 0, 1, 0x42, 0x01, 0xBB, 0, 0, 0, 1, 0x44, 0x01,
+            0xCC, 0, 0, 0, 1, 0x26, 0x01, 0xDD,
         ];
         let (kf, hdr) = parse_hevc_annex_b_nals(&hevc);
         assert!(kf);
         assert_eq!(
             hdr.unwrap(),
-            vec![0, 0, 0, 1, 0x40, 0x01, 0xAA, 0, 0, 0, 1, 0x42, 0x01, 0xBB, 0, 0, 0, 1, 0x44, 0x01, 0xCC]
+            vec![
+                0, 0, 0, 1, 0x40, 0x01, 0xAA, 0, 0, 0, 1, 0x42, 0x01, 0xBB, 0, 0, 0, 1, 0x44, 0x01,
+                0xCC
+            ]
         );
 
         // AV1 temporal delimiter OBU (type 2, has_size=1, size=0) + sequence header OBU (type 1, has_size=1, size=2)
@@ -4587,8 +5066,12 @@ mod tests {
     #[test]
     #[ignore = "requires live Windows screen capture"]
     fn live_recording_check_recovers_stalled_output() {
-        let settings = Settings { video_fps: 30, video_resolution: "720p".into(),
-            skip_unchanged_frames: true, ..Settings::default() };
+        let settings = Settings {
+            video_fps: 30,
+            video_resolution: "720p".into(),
+            skip_unchanged_frames: true,
+            ..Settings::default()
+        };
         let video = VideoRecorder::new(Instant::now(), &settings);
         video.sync(true, &settings);
         let wait = |condition: &dyn Fn() -> bool| {
@@ -4611,7 +5094,9 @@ mod tests {
         video.check_output(true);
         assert!(wait(&|| video.status().restarts > restarts));
         video.status.lock().simulate_no_output = false;
-        assert!(wait(&|| video.latest_buffered_ts().is_some_and(|t| video.now_secs() - t < 0.5)));
+        assert!(wait(&|| video
+            .latest_buffered_ts()
+            .is_some_and(|t| video.now_secs() - t < 0.5)));
         assert_eq!(video.check_output(true), (false, false, restarts + 1));
         video.stop();
     }
@@ -4620,10 +5105,16 @@ mod tests {
     fn held_frame_snapshot_trims_only_the_saved_tail() {
         let mut rb = VideoRingBuffer::default();
         let gen = rb.start_stream(VideoCodec::Av1, 640, 360, 30, 2_000_000, vec![], vec![]);
-        rb.push(EncodedPacket {
-            pts_secs: 1.0, duration_secs: 0.8, is_keyframe: true,
-            gen, data: vec![1].into(),
-        }, 5.0);
+        rb.push(
+            EncodedPacket {
+                pts_secs: 1.0,
+                duration_secs: 0.8,
+                is_keyframe: true,
+                gen,
+                data: vec![1].into(),
+            },
+            5.0,
+        );
         let (_, saved) = rb.snapshot_window(1.1, 1.4).unwrap();
         assert!((saved[0].duration_secs - 0.4).abs() < 1e-6);
         assert_eq!(rb.buffered_range(1.0..2.0), Some(1.0..1.8));
@@ -4649,42 +5140,81 @@ mod tests {
             .map(|i| 0.25 * (std::f32::consts::TAU * 440.0 * i as f32 / SR as f32).sin())
             .collect();
         for _ in 0..160 {
-            let block = if (3.0..4.0).contains(&audio.now_secs()) { &tone } else { &silence };
+            let block = if (3.0..4.0).contains(&audio.now_secs()) {
+                &tone
+            } else {
+                &silence
+            };
             audio.feed(&mic, block, 1, 15.0, None);
             std::thread::sleep(Duration::from_millis(50));
         }
         let end = audio.now_secs();
         let (_, packets) = video.ring.lock().snapshot_window(0.0, end).unwrap();
-        println!("{} packets at {:.2}s, {} keys, longest hold {:.3}s, encoder {}",
-            packets.len(), end, packets.iter().filter(|p| p.is_keyframe).count(),
-            packets.iter().map(|p| p.duration_secs).fold(0.0, f64::max), video.status().encoder_name);
-        let (path, _) = video.save_clip_window(&audio, &settings, 0.0, end, Some(dir.path()),
-            "test", "Still").unwrap().unwrap();
-        assert!(packets.windows(2).all(|pair| pair[0].pts_secs < pair[1].pts_secs));
+        println!(
+            "{} packets at {:.2}s, {} keys, longest hold {:.3}s, encoder {}",
+            packets.len(),
+            end,
+            packets.iter().filter(|p| p.is_keyframe).count(),
+            packets.iter().map(|p| p.duration_secs).fold(0.0, f64::max),
+            video.status().encoder_name
+        );
+        let (path, _) = video
+            .save_clip_window(
+                &audio,
+                &settings,
+                0.0,
+                end,
+                Some(dir.path()),
+                "test",
+                "Still",
+            )
+            .unwrap()
+            .unwrap();
+        assert!(packets
+            .windows(2)
+            .all(|pair| pair[0].pts_secs < pair[1].pts_secs));
         assert!(video.buffered_seconds(None) > 6.0);
         settings.skip_unchanged_frames = false;
         video.sync(true, &settings);
         std::thread::sleep(Duration::from_secs(1));
-        let (_, resumed) = video.ring.lock().snapshot_window(0.0, audio.now_secs()).unwrap();
+        let (_, resumed) = video
+            .ring
+            .lock()
+            .snapshot_window(0.0, audio.now_secs())
+            .unwrap();
         video.stop();
         assert!(resumed.len() >= packets.len() + 20);
         assert!(packets.iter().any(|p| p.duration_secs > 0.2));
         assert!(extract_video_thumbnail(Path::new(&path), 320).is_some());
         let decoded = std::process::Command::new(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("native/ffmpeg/ffmpeg.exe"))
-            .args(["-v", "error", "-i", &path, "-vn", "-ac", "1", "-ar", "48000",
-                   "-f", "s16le", "pipe:1"])
-            .output().unwrap();
-        assert!(decoded.status.success(), "{}", String::from_utf8_lossy(&decoded.stderr));
-        let mut audible = decoded.stdout.chunks_exact(2).enumerate()
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("native/ffmpeg/ffmpeg.exe"),
+        )
+        .args([
+            "-v", "error", "-i", &path, "-vn", "-ac", "1", "-ar", "48000", "-f", "s16le", "pipe:1",
+        ])
+        .output()
+        .unwrap();
+        assert!(
+            decoded.status.success(),
+            "{}",
+            String::from_utf8_lossy(&decoded.stderr)
+        );
+        let mut audible = decoded
+            .stdout
+            .chunks_exact(2)
+            .enumerate()
             .filter(|(_, b)| i16::from_le_bytes([b[0], b[1]]).unsigned_abs() > 1000)
             .map(|(i, _)| i as f64 / 48000.0 + packets[0].pts_secs);
         let first = audible.next().expect("missing sound during still picture");
         let last = audible.last().unwrap();
         println!("Decoded tone at {first:.3}..{last:.3}s");
         assert!((first - 3.0).abs() < 0.15 && (last - 4.0).abs() < 0.15);
-        assert!(packets.iter().any(|p| p.pts_secs < last && p.pts_secs + p.duration_secs > first
-            && p.duration_secs > 0.2), "expected a held image during the tone");
+        assert!(
+            packets.iter().any(|p| p.pts_secs < last
+                && p.pts_secs + p.duration_secs > first
+                && p.duration_secs > 0.2),
+            "expected a held image during the tone"
+        );
     }
 
     #[test]
@@ -4724,10 +5254,25 @@ mod tests {
     fn stalled_gop_cannot_turn_a_forty_second_clip_into_sixty_five() {
         let mut rb = VideoRingBuffer::default();
         let gen = rb.start_stream(VideoCodec::Av1, 1920, 1080, 30, 4_400_000, vec![], vec![]);
-        for (pts_secs, is_keyframe) in [(0., true), (25., false), (33., false), (35., true),
-            (60., false), (64.9, false), (65., true)] {
-            rb.push(EncodedPacket { pts_secs, duration_secs: 1./30., is_keyframe, gen,
-                data: vec![1].into() }, 90.);
+        for (pts_secs, is_keyframe) in [
+            (0., true),
+            (25., false),
+            (33., false),
+            (35., true),
+            (60., false),
+            (64.9, false),
+            (65., true),
+        ] {
+            rb.push(
+                EncodedPacket {
+                    pts_secs,
+                    duration_secs: 1. / 30.,
+                    is_keyframe,
+                    gen,
+                    data: vec![1].into(),
+                },
+                90.,
+            );
         }
         assert!(rb.snapshot_window(25., 35.).is_none());
         let (_, packets) = rb.snapshot_window(25., 65.).unwrap();
@@ -4771,13 +5316,16 @@ mod tests {
             if second == 370 {
                 ring.retain_since = Some(10.0);
             }
-            ring.push(EncodedPacket {
-                pts_secs: second as f64,
-                duration_secs: 1.0,
-                is_keyframe: true,
-                gen,
-                data: data.clone(),
-            }, cfg.keep_secs as f64 + VIDEO_BUFFER_MARGIN);
+            ring.push(
+                EncodedPacket {
+                    pts_secs: second as f64,
+                    duration_secs: 1.0,
+                    is_keyframe: true,
+                    gen,
+                    data: data.clone(),
+                },
+                cfg.keep_secs as f64 + VIDEO_BUFFER_MARGIN,
+            );
         }
         let (_, packets) = ring.snapshot_window(10.0, 430.0).unwrap();
         assert_eq!(packets.len(), 420);
@@ -4797,23 +5345,33 @@ mod tests {
         for frame in 0..90 {
             let mut pixels = vec![128; 320 * 180 * 3 / 2];
             pixels[..320 * 180].fill(32 + frame);
-            let packets = enc.encode_frame(
-                Nv12Frame::CpuBuffer(pixels),
-                f64::from(frame) / 30.,
-                1. / 30.,
-                &stop,
-            ).unwrap();
+            let packets = enc
+                .encode_frame(
+                    Nv12Frame::CpuBuffer(pixels),
+                    f64::from(frame) / 30.,
+                    1. / 30.,
+                    &stop,
+                )
+                .unwrap();
             for (pts, duration_secs, is_keyframe, bytes, headers) in packets {
                 let packet = EncodedPacket {
-                    pts_secs: pts + 60., duration_secs, is_keyframe, gen: 7, data: bytes.into(),
+                    pts_secs: pts + 60.,
+                    duration_secs,
+                    is_keyframe,
+                    gen: 7,
+                    data: bytes.into(),
                 };
                 if writer.is_none() {
                     if !is_keyframe {
                         continue;
                     }
                     let meta = StreamMeta {
-                        gen: 7, codec: VideoCodec::H264, width: 320, height: 180,
-                        fps: 30, bitrate_bps: 1_500_000,
+                        gen: 7,
+                        codec: VideoCodec::H264,
+                        width: 320,
+                        height: 180,
+                        fps: 30,
+                        bitrate_bps: 1_500_000,
                         sps_pps: headers.unwrap_or_else(|| enc.sps_pps.clone()),
                         user_data: enc.user_data.clone(),
                     };
@@ -4822,7 +5380,12 @@ mod tests {
                 let sink = writer.as_mut().unwrap();
                 if sent == 0 {
                     assert_eq!(sink.video_time(&packet), 0);
-                    assert!(sink.write_video(&EncodedPacket { gen: 8, ..packet.clone() }).is_err());
+                    assert!(sink
+                        .write_video(&EncodedPacket {
+                            gen: 8,
+                            ..packet.clone()
+                        })
+                        .is_err());
                     assert!(sink.write_audio(&[1]).is_err());
                 }
                 sink.write_video(&packet).unwrap();
@@ -4927,7 +5490,11 @@ mod tests {
         assert_eq!(count(&out_mp4, 0.1, 1.), None);
         assert_eq!(count(&out_mp4, 0., 0.99), Some(30));
         let file_meta = fs::metadata(&out_mp4).expect("mp4 file created");
-        assert!(file_meta.len() > 2048, "mp4 size should be > 2KB, got {}", file_meta.len());
+        assert!(
+            file_meta.len() > 2048,
+            "mp4 size should be > 2KB, got {}",
+            file_meta.len()
+        );
 
         let thumb = extract_video_thumbnail(&out_mp4, 160)
             .expect("extract_video_thumbnail should decode a frame from our mp4");
@@ -4969,12 +5536,21 @@ mod tests {
         let (_, packets) = snapshot.expect("encoded packets");
         let span = packets.last().unwrap().pts_secs - packets[0].pts_secs;
         let measured = (packets.len() - 1) as f64 / span;
-        let worst_gap = packets.windows(2)
-            .map(|p| p[1].pts_secs - p[0].pts_secs).fold(0.0, f64::max);
-        println!("Desktop copies: {}, overwritten before use: {}, longest packet gap: {:.2} ms",
-            diag.status.fresh_frames, diag.status.overwritten_frames, worst_gap * 1000.0);
+        let worst_gap = packets
+            .windows(2)
+            .map(|p| p[1].pts_secs - p[0].pts_secs)
+            .fold(0.0, f64::max);
+        println!(
+            "Desktop copies: {}, overwritten before use: {}, longest packet gap: {:.2} ms",
+            diag.status.fresh_frames,
+            diag.status.overwritten_frames,
+            worst_gap * 1000.0
+        );
         assert_eq!(diag.status.overwritten_frames, 0);
-        println!("{}\nTimestamp rate: {measured:.1} fps", diag.status.report(diag.codec).join("\n"));
+        println!(
+            "{}\nTimestamp rate: {measured:.1} fps",
+            diag.status.report(diag.codec).join("\n")
+        );
         assert!((diag.status.output_fps.unwrap() - measured).abs() < measured * 0.1);
     }
 
@@ -5011,24 +5587,48 @@ mod tests {
         let ring = video.ring.lock();
         let (meta, packets) = ring.snapshot_window(now - 40., now).expect("video history");
         drop(ring);
-        println!("{} frames, {:.2}..{:.2}s, encoder: {}, restarts: {}, reconnects: {}",
-            packets.len(), packets[0].pts_secs, packets.last().unwrap().pts_secs,
-            status.encoder_name, status.restarts, status.reconnections);
+        println!(
+            "{} frames, {:.2}..{:.2}s, encoder: {}, restarts: {}, reconnects: {}",
+            packets.len(),
+            packets[0].pts_secs,
+            packets.last().unwrap().pts_secs,
+            status.encoder_name,
+            status.restarts,
+            status.reconnections
+        );
         println!("Fresh frames delivered: {}", status.fresh_frames);
         assert_eq!(meta.codec, VideoCodec::Av1);
         assert!(status.reconnections >= 5);
         assert_eq!(status.restarts, 0);
         assert!(packets[0].pts_secs < 2. && packets.last().unwrap().pts_secs > now - 1.);
         assert!(packets.len() > 1050);
-        let saved = video.save_clip_window(&audio, &settings, now - 40., now,
-            Some(dir.path()), "voice", "TestGame").unwrap().unwrap();
+        let saved = video
+            .save_clip_window(
+                &audio,
+                &settings,
+                now - 40.,
+                now,
+                Some(dir.path()),
+                "voice",
+                "TestGame",
+            )
+            .unwrap()
+            .unwrap();
         assert!(saved.1 >= 39);
-        let result = Command::new(Path::new(env!("CARGO_MANIFEST_DIR")).join("native/ffmpeg/ffmpeg.exe"))
-            .creation_flags(0x08000000)
-            .args(["-hide_banner", "-xerror", "-i", &saved.0, "-f", "null", "-"])
-            .output().unwrap();
+        let result =
+            Command::new(Path::new(env!("CARGO_MANIFEST_DIR")).join("native/ffmpeg/ffmpeg.exe"))
+                .creation_flags(0x08000000)
+                .args(["-hide_banner", "-xerror", "-i", &saved.0, "-f", "null", "-"])
+                .output()
+                .unwrap();
         let report = String::from_utf8_lossy(&result.stderr);
-        println!("{}", report.lines().find(|line| line.contains("Duration:")).unwrap_or_default());
+        println!(
+            "{}",
+            report
+                .lines()
+                .find(|line| line.contains("Duration:"))
+                .unwrap_or_default()
+        );
         assert!(result.status.success(), "{report}");
     }
 
@@ -5066,12 +5666,24 @@ mod tests {
             video.buffered_seconds(None),
             st.error
         );
-        assert!(st.active, "expected active screen capture, err={:?}", st.error);
+        assert!(
+            st.active,
+            "expected active screen capture, err={:?}",
+            st.error
+        );
         assert!(video.buffered_seconds(None) > 0.5);
 
         let now = audio.now_secs();
         let saved = video
-            .save_clip_window(&audio, &settings, (now - 2.0).max(0.0), now, Some(dir.path()), "laughter", "TestGame")
+            .save_clip_window(
+                &audio,
+                &settings,
+                (now - 2.0).max(0.0),
+                now,
+                Some(dir.path()),
+                "laughter",
+                "TestGame",
+            )
             .expect("save_clip_window should succeed")
             .expect("should produce mp4 path");
         println!("Saved live clip: {} ({} s)", saved.0, saved.1);
@@ -5097,8 +5709,12 @@ mod tests {
         use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
         fn cpu_secs() -> f64 {
             let (mut c, mut e, mut k, mut u) = Default::default();
-            unsafe { GetProcessTimes(GetCurrentProcess(), &mut c, &mut e, &mut k, &mut u).unwrap() };
-            let t = |f: FILETIME| ((f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64) as f64 / 1e7;
+            unsafe {
+                GetProcessTimes(GetCurrentProcess(), &mut c, &mut e, &mut k, &mut u).unwrap()
+            };
+            let t = |f: FILETIME| {
+                ((f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64) as f64 / 1e7
+            };
             t(k) + t(u)
         }
         let hz = winutil::monitor_refresh_hz(1);
@@ -5118,9 +5734,17 @@ mod tests {
             std::thread::sleep(Duration::from_secs(3));
             let cpu = (cpu_secs() - cpu0) / wall0.elapsed().as_secs_f64() / cores * 100.0;
             let st = video.status();
-            assert!(st.active, "{want} fps: capture inactive, err={:?}", st.error);
+            assert!(
+                st.active,
+                "{want} fps: capture inactive, err={:?}",
+                st.error
+            );
             let now = audio.now_secs();
-            let (_, packets) = video.ring.lock().snapshot_window(now - 3.0, now).expect("packets");
+            let (_, packets) = video
+                .ring
+                .lock()
+                .snapshot_window(now - 3.0, now)
+                .expect("packets");
             let span = packets.last().unwrap().pts_secs - packets[0].pts_secs;
             let measured = (packets.len() - 1) as f64 / span;
             let expected = config::capture_fps(want, hz);
@@ -5135,21 +5759,43 @@ mod tests {
             );
             let dir = tempdir().unwrap();
             let (path, _) = video
-                .save_clip_window(&audio, &settings, now - 3.0, now, Some(dir.path()), "laughter", "Test")
+                .save_clip_window(
+                    &audio,
+                    &settings,
+                    now - 3.0,
+                    now,
+                    Some(dir.path()),
+                    "laughter",
+                    "Test",
+                )
                 .expect("save")
                 .expect("mp4");
             let ffmpeg = Path::new(env!("CARGO_MANIFEST_DIR")).join("native/ffmpeg/ffmpeg.exe");
             if ffmpeg.is_file() {
-                let out = std::process::Command::new(ffmpeg).args(["-hide_banner", "-i", &path]).output().unwrap();
+                let out = std::process::Command::new(ffmpeg)
+                    .args(["-hide_banner", "-i", &path])
+                    .output()
+                    .unwrap();
                 let info = String::from_utf8_lossy(&out.stderr);
-                let stream = info.lines().find(|l| l.contains("Video:")).unwrap_or_default().trim().to_string();
+                let stream = info
+                    .lines()
+                    .find(|l| l.contains("Video:"))
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string();
                 let file_fps: f64 = stream
                     .split(", ")
                     .find_map(|part| part.strip_suffix(" fps"))
                     .and_then(|n| n.parse().ok())
                     .unwrap_or(0.0);
-                println!("  saved MP4 plays at {file_fps} fps ({} bytes)", fs::metadata(&path).unwrap().len());
-                assert!((file_fps - expected as f64).abs() < expected as f64 * 0.05, "{stream}");
+                println!(
+                    "  saved MP4 plays at {file_fps} fps ({} bytes)",
+                    fs::metadata(&path).unwrap().len()
+                );
+                assert!(
+                    (file_fps - expected as f64).abs() < expected as f64 * 0.05,
+                    "{stream}"
+                );
             }
             video.stop();
         }
@@ -5161,14 +5807,32 @@ mod tests {
         ring.manual_since = Some(2.0);
         ring.retain_since = Some(0.0);
         for t in 0..30 {
-            if t == 10 { ring.retain_since = None; }
-            ring.push(EncodedPacket { gen: 1, pts_secs: t as f64, duration_secs: 1.0,
-                is_keyframe: true, data: vec![0; 64].into() }, 5.0);
+            if t == 10 {
+                ring.retain_since = None;
+            }
+            ring.push(
+                EncodedPacket {
+                    gen: 1,
+                    pts_secs: t as f64,
+                    duration_secs: 1.0,
+                    is_keyframe: true,
+                    data: vec![0; 64].into(),
+                },
+                5.0,
+            );
         }
         assert_eq!(ring.head_seq, 2);
         ring.manual_since = None;
-        ring.push(EncodedPacket { gen: 1, pts_secs: 30.0, duration_secs: 1.0,
-            is_keyframe: true, data: vec![0; 64].into() }, 5.0);
+        ring.push(
+            EncodedPacket {
+                gen: 1,
+                pts_secs: 30.0,
+                duration_secs: 1.0,
+                is_keyframe: true,
+                data: vec![0; 64].into(),
+            },
+            5.0,
+        );
         assert_eq!(ring.head_seq, 25);
     }
 
@@ -5181,7 +5845,10 @@ mod tests {
         s.clip_delay = 15.0;
         s.max_wait = 120.0;
         let cfg = VideoCaptureConfig::from_settings(&s);
-        assert_eq!(cfg.keep_secs, 60, "idle capture should not reserve the wait time");
+        assert_eq!(
+            cfg.keep_secs, 60,
+            "idle capture should not reserve the wait time"
+        );
         s.audio_clip_forward = 60;
         s.max_wait = 0.0;
         assert_eq!(VideoCaptureConfig::from_settings(&s).keep_secs, 60);
@@ -5346,7 +6013,9 @@ mod tests {
         assert!(is_capture_denied(E_ACCESSDENIED));
         assert!(is_capture_denied(DXGI_ERROR_ACCESS_DENIED));
         // Unsupported means the display mode or GPU, not an app blocking capture.
-        assert!(!is_capture_denied(windows::Win32::Graphics::Dxgi::DXGI_ERROR_UNSUPPORTED));
+        assert!(!is_capture_denied(
+            windows::Win32::Graphics::Dxgi::DXGI_ERROR_UNSUPPORTED
+        ));
         assert!(!is_capture_denied(DXGI_ERROR_ACCESS_LOST));
         assert!(!is_capture_denied(DXGI_ERROR_INVALID_CALL));
 
@@ -5371,5 +6040,80 @@ mod tests {
         let (stopped, unhealthy, _) = recorder.check_output(true);
         assert!(!stopped);
         assert!(!unhealthy);
+    }
+
+    #[test]
+    fn mf_thumbnail_handles_non_16_aligned_portrait_widths_without_skew() {
+        let ffmpeg = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("native")
+            .join("ffmpeg")
+            .join("ffmpeg.exe");
+        assert!(ffmpeg.is_file(), "bundled slim ffmpeg missing");
+
+        // 270x480 is a 9:16 portrait clip whose width (270) is NOT divisible by 16 (270 % 16 == 14),
+        // triggering Media Foundation's 272/288 padded surface stride on decode.
+        // Paint left half bright red and right half bright blue so any row-stride skew shows up immediately.
+        let tmp = tempfile::tempdir().unwrap();
+        let mp4 = tmp.path().join("portrait_270x480.mp4");
+        let status = Command::new(&ffmpeg)
+            .creation_flags(0x08000000)
+            .args([
+                "-nostdin",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=270x480:rate=10:duration=1",
+                "-vf",
+                "drawbox=x=0:y=0:w=135:h=480:color=0xff0000:t=fill,drawbox=x=135:y=0:w=135:h=480:color=0x0000ff:t=fill",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-pix_fmt",
+                "yuv420p",
+            ])
+            .arg(&mp4)
+            .status()
+            .expect("building 270x480 portrait mp4 with slim ffmpeg");
+        assert!(
+            status.success() && mp4.is_file(),
+            "portrait mp4 build failed"
+        );
+
+        let thumb = extract_video_thumbnail_mf(&mp4, 480)
+            .expect("Media Foundation thumbnail decode failed");
+        assert_eq!(
+            thumb.width, 270,
+            "visible width should match 270, not padded surface"
+        );
+        assert_eq!(thumb.height, 480);
+
+        // Verify left quarter is strongly red and right quarter is strongly blue at top, middle, and bottom.
+        for y in [20usize, 240, 460] {
+            let left_off = (y * thumb.width + 60) * 4;
+            let (lr, lg, lb) = (
+                thumb.rgba[left_off],
+                thumb.rgba[left_off + 1],
+                thumb.rgba[left_off + 2],
+            );
+            assert!(
+                lr > 180 && lb < 80 && lg < 80,
+                "row {y} left pixel skewed/wrong color: ({lr}, {lg}, {lb})"
+            );
+            let right_off = (y * thumb.width + 210) * 4;
+            let (rr, rg, rb) = (
+                thumb.rgba[right_off],
+                thumb.rgba[right_off + 1],
+                thumb.rgba[right_off + 2],
+            );
+            assert!(
+                rb > 180 && rr < 80 && rg < 80,
+                "row {y} right pixel skewed/wrong color: ({rr}, {rg}, {rb})"
+            );
+        }
     }
 }

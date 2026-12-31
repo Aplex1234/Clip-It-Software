@@ -9,47 +9,288 @@ use eframe::egui::{
 // ---------- Color Palette ----------
 
 thread_local! { static LIGHT: std::cell::Cell<bool> = const {std::cell::Cell::new(false)}; }
-pub fn set_light(value:bool) { LIGHT.set(value); }
-pub fn light()->bool { LIGHT.get() }
+pub fn set_light(value: bool) {
+    LIGHT.set(value);
+}
+pub fn light() -> bool {
+    LIGHT.get()
+}
 
 /// Labs: the new look. Chosen once at startup, so only one look's fonts and pictures are loaded.
 static FRESH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-pub fn set_fresh(on: bool) { FRESH.store(on, std::sync::atomic::Ordering::Relaxed); }
+pub fn set_fresh(on: bool) {
+    FRESH.store(on, std::sync::atomic::Ordering::Relaxed);
+}
 pub fn fresh() -> bool {
     // The interface tests run in either look.
-    if cfg!(test) { return std::env::var_os("CLIP_IT_NEW_LOOK").is_some(); }
+    if cfg!(test) {
+        return std::env::var_os("CLIP_IT_NEW_LOOK").is_some();
+    }
     FRESH.load(std::sync::atomic::Ordering::Relaxed)
 }
 /// Pick between the new look and the standard one.
-pub fn look<T>(new: T, standard: T) -> T { if fresh() { new } else { standard } }
-pub fn tone(dark:Color32,day:Color32)->Color32 { if light(){day}else{dark} }
+pub fn look<T>(new: T, standard: T) -> T {
+    if fresh() {
+        new
+    } else {
+        standard
+    }
+}
+pub fn tone(dark: Color32, day: Color32) -> Color32 {
+    if light() {
+        day
+    } else {
+        dark
+    }
+}
 
-pub fn col_bg() -> Color32 { look(tone(Color32::from_rgb(0x0E, 0x0C, 0x11), Color32::from_rgb(0xFC, 0xF8, 0xF4)), tone(Color32::from_rgb(0x0D, 0x0D, 0x10), Color32::from_rgb(250,250,250))) }
-pub fn col_side() -> Color32 { look(tone(Color32::from_rgb(0x15, 0x12, 0x1A), Color32::from_rgb(0xF6, 0xEE, 0xE7)), tone(Color32::from_rgb(0x17, 0x18, 0x1C), Color32::from_rgb(240,241,243))) }
-pub fn col_card() -> Color32 { look(tone(Color32::from_rgb(0x17, 0x14, 0x1B), Color32::from_rgb(0xFF, 0xFF, 0xFF)), tone(Color32::from_rgb(0x15, 0x15, 0x19), Color32::from_rgb(255,255,255))) }
-pub fn col_raise() -> Color32 { look(tone(Color32::from_rgb(0x20, 0x1C, 0x24), Color32::from_rgb(0xF7, 0xF0, 0xEA)), tone(Color32::from_rgb(0x1C, 0x1C, 0x22), Color32::from_rgb(240,241,244))) }
-pub fn col_hover() -> Color32 { look(tone(Color32::from_rgb(0x2B, 0x25, 0x2E), Color32::from_rgb(0xF0, 0xE6, 0xDE)), tone(Color32::from_rgb(0x25, 0x25, 0x2C), Color32::from_rgb(229,231,237))) }
-pub fn col_sub_bg() -> Color32 { look(tone(Color32::from_rgb(0x13, 0x10, 0x16), Color32::from_rgb(0xFA, 0xF4, 0xEF)), tone(Color32::from_rgb(0x11, 0x11, 0x15), Color32::from_rgb(245,246,248))) }
-pub fn col_line() -> Color32 { look(tone(Color32::from_rgb(0x2A, 0x25, 0x2D), Color32::from_rgb(0xEA, 0xDF, 0xD6)), tone(Color32::from_rgb(0x26, 0x26, 0x2E), Color32::from_rgb(222,223,228))) }
-pub fn col_line2() -> Color32 { look(tone(Color32::from_rgb(0x39, 0x31, 0x39), Color32::from_rgb(0xDB, 0xCE, 0xC3)), tone(Color32::from_rgb(0x31, 0x31, 0x3A), Color32::from_rgb(205,208,215))) }
-pub fn col_line3() -> Color32 { look(tone(Color32::from_rgb(0x4C, 0x41, 0x4A), Color32::from_rgb(0xB8, 0xA8, 0x9D)), tone(Color32::from_rgb(0x30, 0x30, 0x3A), Color32::from_rgb(166,171,181))) }
-pub fn col_t1() -> Color32 { look(tone(Color32::from_rgb(0xFF, 0xFA, 0xF3), Color32::from_rgb(0x24, 0x1C, 0x1B)), tone(Color32::from_rgb(0xF3, 0xF3, 0xF5), Color32::from_rgb(30,32,38))) }
-pub fn col_t2() -> Color32 { look(tone(Color32::from_rgb(0xBD, 0xB4, 0xB4), Color32::from_rgb(0x56, 0x4B, 0x48)), tone(Color32::from_rgb(0xA3, 0xA3, 0xAD), Color32::from_rgb(73,78,89))) }
-pub fn col_t3() -> Color32 { look(tone(Color32::from_rgb(0xA0, 0x96, 0x9A), Color32::from_rgb(0x70, 0x62, 0x5D)), tone(Color32::from_rgb(0x94, 0x94, 0xA2), Color32::from_rgb(98,104,117))) }
-pub fn col_t4() -> Color32 { look(tone(Color32::from_rgb(0x57, 0x4D, 0x55), Color32::from_rgb(0x9A, 0x8B, 0x84)), tone(Color32::from_rgb(0x4A, 0x4A, 0x53), Color32::from_rgb(136,142,153))) }
-pub fn col_acc() -> Color32 { look(tone(Color32::from_rgb(0xFB, 0xB5, 0x84), Color32::from_rgb(0xBD, 0x52, 0x28)), tone(Color32::from_rgb(0xE8, 0xA2, 0x7C), Color32::from_rgb(189,82,40))) }
-pub fn col_acc2() -> Color32 { look(tone(Color32::from_rgb(0xFF, 0xC7, 0x9F), Color32::from_rgb(0xA7, 0x41, 0x1B)), tone(Color32::from_rgb(0xF2, 0xBC, 0x9C), Color32::from_rgb(167,65,27))) }
-pub fn col_acc_dim() -> Color32 { look(tone(Color32::from_rgb(0x36, 0x23, 0x1A), Color32::from_rgb(251,231,218)), tone(Color32::from_rgba_premultiplied(36, 25, 19, 255), Color32::from_rgb(251,231,218))) }
-pub fn col_acc_line() -> Color32 { look(tone(Color32::from_rgb(0x7A, 0x4F, 0x37), Color32::from_rgb(0xE3, 0xAD, 0x8C)), tone(Color32::from_rgb(0x5A, 0x40, 0x32), Color32::from_rgb(227,173,140))) }
-pub fn col_warn() -> Color32 { tone(Color32::from_rgb(0xE4, 0xB0, 0x62), Color32::from_rgb(145,81,14)) }
-pub fn col_warn_bg() -> Color32 { tone(Color32::from_rgb(0x19, 0x15, 0x0E), Color32::from_rgb(255,243,219)) }
-pub fn col_danger() -> Color32 { tone(Color32::from_rgb(0xE5, 0x8E, 0x8E), Color32::from_rgb(174,41,52)) }
-pub fn col_danger_line() -> Color32 { tone(Color32::from_rgb(0x54, 0x35, 0x37), Color32::from_rgb(234,185,188)) }
-pub fn col_bar_idle() -> Color32 { tone(Color32::from_rgb(0x3E, 0x3E, 0x48), Color32::from_rgb(168,173,183)) }
-pub fn col_bar_subtle() -> Color32 { tone(Color32::from_rgb(0x2A, 0x2A, 0x32), Color32::from_rgb(222,223,229)) }
+pub fn col_bg() -> Color32 {
+    look(
+        tone(
+            Color32::from_rgb(0x0E, 0x0C, 0x11),
+            Color32::from_rgb(0xFC, 0xF8, 0xF4),
+        ),
+        tone(
+            Color32::from_rgb(0x0D, 0x0D, 0x10),
+            Color32::from_rgb(250, 250, 250),
+        ),
+    )
+}
+pub fn col_side() -> Color32 {
+    look(
+        tone(
+            Color32::from_rgb(0x15, 0x12, 0x1A),
+            Color32::from_rgb(0xF6, 0xEE, 0xE7),
+        ),
+        tone(
+            Color32::from_rgb(0x17, 0x18, 0x1C),
+            Color32::from_rgb(240, 241, 243),
+        ),
+    )
+}
+pub fn col_card() -> Color32 {
+    look(
+        tone(
+            Color32::from_rgb(0x17, 0x14, 0x1B),
+            Color32::from_rgb(0xFF, 0xFF, 0xFF),
+        ),
+        tone(
+            Color32::from_rgb(0x15, 0x15, 0x19),
+            Color32::from_rgb(255, 255, 255),
+        ),
+    )
+}
+pub fn col_raise() -> Color32 {
+    look(
+        tone(
+            Color32::from_rgb(0x20, 0x1C, 0x24),
+            Color32::from_rgb(0xF7, 0xF0, 0xEA),
+        ),
+        tone(
+            Color32::from_rgb(0x1C, 0x1C, 0x22),
+            Color32::from_rgb(240, 241, 244),
+        ),
+    )
+}
+pub fn col_hover() -> Color32 {
+    look(
+        tone(
+            Color32::from_rgb(0x2B, 0x25, 0x2E),
+            Color32::from_rgb(0xF0, 0xE6, 0xDE),
+        ),
+        tone(
+            Color32::from_rgb(0x25, 0x25, 0x2C),
+            Color32::from_rgb(229, 231, 237),
+        ),
+    )
+}
+pub fn col_sub_bg() -> Color32 {
+    look(
+        tone(
+            Color32::from_rgb(0x13, 0x10, 0x16),
+            Color32::from_rgb(0xFA, 0xF4, 0xEF),
+        ),
+        tone(
+            Color32::from_rgb(0x11, 0x11, 0x15),
+            Color32::from_rgb(245, 246, 248),
+        ),
+    )
+}
+pub fn col_line() -> Color32 {
+    look(
+        tone(
+            Color32::from_rgb(0x2A, 0x25, 0x2D),
+            Color32::from_rgb(0xEA, 0xDF, 0xD6),
+        ),
+        tone(
+            Color32::from_rgb(0x26, 0x26, 0x2E),
+            Color32::from_rgb(222, 223, 228),
+        ),
+    )
+}
+pub fn col_line2() -> Color32 {
+    look(
+        tone(
+            Color32::from_rgb(0x39, 0x31, 0x39),
+            Color32::from_rgb(0xDB, 0xCE, 0xC3),
+        ),
+        tone(
+            Color32::from_rgb(0x31, 0x31, 0x3A),
+            Color32::from_rgb(205, 208, 215),
+        ),
+    )
+}
+pub fn col_line3() -> Color32 {
+    look(
+        tone(
+            Color32::from_rgb(0x4C, 0x41, 0x4A),
+            Color32::from_rgb(0xB8, 0xA8, 0x9D),
+        ),
+        tone(
+            Color32::from_rgb(0x30, 0x30, 0x3A),
+            Color32::from_rgb(166, 171, 181),
+        ),
+    )
+}
+pub fn col_t1() -> Color32 {
+    look(
+        tone(
+            Color32::from_rgb(0xFF, 0xFA, 0xF3),
+            Color32::from_rgb(0x24, 0x1C, 0x1B),
+        ),
+        tone(
+            Color32::from_rgb(0xF3, 0xF3, 0xF5),
+            Color32::from_rgb(30, 32, 38),
+        ),
+    )
+}
+pub fn col_t2() -> Color32 {
+    look(
+        tone(
+            Color32::from_rgb(0xBD, 0xB4, 0xB4),
+            Color32::from_rgb(0x56, 0x4B, 0x48),
+        ),
+        tone(
+            Color32::from_rgb(0xA3, 0xA3, 0xAD),
+            Color32::from_rgb(73, 78, 89),
+        ),
+    )
+}
+pub fn col_t3() -> Color32 {
+    look(
+        tone(
+            Color32::from_rgb(0xA0, 0x96, 0x9A),
+            Color32::from_rgb(0x70, 0x62, 0x5D),
+        ),
+        tone(
+            Color32::from_rgb(0x94, 0x94, 0xA2),
+            Color32::from_rgb(98, 104, 117),
+        ),
+    )
+}
+pub fn col_t4() -> Color32 {
+    look(
+        tone(
+            Color32::from_rgb(0x57, 0x4D, 0x55),
+            Color32::from_rgb(0x9A, 0x8B, 0x84),
+        ),
+        tone(
+            Color32::from_rgb(0x4A, 0x4A, 0x53),
+            Color32::from_rgb(136, 142, 153),
+        ),
+    )
+}
+pub fn col_acc() -> Color32 {
+    look(
+        tone(
+            Color32::from_rgb(0xFB, 0xB5, 0x84),
+            Color32::from_rgb(0xBD, 0x52, 0x28),
+        ),
+        tone(
+            Color32::from_rgb(0xE8, 0xA2, 0x7C),
+            Color32::from_rgb(189, 82, 40),
+        ),
+    )
+}
+pub fn col_acc2() -> Color32 {
+    look(
+        tone(
+            Color32::from_rgb(0xFF, 0xC7, 0x9F),
+            Color32::from_rgb(0xA7, 0x41, 0x1B),
+        ),
+        tone(
+            Color32::from_rgb(0xF2, 0xBC, 0x9C),
+            Color32::from_rgb(167, 65, 27),
+        ),
+    )
+}
+pub fn col_acc_dim() -> Color32 {
+    look(
+        tone(
+            Color32::from_rgb(0x36, 0x23, 0x1A),
+            Color32::from_rgb(251, 231, 218),
+        ),
+        tone(
+            Color32::from_rgba_premultiplied(36, 25, 19, 255),
+            Color32::from_rgb(251, 231, 218),
+        ),
+    )
+}
+pub fn col_acc_line() -> Color32 {
+    look(
+        tone(
+            Color32::from_rgb(0x7A, 0x4F, 0x37),
+            Color32::from_rgb(0xE3, 0xAD, 0x8C),
+        ),
+        tone(
+            Color32::from_rgb(0x5A, 0x40, 0x32),
+            Color32::from_rgb(227, 173, 140),
+        ),
+    )
+}
+pub fn col_warn() -> Color32 {
+    tone(
+        Color32::from_rgb(0xE4, 0xB0, 0x62),
+        Color32::from_rgb(145, 81, 14),
+    )
+}
+pub fn col_warn_bg() -> Color32 {
+    tone(
+        Color32::from_rgb(0x19, 0x15, 0x0E),
+        Color32::from_rgb(255, 243, 219),
+    )
+}
+pub fn col_danger() -> Color32 {
+    tone(
+        Color32::from_rgb(0xE5, 0x8E, 0x8E),
+        Color32::from_rgb(174, 41, 52),
+    )
+}
+pub fn col_danger_line() -> Color32 {
+    tone(
+        Color32::from_rgb(0x54, 0x35, 0x37),
+        Color32::from_rgb(234, 185, 188),
+    )
+}
+pub fn col_bar_idle() -> Color32 {
+    tone(
+        Color32::from_rgb(0x3E, 0x3E, 0x48),
+        Color32::from_rgb(168, 173, 183),
+    )
+}
+pub fn col_bar_subtle() -> Color32 {
+    tone(
+        Color32::from_rgb(0x2A, 0x2A, 0x32),
+        Color32::from_rgb(222, 223, 229),
+    )
+}
 
-pub fn radius_card() -> u8 { look(16, 12) }
-pub fn radius_sm() -> u8 { look(10, 8) }
+pub fn radius_card() -> u8 {
+    look(16, 12)
+}
+pub fn radius_sm() -> u8 {
+    look(10, 8)
+}
 
 /// Install native Windows sans/mono fonts (with safe fallback) and apply sleek black visuals.
 pub fn apply_theme(ctx: &egui::Context) {
@@ -71,7 +312,11 @@ pub fn apply_theme(ctx: &egui::Context) {
     style.spacing.scroll.foreground_color = !fresh();
     style.spacing.scroll.bar_inner_margin = 10.0;
 
-    let mut v = if light(){egui::Visuals::light()}else{egui::Visuals::dark()};
+    let mut v = if light() {
+        egui::Visuals::light()
+    } else {
+        egui::Visuals::dark()
+    };
     v.dark_mode = !light();
     v.panel_fill = col_bg();
     v.window_fill = col_card();
@@ -142,9 +387,7 @@ fn install_fonts(ctx: &egui::Context) {
     ];
     for path in sans_candidates {
         if let Some(face) = windows_font(path) {
-            fonts
-                .font_data
-                .insert("win_sans".to_owned(), face.into());
+            fonts.font_data.insert("win_sans".to_owned(), face.into());
             fonts
                 .families
                 .entry(FontFamily::Proportional)
@@ -157,19 +400,34 @@ fn install_fonts(ctx: &egui::Context) {
     if !fresh() {
         if let Some(face) = windows_font(r"C:\Windows\Fonts\seguisb.ttf") {
             fonts.font_data.insert("win_semibold".into(), face.into());
-            fonts.families.insert(FontFamily::Name("sidebar".into()), vec!["win_semibold".into()]);
+            fonts.families.insert(
+                FontFamily::Name("sidebar".into()),
+                vec!["win_semibold".into()],
+            );
         }
     }
 
     for (family, name, bytes) in [
-        ("brand", "manrope_bold", include_bytes!("../../assets/onboarding/Manrope-ExtraBold.ttf").as_slice()),
-        ("brand_semibold", "manrope_semibold", include_bytes!("../../assets/onboarding/Manrope-SemiBold.ttf").as_slice()),
+        (
+            "brand",
+            "manrope_bold",
+            include_bytes!("../../assets/onboarding/Manrope-ExtraBold.ttf").as_slice(),
+        ),
+        (
+            "brand_semibold",
+            "manrope_semibold",
+            include_bytes!("../../assets/onboarding/Manrope-SemiBold.ttf").as_slice(),
+        ),
     ] {
-        fonts.font_data.insert(name.into(), FontData::from_static(bytes).into());
+        fonts
+            .font_data
+            .insert(name.into(), FontData::from_static(bytes).into());
         // The brand font only has English letters. Windows fills in the rest.
         let mut faces = vec![name.to_owned()];
         faces.extend(fonts.families[&FontFamily::Proportional].iter().cloned());
-        fonts.families.insert(FontFamily::Name(family.into()), faces);
+        fonts
+            .families
+            .insert(FontFamily::Name(family.into()), faces);
     }
 
     let mono_candidates = [
@@ -179,9 +437,7 @@ fn install_fonts(ctx: &egui::Context) {
     ];
     for path in mono_candidates {
         if let Some(face) = windows_font(path) {
-            fonts
-                .font_data
-                .insert("win_mono".to_owned(), face.into());
+            fonts.font_data.insert("win_mono".to_owned(), face.into());
             fonts
                 .families
                 .entry(FontFamily::Monospace)
@@ -216,14 +472,27 @@ pub fn heading_font(ctx: &egui::Context, size: f32) -> FontId {
 }
 
 /// A title in a window or on a page. Each look has its own size.
-pub fn title(ctx: &egui::Context, text: impl Into<String>, new_size: f32, size: f32) -> egui::RichText {
+pub fn title(
+    ctx: &egui::Context,
+    text: impl Into<String>,
+    new_size: f32,
+    size: f32,
+) -> egui::RichText {
     let text = egui::RichText::new(text).color(col_t1());
-    if fresh() { text.font(heading_font(ctx, new_size)) } else { text.size(size).strong() }
+    if fresh() {
+        text.font(heading_font(ctx, new_size))
+    } else {
+        text.size(size).strong()
+    }
 }
 
 /// Scout, drawn at the sidebar's scale so the cutouts stay sharp at any DPI.
 pub fn paint_brand_logo(painter: &egui::Painter, rect: Rect) {
-    let ink = if crate::core::version::PREVIEW { Color32::from_rgb(80, 153, 255) } else { col_acc2() };
+    let ink = if crate::core::version::PREVIEW {
+        Color32::from_rgb(80, 153, 255)
+    } else {
+        col_acc2()
+    };
     let scale = rect.width().min(rect.height()) / 100.0;
     let p = |x: f32, y: f32| rect.center() + Vec2::new(x - 50.0, y - 50.0) * scale;
     let radius = |r: f32| CornerRadius::same((r * scale).round() as u8);
@@ -253,7 +522,12 @@ pub fn paint_brand_logo(painter: &egui::Painter, rect: Rect) {
 
 /// The shadow under anything that floats over the app.
 pub fn float_shadow() -> egui::Shadow {
-    egui::Shadow { offset: [0, 18], blur: 60, spread: 4, color: Color32::from_black_alpha(if light() { 50 } else { 150 }) }
+    egui::Shadow {
+        offset: [0, 18],
+        blur: 60,
+        spread: 4,
+        color: Color32::from_black_alpha(if light() { 50 } else { 150 }),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -354,24 +628,49 @@ pub fn paint_icon_rotated(
     match icon {
         Icon::Pen => {
             painter.add(egui::Shape::closed_line(
-                vec![p(4., 20.), p(5., 15.), p(16.5, 3.5), p(20.5, 7.5), p(9., 19.)], st));
+                vec![
+                    p(4., 20.),
+                    p(5., 15.),
+                    p(16.5, 3.5),
+                    p(20.5, 7.5),
+                    p(9., 19.),
+                ],
+                st,
+            ));
             painter.line_segment([p(13.5, 6.5), p(17.5, 10.5)], st);
         }
         Icon::Text => {
-            painter.add(egui::Shape::line(vec![p(4., 7.), p(4., 4.), p(20., 4.), p(20., 7.)], st));
+            painter.add(egui::Shape::line(
+                vec![p(4., 7.), p(4., 4.), p(20., 4.), p(20., 7.)],
+                st,
+            ));
             painter.line_segment([grid(12., 4.), grid(12., 20.)], st);
             painter.line_segment([grid(8., 20.), grid(16., 20.)], st);
         }
         Icon::Cover => {
-            painter.rect_stroke(Rect::from_min_max(p(3., 5.), p(21., 19.)),
-                CornerRadius::same(1), st, StrokeKind::Middle);
-            for (a, b) in [((3., 13.), (11., 5.)), ((5., 19.), (19., 5.)), ((13., 19.), (21., 11.))] {
+            painter.rect_stroke(
+                Rect::from_min_max(p(3., 5.), p(21., 19.)),
+                CornerRadius::same(1),
+                st,
+                StrokeKind::Middle,
+            );
+            for (a, b) in [
+                ((3., 13.), (11., 5.)),
+                ((5., 19.), (19., 5.)),
+                ((13., 19.), (21., 11.)),
+            ] {
                 painter.line_segment([p(a.0, a.1), p(b.0, b.1)], st);
             }
         }
         Icon::Crop => {
-            painter.add(egui::Shape::line(vec![p(6., 2.), p(6., 18.), p(22., 18.)], st));
-            painter.add(egui::Shape::line(vec![p(2., 6.), p(18., 6.), p(18., 22.)], st));
+            painter.add(egui::Shape::line(
+                vec![p(6., 2.), p(6., 18.), p(22., 18.)],
+                st,
+            ));
+            painter.add(egui::Shape::line(
+                vec![p(2., 6.), p(18., 6.), p(18., 22.)],
+                st,
+            ));
         }
         Icon::Home => {
             painter.add(egui::Shape::closed_line(
@@ -583,13 +882,28 @@ pub fn paint_icon_rotated(
         }
         Icon::Labs => {
             painter.line_segment([grid(8., 2.), grid(16., 2.)], st);
-            rounded(&[(9., 2.), (9., 9.), (3., 19.), (4., 22.), (20., 22.),
-                (21., 19.), (15., 9.), (15., 2.)], 2., false);
+            rounded(
+                &[
+                    (9., 2.),
+                    (9., 9.),
+                    (3., 19.),
+                    (4., 22.),
+                    (20., 22.),
+                    (21., 19.),
+                    (15., 9.),
+                    (15., 2.),
+                ],
+                2.,
+                false,
+            );
             painter.line_segment([grid(6., 14.), grid(18., 14.)], st);
         }
         Icon::Undo | Icon::Redo => {
             let q = |x: f32, y: f32| p(if icon == Icon::Undo { x } else { 24.0 - x }, y);
-            painter.add(egui::Shape::line(vec![q(9.0, 14.0), q(4.0, 9.0), q(9.0, 4.0)], st));
+            painter.add(egui::Shape::line(
+                vec![q(9.0, 14.0), q(4.0, 9.0), q(9.0, 4.0)],
+                st,
+            ));
             let mut path = vec![q(4.0, 9.0)];
             path.extend((0..=12).map(|i| {
                 let a = std::f32::consts::PI * (i as f32 / 12.0 - 0.5);
@@ -627,11 +941,21 @@ pub fn paint_icon_rotated(
             // Separate the lid from the sides so the rim stays clear at small sizes.
             painter.line_segment([p(3.0, 6.0), p(21.0, 6.0)], st);
             painter.add(egui::Shape::line(
-                vec![p(8.0, 5.8), p(9.2, 3.0), p(14.8, 3.0), p(16.0, 5.8)], st,
+                vec![p(8.0, 5.8), p(9.2, 3.0), p(14.8, 3.0), p(16.0, 5.8)],
+                st,
             ));
             painter.add(egui::Shape::line(
-                vec![p(5.4, 8.3), p(6.3, 19.1), p(6.8, 20.3), p(8.0, 21.0),
-                     p(16.0, 21.0), p(17.2, 20.3), p(17.7, 19.1), p(18.6, 8.3)], st,
+                vec![
+                    p(5.4, 8.3),
+                    p(6.3, 19.1),
+                    p(6.8, 20.3),
+                    p(8.0, 21.0),
+                    p(16.0, 21.0),
+                    p(17.2, 20.3),
+                    p(17.7, 19.1),
+                    p(18.6, 8.3),
+                ],
+                st,
             ));
             for x in [9.8, 14.2] {
                 painter.line_segment([p(x, 10.0), p(x, 17.0)], st);
@@ -698,7 +1022,11 @@ pub fn dialog_frame(margin: i8) -> egui::Frame {
 
 /// A small question. The standard look draws it like any other card.
 pub fn question_frame() -> egui::Frame {
-    if fresh() { dialog_frame(24) } else { card_frame().inner_margin(egui::Margin::same(22)) }
+    if fresh() {
+        dialog_frame(24)
+    } else {
+        card_frame().inner_margin(egui::Margin::same(22))
+    }
 }
 
 /// A square tick box. Buttons are round enough to turn a plain one into a dot.
@@ -708,25 +1036,42 @@ pub fn checkbox(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
     }
     ui.scope(|ui| {
         let widgets = &mut ui.visuals_mut().widgets;
-        for state in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.active] {
+        for state in [
+            &mut widgets.inactive,
+            &mut widgets.hovered,
+            &mut widgets.active,
+        ] {
             state.corner_radius = CornerRadius::same(4);
             state.bg_stroke = Stroke::new(1.0_f32, if *on { col_acc() } else { col_line3() });
             state.bg_fill = if *on { col_acc_dim() } else { col_sub_bg() };
         }
         ui.checkbox(on, label)
-    }).inner
+    })
+    .inner
 }
 
 /// The small arrow at the end of a dropdown.
 fn paint_drop_arrow(p: &egui::Painter, center: Pos2, color: Color32) {
     if !fresh() {
         p.add(egui::Shape::convex_polygon(
-            vec![center + Vec2::new(-3.6, -1.8), center + Vec2::new(3.6, -1.8), center + Vec2::new(0.0, 2.4)],
-            color, Stroke::NONE));
+            vec![
+                center + Vec2::new(-3.6, -1.8),
+                center + Vec2::new(3.6, -1.8),
+                center + Vec2::new(0.0, 2.4),
+            ],
+            color,
+            Stroke::NONE,
+        ));
         return;
     }
-    p.line_segment([center + Vec2::new(-4.0, -2.0), center + Vec2::new(0.0, 2.0)], Stroke::new(1.6_f32, color));
-    p.line_segment([center + Vec2::new(0.0, 2.0), center + Vec2::new(4.0, -2.0)], Stroke::new(1.6_f32, color));
+    p.line_segment(
+        [center + Vec2::new(-4.0, -2.0), center + Vec2::new(0.0, 2.0)],
+        Stroke::new(1.6_f32, color),
+    );
+    p.line_segment(
+        [center + Vec2::new(0.0, 2.0), center + Vec2::new(4.0, -2.0)],
+        Stroke::new(1.6_f32, color),
+    );
 }
 
 /// A dropdown with the arrow this look uses.
@@ -736,46 +1081,88 @@ pub fn dropdown(id: &str) -> egui::ComboBox {
         return combo;
     }
     combo.icon(|ui, rect, _, open, _| {
-        paint_drop_arrow(ui.painter(), rect.center(), if open { col_t1() } else { col_t2() });
+        paint_drop_arrow(
+            ui.painter(),
+            rect.center(),
+            if open { col_t1() } else { col_t2() },
+        );
     })
 }
 
 /// A block of related settings. The standard look has no box around them.
 pub fn group<R>(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> R) -> R {
-    if fresh() { group_frame().show(ui, body).inner } else { ui.scope(body).inner }
+    if fresh() {
+        group_frame().show(ui, body).inner
+    } else {
+        ui.scope(body).inner
+    }
 }
 
 fn group_frame() -> egui::Frame {
     egui::Frame::new()
-        .fill(tone(Color32::from_rgb(0x1D, 0x19, 0x21), Color32::from_rgb(0xFC, 0xF7, 0xF3)))
+        .fill(tone(
+            Color32::from_rgb(0x1D, 0x19, 0x21),
+            Color32::from_rgb(0xFC, 0xF7, 0xF3),
+        ))
         .stroke(Stroke::new(1.0_f32, col_line()))
         .corner_radius(CornerRadius::same(14))
-        .inner_margin(egui::Margin { left: 16, right: 16, top: 6, bottom: 8 })
+        .inner_margin(egui::Margin {
+            left: 16,
+            right: 16,
+            top: 6,
+            bottom: 8,
+        })
 }
 
 /// A filter that is either on or off.
 pub fn filter_chip(ui: &mut Ui, label: &str, on: bool) -> bool {
     if !fresh() {
-        let text = egui::RichText::new(label).size(13.).color(if on { col_acc2() } else { col_t2() });
+        let text =
+            egui::RichText::new(label)
+                .size(13.)
+                .color(if on { col_acc2() } else { col_t2() });
         return ui.selectable_label(on, text).clicked();
     }
     let font = sidebar_font(ui.ctx(), 12.5);
-    let text = ui.painter().layout_no_wrap(label.to_owned(), font, Color32::PLACEHOLDER);
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(text.size().x + 26.0, 30.0), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), on, label));
+    let text = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font, Color32::PLACEHOLDER);
+    let (rect, resp) =
+        ui.allocate_exact_size(Vec2::new(text.size().x + 26.0, 30.0), Sense::click());
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), on, label)
+    });
     let lit = ui.ctx().animate_bool(resp.id, on);
     let active = resp.hovered() || resp.has_focus();
     let idle = if active { col_hover() } else { col_raise() };
-    ui.painter().rect(rect, CornerRadius::same(15), idle.lerp_to_gamma(col_acc_dim(), lit),
-        Stroke::new(1.0_f32, col_line2().lerp_to_gamma(col_acc(), lit)), StrokeKind::Inside);
-    let color = if on { col_acc2() } else if active { col_t1() } else { col_t2() };
-    ui.painter().galley(rect.center() - text.size() * 0.5, text, color);
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(15),
+        idle.lerp_to_gamma(col_acc_dim(), lit),
+        Stroke::new(1.0_f32, col_line2().lerp_to_gamma(col_acc(), lit)),
+        StrokeKind::Inside,
+    );
+    let color = if on {
+        col_acc2()
+    } else if active {
+        col_t1()
+    } else {
+        col_t2()
+    };
+    ui.painter()
+        .galley(rect.center() - text.size() * 0.5, text, color);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
 }
 
 /// Shows which control the keyboard is on. Clicking with the mouse doesn't give these controls focus.
 pub fn focus_ring(p: &egui::Painter, rect: Rect, radius: u8) {
-    p.rect_stroke(rect.expand(3.0), CornerRadius::same(radius + 2), Stroke::new(1.0_f32, col_acc2()), StrokeKind::Inside);
+    p.rect_stroke(
+        rect.expand(3.0),
+        CornerRadius::same(radius + 2),
+        Stroke::new(1.0_f32, col_acc2()),
+        StrokeKind::Inside,
+    );
 }
 
 /// The title of the settings row a control sits in, which is the only name a bare switch has.
@@ -789,8 +1176,16 @@ pub fn toggle_switch(ui: &mut Ui, on: &mut bool) -> Response {
         resp.mark_changed();
     }
     resp.widget_info(|| {
-        let title = ui.stack().iter().find_map(|s| s.tags().get_downcast::<String>(ROW_TITLE));
-        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), *on, title.map_or("", String::as_str))
+        let title = ui
+            .stack()
+            .iter()
+            .find_map(|s| s.tags().get_downcast::<String>(ROW_TITLE));
+        egui::WidgetInfo::selected(
+            egui::WidgetType::Checkbox,
+            ui.is_enabled(),
+            *on,
+            title.map_or("", String::as_str),
+        )
     });
     if ui.is_rect_visible(rect) {
         let how_on = ui.ctx().animate_bool_responsive(resp.id, *on);
@@ -866,22 +1261,56 @@ pub fn ghost_button(
     )
 }
 
-fn accent_hover() -> Color32 { tone(Color32::from_rgb(0xF7, 0xCB, 0xB0), Color32::from_rgb(142, 53, 20)) }
-fn accent_ink() -> Color32 { tone(Color32::from_rgb(0x25, 0x16, 0x0E), Color32::WHITE) }
+fn accent_hover() -> Color32 {
+    tone(
+        Color32::from_rgb(0xF7, 0xCB, 0xB0),
+        Color32::from_rgb(142, 53, 20),
+    )
+}
+fn accent_ink() -> Color32 {
+    tone(Color32::from_rgb(0x25, 0x16, 0x0E), Color32::WHITE)
+}
 
 /// The editors' main action, in the accent color.
 pub fn accent_button(ui: &mut Ui, label: &str, height: f32) -> Response {
-    styled_button(ui, None, label, height, col_acc2(), accent_hover(), accent_ink(), None, None)
+    styled_button(
+        ui,
+        None,
+        label,
+        height,
+        col_acc2(),
+        accent_hover(),
+        accent_ink(),
+        None,
+        None,
+    )
 }
 
 /// Panel buttons that span the whole sidebar.
 pub fn wide_button(ui: &mut Ui, icon: Option<Icon>, label: &str, kind: Wide) -> Response {
     let (fill, hover, fg, line, hover_line) = match kind {
         Wide::Primary => (col_acc2(), accent_hover(), accent_ink(), None, None),
-        Wide::Secondary => (col_raise(), col_hover(), col_t1(), Some(col_line2()), Some(col_line3())),
+        Wide::Secondary => (
+            col_raise(),
+            col_hover(),
+            col_t1(),
+            Some(col_line2()),
+            Some(col_line3()),
+        ),
     };
     let width = ui.available_width();
-    styled_button_sized(ui, icon, label, 34., Some(width), fill, hover, fg, line, hover_line)
+    styled_button_sized(
+        ui,
+        icon,
+        label,
+        34.,
+        Some(width),
+        fill,
+        hover,
+        fg,
+        line,
+        hover_line,
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -893,59 +1322,123 @@ pub enum Wide {
 /// Borderless icon action for toolbars.
 pub fn ghost_icon_button(ui: &mut Ui, icon: Icon, size: f32, label: &str) -> Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label));
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
+    });
     let active = resp.hovered() || resp.has_focus();
     if active {
-        ui.painter().rect_filled(rect, CornerRadius::same(7), col_hover());
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(7), col_hover());
     }
-    paint_icon(ui.painter(), Rect::from_center_size(rect.center(), Vec2::splat(17.0)), icon,
-        if active { col_t1() } else { col_t2() });
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label)
+    paint_icon(
+        ui.painter(),
+        Rect::from_center_size(rect.center(), Vec2::splat(17.0)),
+        icon,
+        if active { col_t1() } else { col_t2() },
+    );
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(label)
 }
 
 /// A trash button that sits beside a panel's add button.
 pub fn danger_icon_button(ui: &mut Ui, icon: Icon, size: f32, label: &str) -> Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label));
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
+    });
     let active = resp.hovered() || resp.has_focus();
-    ui.painter().rect(rect, CornerRadius::same(radius_sm()), if active { col_hover() } else { col_raise() },
-        Stroke::new(1.0_f32, if active { col_line3() } else { col_line2() }), StrokeKind::Inside);
-    paint_icon(ui.painter(), Rect::from_center_size(rect.center(), Vec2::splat(16.0)), icon, col_danger());
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label)
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(radius_sm()),
+        if active { col_hover() } else { col_raise() },
+        Stroke::new(1.0_f32, if active { col_line3() } else { col_line2() }),
+        StrokeKind::Inside,
+    );
+    paint_icon(
+        ui.painter(),
+        Rect::from_center_size(rect.center(), Vec2::splat(16.0)),
+        icon,
+        col_danger(),
+    );
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(label)
 }
 
 /// Joined options for a short choice, with the picked one tinted like an active tool.
 pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str)]) -> bool {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::hover());
-    ui.painter().rect(rect, CornerRadius::same(radius_sm()), col_raise(),
-        Stroke::new(1.0_f32, col_line2()), StrokeKind::Inside);
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(radius_sm()),
+        col_raise(),
+        Stroke::new(1.0_f32, col_line2()),
+        StrokeKind::Inside,
+    );
     let before = *value;
     let width = rect.width() / options.len() as f32;
     for (i, (option, label)) in options.iter().enumerate() {
-        let part = Rect::from_min_size(rect.min + Vec2::new(width * i as f32, 0.0), Vec2::new(width, rect.height()));
-        let resp = ui.interact(part, ui.id().with(("segment", *label)), Sense::click())
+        let part = Rect::from_min_size(
+            rect.min + Vec2::new(width * i as f32, 0.0),
+            Vec2::new(width, rect.height()),
+        );
+        let resp = ui
+            .interact(part, ui.id().with(("segment", *label)), Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand);
-        resp.widget_info(|| egui::WidgetInfo::selected(
-            egui::WidgetType::RadioButton, ui.is_enabled(), before == *option, *label));
+        resp.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::WidgetType::RadioButton,
+                ui.is_enabled(),
+                before == *option,
+                *label,
+            )
+        });
         if resp.clicked() {
             *value = *option;
         }
         let on = before == *option;
         if on {
-            ui.painter().rect(part, CornerRadius::same(radius_sm()), col_acc_dim(),
-                Stroke::new(1.0_f32, col_acc_line()), StrokeKind::Inside);
+            ui.painter().rect(
+                part,
+                CornerRadius::same(radius_sm()),
+                col_acc_dim(),
+                Stroke::new(1.0_f32, col_acc_line()),
+                StrokeKind::Inside,
+            );
         }
-        ui.painter().text(part.center(), Align2::CENTER_CENTER, label,
-            if fresh() { sidebar_font(ui.ctx(), 12.5) } else { FontId::proportional(13.0) },
-            if on { col_acc2() } else if resp.hovered() || resp.has_focus() { col_t1() } else { col_t2() });
+        ui.painter().text(
+            part.center(),
+            Align2::CENTER_CENTER,
+            label,
+            if fresh() {
+                sidebar_font(ui.ctx(), 12.5)
+            } else {
+                FontId::proportional(13.0)
+            },
+            if on {
+                col_acc2()
+            } else if resp.hovered() || resp.has_focus() {
+                col_t1()
+            } else {
+                col_t2()
+            },
+        );
     }
     before != *value
 }
 
 /// Two or three choices side by side, at the right of a setting.
-pub fn switcher<T: PartialEq + Copy>(ui: &mut Ui, width: f32, value: &mut T, options: &[(T, &str)]) -> bool {
-    ui.allocate_ui_with_layout(Vec2::new(width, 34.0), egui::Layout::left_to_right(egui::Align::Center),
-        |ui| segmented(ui, value, options)).inner
+pub fn switcher<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    width: f32,
+    value: &mut T,
+    options: &[(T, &str)],
+) -> bool {
+    ui.allocate_ui_with_layout(
+        Vec2::new(width, 34.0),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| segmented(ui, value, options),
+    )
+    .inner
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -960,7 +1453,18 @@ fn styled_button(
     stroke: Option<Color32>,
     hover_stroke: Option<Color32>,
 ) -> Response {
-    styled_button_sized(ui, icon, label, height, None, fill, hover_fill, fg, stroke, hover_stroke)
+    styled_button_sized(
+        ui,
+        icon,
+        label,
+        height,
+        None,
+        fill,
+        hover_fill,
+        fg,
+        stroke,
+        hover_stroke,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -976,7 +1480,13 @@ fn styled_button_sized(
     stroke: Option<Color32>,
     hover_stroke: Option<Color32>,
 ) -> Response {
-    let face = |size| if fresh() { sidebar_font(ui.ctx(), size) } else { FontId::proportional(size) };
+    let face = |size| {
+        if fresh() {
+            sidebar_font(ui.ctx(), size)
+        } else {
+            FontId::proportional(size)
+        }
+    };
     let font = face(if height >= 42. {
         look(14.5, 15.)
     } else if height <= 29.0 {
@@ -997,7 +1507,9 @@ fn styled_button_sized(
     let icon_w = if icon.is_some() { 14.0 + 7.0 } else { 0.0 };
     let w = width.unwrap_or_else(|| (galley.size().x + icon_w + pad_x * 2.0).max(height));
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, height), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label));
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
+    });
 
     if ui.is_rect_visible(rect) {
         let hovered = resp.hovered();
@@ -1049,16 +1561,24 @@ fn styled_button_sized(
 
 pub fn close_button(ui: &mut Ui, size: f32, label: &str, color: Color32) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label));
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
+    });
     let active = response.hovered() || response.has_focus();
     if active {
-        ui.painter().rect_filled(rect, 6, color.gamma_multiply(0.12));
+        ui.painter()
+            .rect_filled(rect, 6, color.gamma_multiply(0.12));
     }
     for y in [-5., 5.] {
         let v = Vec2::new(5., y);
-        ui.painter().line_segment([rect.center() - v, rect.center() + v], Stroke::new(1.6_f32, color));
+        ui.painter().line_segment(
+            [rect.center() - v, rect.center() + v],
+            Stroke::new(1.6_f32, color),
+        );
     }
-    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label)
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(label)
 }
 
 pub fn icon_square_button(ui: &mut Ui, icon: Icon, size: f32, tooltip: &str) -> Response {
@@ -1094,8 +1614,14 @@ pub fn danger_button(ui: &mut Ui, icon: Option<Icon>, label: &str, height: f32) 
         icon,
         label,
         height,
-        tone(Color32::from_rgb(0x32, 0x1B, 0x1E),Color32::from_rgb(255,237,239)),
-        tone(Color32::from_rgb(0x45, 0x22, 0x26),Color32::from_rgb(255,220,223)),
+        tone(
+            Color32::from_rgb(0x32, 0x1B, 0x1E),
+            Color32::from_rgb(255, 237, 239),
+        ),
+        tone(
+            Color32::from_rgb(0x45, 0x22, 0x26),
+            Color32::from_rgb(255, 220, 223),
+        ),
         col_danger(),
         Some(col_danger_line()),
         Some(col_danger()),
@@ -1139,11 +1665,28 @@ pub fn hotkey_button(ui: &mut Ui, label: &str, recording: bool) -> Response {
     let unset = label == "Not set";
     let plain = recording || unset;
     let font = sidebar_font(ui.ctx(), 13.0);
-    let ink = if recording { col_acc2() } else if unset { col_t2() } else { super::onboarding::NIGHT };
-    let caps: Vec<_> = if plain { vec![label] } else { label.split(" + ").collect() };
-    let caps: Vec<_> = caps.into_iter()
-        .map(|cap| ui.painter().layout_no_wrap(cap.to_owned(), font.clone(), ink)).collect();
-    let cap_width = |text: &std::sync::Arc<egui::Galley>| (text.size().x + 22.0).max(if plain { 74.0 } else { 40.0 });
+    let ink = if recording {
+        col_acc2()
+    } else if unset {
+        col_t2()
+    } else {
+        super::onboarding::NIGHT
+    };
+    let caps: Vec<_> = if plain {
+        vec![label]
+    } else {
+        label.split(" + ").collect()
+    };
+    let caps: Vec<_> = caps
+        .into_iter()
+        .map(|cap| {
+            ui.painter()
+                .layout_no_wrap(cap.to_owned(), font.clone(), ink)
+        })
+        .collect();
+    let cap_width = |text: &std::sync::Arc<egui::Galley>| {
+        (text.size().x + 22.0).max(if plain { 74.0 } else { 40.0 })
+    };
     let width = caps.iter().map(cap_width).sum::<f32>() + 5.0 * (caps.len() - 1) as f32;
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 34.0), Sense::click());
     let enabled = ui.is_enabled();
@@ -1153,7 +1696,10 @@ pub fn hotkey_button(ui: &mut Ui, label: &str, recording: bool) -> Response {
         let p = ui.painter();
         let mut x = rect.left();
         for text in caps {
-            let cap = Rect::from_min_size(Pos2::new(x, rect.top()), Vec2::new(cap_width(&text), rect.height()));
+            let cap = Rect::from_min_size(
+                Pos2::new(x, rect.top()),
+                Vec2::new(cap_width(&text), rect.height()),
+            );
             x = cap.right() + 5.0;
             let middle = if plain {
                 let (fill, line) = if recording {
@@ -1163,7 +1709,13 @@ pub fn hotkey_button(ui: &mut Ui, label: &str, recording: bool) -> Response {
                 } else {
                     (Color32::TRANSPARENT, col_line2())
                 };
-                p.rect(cap, CornerRadius::same(9), fill, Stroke::new(1.0_f32, line), StrokeKind::Inside);
+                p.rect(
+                    cap,
+                    CornerRadius::same(9),
+                    fill,
+                    Stroke::new(1.0_f32, line),
+                    StrokeKind::Inside,
+                );
                 cap.center()
             } else {
                 super::onboarding::key_face(p, cap, 9, lit).center()
@@ -1177,7 +1729,14 @@ pub fn hotkey_button(ui: &mut Ui, label: &str, recording: bool) -> Response {
 pub fn chip_pill(ui: &mut Ui, label: &str, accent: bool, danger: bool) {
     let font = FontId::proportional(11.0);
     let (fill, stroke, fg) = if danger {
-        (tone(Color32::from_rgb(0x1B, 0x10, 0x11),Color32::from_rgb(255,234,238)), col_danger_line(), col_danger())
+        (
+            tone(
+                Color32::from_rgb(0x1B, 0x10, 0x11),
+                Color32::from_rgb(255, 234, 238),
+            ),
+            col_danger_line(),
+            col_danger(),
+        )
     } else if accent {
         (col_acc_dim(), col_acc_line(), col_acc2())
     } else {
@@ -1211,7 +1770,9 @@ pub fn check_chip(ui: &mut Ui, label: &str, checked: &mut bool) -> Response {
         *checked = !*checked;
         resp.mark_changed();
     }
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), *checked, label));
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), *checked, label)
+    });
     if ui.is_rect_visible(rect) {
         paint_check_chip(ui, rect, &resp, label, font, 26.0, *checked);
     }
@@ -1219,10 +1780,22 @@ pub fn check_chip(ui: &mut Ui, label: &str, checked: &mut bool) -> Response {
 }
 
 /// The box, tick and label of a chip that is either on or off. `text_x` is where the label starts.
-pub fn paint_check_chip(ui: &Ui, rect: Rect, resp: &Response, label: &str, font: FontId, text_x: f32, checked: bool) {
+pub fn paint_check_chip(
+    ui: &Ui,
+    rect: Rect,
+    resp: &Response,
+    label: &str,
+    font: FontId,
+    text_x: f32,
+    checked: bool,
+) {
     let hovered = resp.hovered();
     let p = ui.painter();
-    let stroke = if checked || hovered { col_line3() } else { col_line2() };
+    let stroke = if checked || hovered {
+        col_line3()
+    } else {
+        col_line2()
+    };
     p.rect_filled(
         rect,
         CornerRadius::same(7),
@@ -1346,7 +1919,9 @@ fn setting_text_row(
                 egui::UiBuilder::new()
                     .max_rect(rect)
                     .layout(egui::Layout::right_to_left(egui::Align::Center))
-                    .ui_stack_info(egui::UiStackInfo::default().with_tag_value(ROW_TITLE, title.to_owned())),
+                    .ui_stack_info(
+                        egui::UiStackInfo::default().with_tag_value(ROW_TITLE, title.to_owned()),
+                    ),
             );
             // Sliders fill with the selection color.
             if fresh() {
@@ -1378,13 +1953,25 @@ fn setting_text_row(
 
 pub fn centered_labels(ui: &mut Ui, rect: Rect, title: &str, subtitle: Option<&str>, strong: bool) {
     let subtitle = subtitle.map(|s| {
-        egui::Label::new(egui::RichText::new(s).font(FontId::proportional(12.0)).color(col_t3())).truncate()
+        egui::Label::new(
+            egui::RichText::new(s)
+                .font(FontId::proportional(12.0))
+                .color(col_t3()),
+        )
+        .truncate()
     });
     labels(ui, rect, title, subtitle, strong, 0.0);
 }
 
 /// `extra` is the height of the subtitle's lines after the first.
-fn labels(ui: &mut Ui, rect: Rect, title: &str, subtitle: Option<egui::Label>, strong: bool, extra: f32) {
+fn labels(
+    ui: &mut Ui,
+    rect: Rect,
+    title: &str,
+    subtitle: Option<egui::Label>,
+    strong: bool,
+    extra: f32,
+) {
     let title_font = match (fresh(), strong) {
         (true, true) => heading_font(ui.ctx(), 14.5),
         (true, false) => sidebar_font(ui.ctx(), 13.5),
@@ -1410,7 +1997,14 @@ fn labels(ui: &mut Ui, rect: Rect, title: &str, subtitle: Option<egui::Label>, s
     );
     text.spacing_mut().item_spacing.y = 2.0;
     let label = egui::RichText::new(title).font(title_font).color(col_t1());
-    text.add(egui::Label::new(if strong && !fresh() { label.strong() } else { label }).truncate());
+    text.add(
+        egui::Label::new(if strong && !fresh() {
+            label.strong()
+        } else {
+            label
+        })
+        .truncate(),
+    );
     if let Some(subtitle) = subtitle {
         text.add(subtitle);
     }
@@ -1490,7 +2084,8 @@ pub fn snapping_slider_u32(
     let max_v = *range.end();
     let width = ui.spacing().slider_width;
     let height = 22.0;
-    let (rect, mut resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click_and_drag());
+    let (rect, mut resp) =
+        ui.allocate_exact_size(Vec2::new(width, height), Sense::click_and_drag());
 
     let knob_r = 7.5_f32;
     let track_left = rect.left() + knob_r;
@@ -1562,7 +2157,11 @@ pub fn snapping_slider_u32(
                 let mf = (m - min_v) as f32 / span;
                 let mx = track_left + mf * track_w;
                 let active_detent = *value == m;
-                let tick_col = if active_detent { col_acc_line() } else { col_line2() };
+                let tick_col = if active_detent {
+                    col_acc_line()
+                } else {
+                    col_line2()
+                };
                 p.line_segment(
                     [Pos2::new(mx, cy - 4.0), Pos2::new(mx, cy + 4.0)],
                     Stroke::new(1.0_f32, tick_col),
@@ -1576,11 +2175,13 @@ pub fn snapping_slider_u32(
 
         // Filled track portion up to knob
         if knob_x > track_left + 1.0 {
-            let fill_rect = Rect::from_min_max(
-                Pos2::new(track_left, cy - 2.0),
-                Pos2::new(knob_x, cy + 2.0),
+            let fill_rect =
+                Rect::from_min_max(Pos2::new(track_left, cy - 2.0), Pos2::new(knob_x, cy + 2.0));
+            p.rect_filled(
+                fill_rect,
+                CornerRadius::same(2),
+                look(col_acc(), col_line3()),
             );
-            p.rect_filled(fill_rect, CornerRadius::same(2), look(col_acc(), col_line3()));
         }
 
         // Focus ring
@@ -1595,10 +2196,28 @@ pub fn snapping_slider_u32(
         // Knob matching existing egui dark slider aesthetic
         let knob_center = Pos2::new(knob_x, cy);
         if fresh() {
-            p.circle_filled(knob_center, knob_r, if resp.hovered() || resp.dragged() { col_acc2() } else { col_acc() });
+            p.circle_filled(
+                knob_center,
+                knob_r,
+                if resp.hovered() || resp.dragged() {
+                    col_acc2()
+                } else {
+                    col_acc()
+                },
+            );
         } else {
-            let fill = if resp.dragged() { col_hover() } else if resp.hovered() { col_raise() } else { col_card() };
-            let line = if resp.dragged() || resp.has_focus() { col_acc() } else { col_t1() };
+            let fill = if resp.dragged() {
+                col_hover()
+            } else if resp.hovered() {
+                col_raise()
+            } else {
+                col_card()
+            };
+            let line = if resp.dragged() || resp.has_focus() {
+                col_acc()
+            } else {
+                col_t1()
+            };
             p.circle_filled(knob_center, knob_r, fill);
             p.circle_stroke(knob_center, knob_r, Stroke::new(1.3_f32, line));
         }
@@ -1615,7 +2234,14 @@ pub fn combo_box(
     selected_text: &str,
     add_contents: impl FnOnce(&mut Ui),
 ) {
-    combo_popup(ui, id_salt, width, selected_text, egui::PopupCloseBehavior::CloseOnClick, add_contents);
+    combo_popup(
+        ui,
+        id_salt,
+        width,
+        selected_text,
+        egui::PopupCloseBehavior::CloseOnClick,
+        add_contents,
+    );
 }
 
 /// A dropdown that stays open while several items are ticked. Returns true when it is opened.
@@ -1626,30 +2252,58 @@ pub fn multi_combo_box(
     selected_text: &str,
     add_contents: impl FnOnce(&mut Ui),
 ) -> bool {
-    combo_popup(ui, id_salt, width, selected_text, egui::PopupCloseBehavior::CloseOnClickOutside, add_contents)
+    combo_popup(
+        ui,
+        id_salt,
+        width,
+        selected_text,
+        egui::PopupCloseBehavior::CloseOnClickOutside,
+        add_contents,
+    )
 }
 
 /// One item of a `multi_combo_box`, with a tick when it is on.
 pub fn tick_item(ui: &mut Ui, label: &str, on: bool) -> bool {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 32.), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), on, label));
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), on, label)
+    });
     let p = ui.painter();
     if on || resp.hovered() || resp.has_focus() {
-        p.rect_filled(rect, CornerRadius::same(radius_sm()), if on { col_acc_dim() } else { col_hover() });
+        p.rect_filled(
+            rect,
+            CornerRadius::same(radius_sm()),
+            if on { col_acc_dim() } else { col_hover() },
+        );
     }
-    let mut job = egui::text::LayoutJob::simple(label.into(), FontId::proportional(13.), col_t1(), rect.width() - 42.);
+    let mut job = egui::text::LayoutJob::simple(
+        label.into(),
+        FontId::proportional(13.),
+        col_t1(),
+        rect.width() - 42.,
+    );
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
     let text = p.layout_job(job);
-    p.galley(rect.left_center() + Vec2::new(8., -text.size().y * 0.5), text, col_t1());
+    p.galley(
+        rect.left_center() + Vec2::new(8., -text.size().y * 0.5),
+        text,
+        col_t1(),
+    );
     if on {
         let c = rect.right_center() - Vec2::new(16., 0.);
         p.add(egui::Shape::line(
-            vec![c + Vec2::new(-4.5, 0.), c + Vec2::new(-1.3, 3.4), c + Vec2::new(4.7, -3.4)],
+            vec![
+                c + Vec2::new(-4.5, 0.),
+                c + Vec2::new(-1.3, 3.4),
+                c + Vec2::new(4.7, -3.4),
+            ],
             Stroke::new(2.0_f32, col_acc()),
         ));
     }
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label).clicked()
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(label)
+        .clicked()
 }
 
 fn combo_popup(
@@ -1672,8 +2326,16 @@ fn combo_popup(
     if ui.is_rect_visible(rect) {
         let hovered = resp.hovered();
         let p = ui.painter();
-        let fill = if hovered || is_open { col_hover() } else { col_raise() };
-        let stroke = if is_open || hovered { col_line3() } else { col_line2() };
+        let fill = if hovered || is_open {
+            col_hover()
+        } else {
+            col_raise()
+        };
+        let stroke = if is_open || hovered {
+            col_line3()
+        } else {
+            col_line2()
+        };
 
         p.rect_filled(rect, CornerRadius::same(radius_sm()), fill);
         p.rect_stroke(
@@ -1683,7 +2345,8 @@ fn combo_popup(
             StrokeKind::Inside,
         );
         let font = FontId::proportional(13.);
-        let mut job = egui::text::LayoutJob::simple(selected_text.into(), font, col_t1(), width - 38.);
+        let mut job =
+            egui::text::LayoutJob::simple(selected_text.into(), font, col_t1(), width - 38.);
         job.wrap.max_rows = 1;
         job.wrap.break_anywhere = true;
         let text = p.layout_job(job);
@@ -1693,8 +2356,15 @@ fn combo_popup(
             col_t1(),
         );
 
-        paint_drop_arrow(p, rect.right_center() - Vec2::new(look(15.0, 13.0), 0.0),
-            if hovered || is_open { col_t1() } else { col_t2() });
+        paint_drop_arrow(
+            p,
+            rect.right_center() - Vec2::new(look(15.0, 13.0), 0.0),
+            if hovered || is_open {
+                col_t1()
+            } else {
+                col_t2()
+            },
+        );
     }
 
     let resp = resp
@@ -1767,7 +2437,11 @@ pub fn paint_waveform_bars(painter: &egui::Painter, rect: Rect, amps: &[f32], ho
         let bh = (a * rect.height()).max(2.0);
         let x = rect.left() + i as f32 * step + (step - bw) * 0.5;
         let bar = Rect::from_min_size(Pos2::new(x, cy - bh * 0.5), Vec2::new(bw, bh));
-        let col = if a >= hot_threshold { col_acc() } else { col_bar_idle() };
+        let col = if a >= hot_threshold {
+            col_acc()
+        } else {
+            col_bar_idle()
+        };
         painter.rect_filled(bar, CornerRadius::same(1), col);
     }
 }
@@ -1808,8 +2482,7 @@ pub fn paint_clip_thumbnail(
             Rect::from_min_max(Pos2::new(0.0, pad), Pos2::new(1.0, 1.0 - pad))
         };
         painter.add(
-            egui::epaint::RectShape::filled(rect, radius, Color32::WHITE)
-                .with_texture(tex_id, uv),
+            egui::epaint::RectShape::filled(rect, radius, Color32::WHITE).with_texture(tex_id, uv),
         );
         // Subtle scrim so the play button and format/duration badges stay crisp over bright frames.
         let scrim_alpha = if hovered { 58 } else { 32 };
@@ -1822,10 +2495,24 @@ pub fn paint_clip_thumbnail(
 
     if can_play {
         // Centered circular play button
-        let play_r = if compact { 12.5 } else if !fresh() { 18.0 } else if hovered { 24.0 } else { 21.0 };
+        let play_r = if compact {
+            12.5
+        } else if !fresh() {
+            18.0
+        } else if hovered {
+            24.0
+        } else {
+            21.0
+        };
         let (play_bg, play_stroke, play_fg) = if hovered {
-            look((Color32::from_rgb(0xFB, 0xB5, 0x84), Color32::from_rgb(0xFF, 0xFA, 0xF3), Color32::from_rgb(0x0E, 0x0C, 0x11)),
-                (Color32::WHITE, Color32::WHITE, Color32::BLACK))
+            look(
+                (
+                    Color32::from_rgb(0xFB, 0xB5, 0x84),
+                    Color32::from_rgb(0xFF, 0xFA, 0xF3),
+                    Color32::from_rgb(0x0E, 0x0C, 0x11),
+                ),
+                (Color32::WHITE, Color32::WHITE, Color32::BLACK),
+            )
         } else {
             (
                 Color32::from_rgba_unmultiplied(0x0B, 0x0B, 0x0E, 195),
@@ -1908,7 +2595,11 @@ pub fn paint_clip_thumbnail(
     painter.rect_stroke(
         rect,
         radius,
-        if hovered && fresh() { Stroke::new(2.0_f32, col_acc()) } else { Stroke::new(1.0_f32, col_line2()) },
+        if hovered && fresh() {
+            Stroke::new(2.0_f32, col_acc())
+        } else {
+            Stroke::new(1.0_f32, col_line2())
+        },
         StrokeKind::Inside,
     );
 }
@@ -1942,12 +2633,17 @@ mod tests {
                 .shapes
                 .iter()
                 .find_map(|s| match &s.shape {
-                    egui::Shape::Text(t) if t.galley.text() == text => Some((t.pos, t.galley.clone())),
+                    egui::Shape::Text(t) if t.galley.text() == text => {
+                        Some((t.pos, t.galley.clone()))
+                    }
                     _ => None,
                 })
                 .expect("description missing");
             let bounds = Rect::from_min_size(pos, galley.size());
-            assert!(!galley.elided && row.contains_rect(bounds), "{width}: {bounds:?} in {row:?}");
+            assert!(
+                !galley.elided && row.contains_rect(bounds),
+                "{width}: {bounds:?} in {row:?}"
+            );
             assert!(bounds.right() <= row.right() - 120.0);
             assert_eq!(galley.rows.len() > 1, width < 500.0);
         }
@@ -1978,10 +2674,14 @@ mod tests {
                     spots[2] = check_chip(ui, "Laughs", &mut ticked).rect;
                 });
             });
-            let ringed = spots.map(|spot| out.shapes.iter().any(|s| match &s.shape {
-                egui::Shape::Rect(r) => r.rect == spot.expand(3.0) && r.stroke.color == col_acc2(),
-                _ => false,
-            }));
+            let ringed = spots.map(|spot| {
+                out.shapes.iter().any(|s| match &s.shape {
+                    egui::Shape::Rect(r) => {
+                        r.rect == spot.expand(3.0) && r.stroke.color == col_acc2()
+                    }
+                    _ => false,
+                })
+            });
             let focused = out.platform_output.events.iter().find_map(|e| match e {
                 OutputEvent::FocusGained(info) => info.label.clone(),
                 _ => None,
@@ -1994,7 +2694,10 @@ mod tests {
         for spot in spots {
             let pos = spot.center();
             let button = |pressed| egui::Event::PointerButton {
-                pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default(),
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
             };
             run(vec![egui::Event::PointerMoved(pos)]);
             run(vec![button(true)]);
@@ -2002,9 +2705,16 @@ mod tests {
             assert_eq!(run(vec![]).1, [false; 3]);
         }
         let tab = |pressed| egui::Event::Key {
-            key: egui::Key::Tab, physical_key: None, pressed, repeat: false, modifiers: Default::default(),
+            key: egui::Key::Tab,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Default::default(),
         };
-        for (i, name) in ["Show mouse cursor", "Open folder", "Laughs"].into_iter().enumerate() {
+        for (i, name) in ["Show mouse cursor", "Open folder", "Laughs"]
+            .into_iter()
+            .enumerate()
+        {
             let first = run(vec![tab(true), tab(false)]);
             let second = run(vec![]);
             assert_eq!(first.2.or(second.2).as_deref(), Some(name));
@@ -2025,7 +2735,8 @@ mod tests {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     text_button_row(ui, 28.0, |ui| {
                         text = ui.label("Find your screenshots").rect;
-                        button = ghost_button(ui, Some(Icon::Folder), "Open folder", 28.0, false).rect;
+                        button =
+                            ghost_button(ui, Some(Icon::Folder), "Open folder", 28.0, false).rect;
                     });
                 });
             });
@@ -2063,7 +2774,11 @@ mod tests {
             seen_fwd.insert(snap_slider_value(t, 0, 60, 10, 210.0));
         }
         for expected in 0..=60 {
-            assert!(seen_fwd.contains(&expected), "missing forward value {}", expected);
+            assert!(
+                seen_fwd.contains(&expected),
+                "missing forward value {}",
+                expected
+            );
         }
     }
 }

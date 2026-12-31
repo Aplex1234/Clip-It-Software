@@ -191,6 +191,229 @@ enum SherpaOnnxOfflineStream {}
 enum SherpaOnnxKeywordSpotter {}
 enum SherpaOnnxOnlineRecognizer {}
 enum SherpaOnnxOnlineStream {}
+enum SherpaOnnxOfflineRecognizer {}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct SherpaOnnxOfflineTransducerModelConfig {
+    encoder: *const c_char,
+    decoder: *const c_char,
+    joiner: *const c_char,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct SherpaOnnxOfflineParaformerModelConfig {
+    model: *const c_char,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct SherpaOnnxOfflineNemoEncDecCtcModelConfig {
+    model: *const c_char,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct SherpaOnnxOfflineWhisperModelConfig {
+    encoder: *const c_char,
+    decoder: *const c_char,
+    language: *const c_char,
+    task: *const c_char,
+    tail_paddings: i32,
+    enable_token_timestamps: i32,
+    enable_segment_timestamps: i32,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct SherpaOnnxOfflineCanaryModelConfig {
+    encoder: *const c_char,
+    decoder: *const c_char,
+    src_lang: *const c_char,
+    tgt_lang: *const c_char,
+    use_pnc: i32,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct SherpaOnnxOfflineCohereTranscribeModelConfig {
+    encoder: *const c_char,
+    decoder: *const c_char,
+    language: *const c_char,
+    use_punct: i32,
+    use_itn: i32,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct SherpaOnnxOfflineFireRedAsrModelConfig {
+    encoder: *const c_char,
+    decoder: *const c_char,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct SherpaOnnxOfflineFireRedAsrCtcModelConfig {
+    model: *const c_char,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct SherpaOnnxOfflineW2vBertCtcModelConfig {
+    model: *const c_char,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct SherpaOnnxOfflineMoonshineModelConfig {
+    preprocessor: *const c_char,
+    encoder: *const c_char,
+    uncached_decoder: *const c_char,
+    cached_decoder: *const c_char,
+    merged_decoder: *const c_char,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct SherpaOnnxOfflineTdnnModelConfig {
+    model: *const c_char,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct SherpaOnnxOfflineLMConfig {
+    model: *const c_char,
+    scale: c_float,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct SherpaOnnxOfflineSenseVoiceModelConfig {
+    model: *const c_char,
+    language: *const c_char,
+    use_itn: i32,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct SherpaOnnxOfflineDolphinModelConfig {
+    model: *const c_char,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct SherpaOnnxOfflineZipformerCtcModelConfig {
+    model: *const c_char,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct SherpaOnnxOfflineWenetCtcModelConfig {
+    model: *const c_char,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct SherpaOnnxOfflineOmnilingualAsrCtcModelConfig {
+    model: *const c_char,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct SherpaOnnxOfflineFunASRNanoModelConfig {
+    encoder_adaptor: *const c_char,
+    llm: *const c_char,
+    embedding: *const c_char,
+    tokenizer: *const c_char,
+    system_prompt: *const c_char,
+    user_prompt: *const c_char,
+    max_new_tokens: i32,
+    temperature: c_float,
+    top_p: c_float,
+    seed: i32,
+    language: *const c_char,
+    itn: i32,
+    hotwords: *const c_char,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct SherpaOnnxOfflineQwen3ASRModelConfig {
+    conv_frontend: *const c_char,
+    encoder: *const c_char,
+    decoder: *const c_char,
+    tokenizer: *const c_char,
+    max_total_len: i32,
+    max_new_tokens: i32,
+    temperature: c_float,
+    top_p: c_float,
+    seed: i32,
+    hotwords: *const c_char,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct SherpaOnnxOfflineMedAsrCtcModelConfig {
+    model: *const c_char,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct SherpaOnnxOfflineCtcFstDecoderConfig {
+    graph: *const c_char,
+    max_active: i32,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct SherpaOnnxOfflineModelConfig {
+    transducer: SherpaOnnxOfflineTransducerModelConfig,
+    paraformer: SherpaOnnxOfflineParaformerModelConfig,
+    nemo_ctc: SherpaOnnxOfflineNemoEncDecCtcModelConfig,
+    whisper: SherpaOnnxOfflineWhisperModelConfig,
+    tdnn: SherpaOnnxOfflineTdnnModelConfig,
+    tokens: *const c_char,
+    num_threads: i32,
+    debug: i32,
+    provider: *const c_char,
+    model_type: *const c_char,
+    modeling_unit: *const c_char,
+    bpe_vocab: *const c_char,
+    telespeech_ctc: *const c_char,
+    sense_voice: SherpaOnnxOfflineSenseVoiceModelConfig,
+    moonshine: SherpaOnnxOfflineMoonshineModelConfig,
+    fire_red_asr: SherpaOnnxOfflineFireRedAsrModelConfig,
+    dolphin: SherpaOnnxOfflineDolphinModelConfig,
+    zipformer_ctc: SherpaOnnxOfflineZipformerCtcModelConfig,
+    canary: SherpaOnnxOfflineCanaryModelConfig,
+    wenet_ctc: SherpaOnnxOfflineWenetCtcModelConfig,
+    omnilingual: SherpaOnnxOfflineOmnilingualAsrCtcModelConfig,
+    medasr: SherpaOnnxOfflineMedAsrCtcModelConfig,
+    funasr_nano: SherpaOnnxOfflineFunASRNanoModelConfig,
+    fire_red_asr_ctc: SherpaOnnxOfflineFireRedAsrCtcModelConfig,
+    qwen3_asr: SherpaOnnxOfflineQwen3ASRModelConfig,
+    cohere_transcribe: SherpaOnnxOfflineCohereTranscribeModelConfig,
+    w2v_bert_ctc: SherpaOnnxOfflineW2vBertCtcModelConfig,
+    kaldi: SherpaOnnxKaldiModelConfig,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct SherpaOnnxOfflineRecognizerConfig {
+    feat_config: SherpaOnnxFeatureConfig,
+    model_config: SherpaOnnxOfflineModelConfig,
+    lm_config: SherpaOnnxOfflineLMConfig,
+    decoding_method: *const c_char,
+    max_active_paths: i32,
+    hotwords_file: *const c_char,
+    hotwords_score: c_float,
+    rule_fsts: *const c_char,
+    rule_fars: *const c_char,
+    blank_penalty: c_float,
+    hr: SherpaOnnxHomophoneReplacerConfig,
+    ctc_fst_decoder_config: SherpaOnnxOfflineCtcFstDecoderConfig,
+}
 
 // ============================================================================
 // Dynamic library table
@@ -245,9 +468,8 @@ struct SherpaApi {
         *const SherpaOnnxOnlineRecognizerConfig,
     ) -> *const SherpaOnnxOnlineRecognizer,
     destroy_online_recognizer: unsafe extern "C" fn(*const SherpaOnnxOnlineRecognizer),
-    create_online_stream: unsafe extern "C" fn(
-        *const SherpaOnnxOnlineRecognizer,
-    ) -> *const SherpaOnnxOnlineStream,
+    create_online_stream:
+        unsafe extern "C" fn(*const SherpaOnnxOnlineRecognizer) -> *const SherpaOnnxOnlineStream,
     create_online_stream_with_hotwords: unsafe extern "C" fn(
         *const SherpaOnnxOnlineRecognizer,
         *const c_char,
@@ -269,6 +491,24 @@ struct SherpaApi {
         *const SherpaOnnxOnlineRecognizer,
         *const SherpaOnnxOnlineStream,
     ) -> i32,
+
+    // Offline ASR recognizer (used for on-demand clip subtitles)
+    create_offline_recognizer: unsafe extern "C" fn(
+        *const SherpaOnnxOfflineRecognizerConfig,
+    ) -> *const SherpaOnnxOfflineRecognizer,
+    destroy_offline_recognizer: unsafe extern "C" fn(*const SherpaOnnxOfflineRecognizer),
+    create_offline_stream:
+        unsafe extern "C" fn(*const SherpaOnnxOfflineRecognizer) -> *const SherpaOnnxOfflineStream,
+    decode_offline_stream:
+        unsafe extern "C" fn(*const SherpaOnnxOfflineRecognizer, *const SherpaOnnxOfflineStream),
+    decode_multiple_offline_streams: unsafe extern "C" fn(
+        *const SherpaOnnxOfflineRecognizer,
+        *const *const SherpaOnnxOfflineStream,
+        i32,
+    ),
+    get_offline_stream_result_json:
+        unsafe extern "C" fn(*const SherpaOnnxOfflineStream) -> *const c_char,
+    destroy_offline_stream_result_json: unsafe extern "C" fn(*const c_char),
 }
 
 // Function pointers in the loaded DLL are process-global and thread-safe to share.
@@ -431,9 +671,7 @@ unsafe fn bind_symbols(ort_lib: Option<Library>, lib: Library) -> Result<SherpaA
     );
     let create_online_stream = sym!(
         b"SherpaOnnxCreateOnlineStream\0",
-        unsafe extern "C" fn(
-            *const SherpaOnnxOnlineRecognizer,
-        ) -> *const SherpaOnnxOnlineStream
+        unsafe extern "C" fn(*const SherpaOnnxOnlineRecognizer) -> *const SherpaOnnxOnlineStream
     );
     let create_online_stream_with_hotwords = sym!(
         b"SherpaOnnxCreateOnlineStreamWithHotwords\0",
@@ -476,6 +714,41 @@ unsafe fn bind_symbols(ort_lib: Option<Library>, lib: Library) -> Result<SherpaA
         ) -> i32
     );
 
+    let create_offline_recognizer = sym!(
+        b"SherpaOnnxCreateOfflineRecognizer\0",
+        unsafe extern "C" fn(
+            *const SherpaOnnxOfflineRecognizerConfig,
+        ) -> *const SherpaOnnxOfflineRecognizer
+    );
+    let destroy_offline_recognizer = sym!(
+        b"SherpaOnnxDestroyOfflineRecognizer\0",
+        unsafe extern "C" fn(*const SherpaOnnxOfflineRecognizer)
+    );
+    let create_offline_stream = sym!(
+        b"SherpaOnnxCreateOfflineStream\0",
+        unsafe extern "C" fn(*const SherpaOnnxOfflineRecognizer) -> *const SherpaOnnxOfflineStream
+    );
+    let decode_offline_stream = sym!(
+        b"SherpaOnnxDecodeOfflineStream\0",
+        unsafe extern "C" fn(*const SherpaOnnxOfflineRecognizer, *const SherpaOnnxOfflineStream)
+    );
+    let decode_multiple_offline_streams = sym!(
+        b"SherpaOnnxDecodeMultipleOfflineStreams\0",
+        unsafe extern "C" fn(
+            *const SherpaOnnxOfflineRecognizer,
+            *const *const SherpaOnnxOfflineStream,
+            i32,
+        )
+    );
+    let get_offline_stream_result_json = sym!(
+        b"SherpaOnnxGetOfflineStreamResultAsJson\0",
+        unsafe extern "C" fn(*const SherpaOnnxOfflineStream) -> *const c_char
+    );
+    let destroy_offline_stream_result_json = sym!(
+        b"SherpaOnnxDestroyOfflineStreamResultJson\0",
+        unsafe extern "C" fn(*const c_char)
+    );
+
     Ok(SherpaApi {
         _ort_lib: ort_lib,
         _lib: lib,
@@ -506,6 +779,13 @@ unsafe fn bind_symbols(ort_lib: Option<Library>, lib: Library) -> Result<SherpaA
         destroy_online_recognizer_result,
         reset_online_stream,
         is_online_stream_endpoint,
+        create_offline_recognizer,
+        destroy_offline_recognizer,
+        create_offline_stream,
+        decode_offline_stream,
+        decode_multiple_offline_streams,
+        get_offline_stream_result_json,
+        destroy_offline_stream_result_json,
     })
 }
 
@@ -531,7 +811,12 @@ pub struct AudioTagger {
 unsafe impl Send for AudioTagger {}
 
 impl AudioTagger {
-    pub fn new_ced(onnx_path: &Path, labels_path: &Path, num_threads: i32, top_k: i32) -> Result<Self> {
+    pub fn new_ced(
+        onnx_path: &Path,
+        labels_path: &Path,
+        num_threads: i32,
+        top_k: i32,
+    ) -> Result<Self> {
         let api = load_api()?;
         let ced_c = path_to_cstring(onnx_path)?;
         let labels_c = path_to_cstring(labels_path)?;
@@ -734,7 +1019,9 @@ impl KeywordSpotter {
             let kw = if (*res).keyword.is_null() {
                 String::new()
             } else {
-                CStr::from_ptr((*res).keyword).to_string_lossy().into_owned()
+                CStr::from_ptr((*res).keyword)
+                    .to_string_lossy()
+                    .into_owned()
             };
             (self.api.destroy_kws_result)(res);
             kw
@@ -796,7 +1083,6 @@ pub struct OnlineStream {
 unsafe impl Send for OnlineStream {}
 
 impl OnlineRecognizer {
-
     pub fn streaming_transducer(
         tokens: &Path,
         encoder: &Path,
@@ -805,12 +1091,22 @@ impl OnlineRecognizer {
         num_threads: i32,
         beam_search: bool,
     ) -> Result<Self> {
-        Self::build(tokens, Some([encoder, decoder, joiner]), None, num_threads, beam_search)
+        Self::build(
+            tokens,
+            Some([encoder, decoder, joiner]),
+            None,
+            num_threads,
+            beam_search,
+        )
     }
 
     /// One-file streaming model whose output is already the answer for each step.
     pub fn small_ctc(tokens: &Path, model: &Path, num_threads: i32) -> Result<Self> {
-        anyhow::ensure!(tokens.is_file() && model.is_file(), "missing {}", model.display());
+        anyhow::ensure!(
+            tokens.is_file() && model.is_file(),
+            "missing {}",
+            model.display()
+        );
         Self::build(tokens, None, Some(model), num_threads, false)
     }
 
@@ -831,7 +1127,12 @@ impl OnlineRecognizer {
         let ctc_c = ctc.map(path_to_cstring).transpose()?;
         let or_null = |s: &Option<CString>| s.as_ref().map_or(ptr::null(), |s| s.as_ptr());
         let provider_c = CString::new("cpu").unwrap();
-        let decoding_c = CString::new(if beam_search { "modified_beam_search" } else { "greedy_search" }).unwrap();
+        let decoding_c = CString::new(if beam_search {
+            "modified_beam_search"
+        } else {
+            "greedy_search"
+        })
+        .unwrap();
         let empty_c = CString::new("").unwrap();
 
         let cfg = SherpaOnnxOnlineRecognizerConfig {
@@ -849,7 +1150,9 @@ impl OnlineRecognizer {
                     encoder: ptr::null(),
                     decoder: ptr::null(),
                 },
-                zipformer2_ctc: SherpaOnnxOnlineZipformer2CtcModelConfig { model: or_null(&ctc_c) },
+                zipformer2_ctc: SherpaOnnxOnlineZipformer2CtcModelConfig {
+                    model: or_null(&ctc_c),
+                },
                 tokens: tokens_c.as_ptr(),
                 num_threads,
                 provider: provider_c.as_ptr(),
@@ -978,6 +1281,184 @@ impl Drop for OnlineStream {
     fn drop(&mut self) {
         if !self.ptr.is_null() {
             unsafe { (self.api.destroy_online_stream)(self.ptr) };
+            self.ptr = ptr::null();
+        }
+    }
+}
+
+// ============================================================================
+// Safe OfflineRecognizer wrapper (Parakeet TDT for on-demand clip subtitles)
+// ============================================================================
+
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+pub struct OfflineTranscription {
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub tokens: Vec<String>,
+    #[serde(default)]
+    pub timestamps: Vec<f32>,
+    #[serde(default)]
+    pub durations: Vec<f32>,
+}
+
+pub struct OfflineRecognizer {
+    api: &'static SherpaApi,
+    ptr: *const SherpaOnnxOfflineRecognizer,
+}
+
+unsafe impl Send for OfflineRecognizer {}
+
+impl OfflineRecognizer {
+    pub fn new_nemo_transducer(
+        tokens: &Path,
+        encoder: &Path,
+        decoder: &Path,
+        joiner: &Path,
+        num_threads: i32,
+    ) -> Result<Self> {
+        let api = load_api()?;
+        let tokens_c = path_to_cstring(tokens)?;
+        let enc_c = path_to_cstring(encoder)?;
+        let dec_c = path_to_cstring(decoder)?;
+        let joi_c = path_to_cstring(joiner)?;
+        let provider_c = CString::new("cpu").unwrap();
+        let model_type_c = CString::new("nemo_transducer").unwrap();
+        let decoding_c = CString::new("greedy_search").unwrap();
+
+        let mut cfg: SherpaOnnxOfflineRecognizerConfig = unsafe { std::mem::zeroed() };
+        cfg.feat_config.sample_rate = 16_000;
+        cfg.feat_config.feature_dim = 80;
+        cfg.model_config.transducer.encoder = enc_c.as_ptr();
+        cfg.model_config.transducer.decoder = dec_c.as_ptr();
+        cfg.model_config.transducer.joiner = joi_c.as_ptr();
+        cfg.model_config.tokens = tokens_c.as_ptr();
+        cfg.model_config.num_threads = num_threads.max(1);
+        cfg.model_config.debug = 0;
+        cfg.model_config.provider = provider_c.as_ptr();
+        cfg.model_config.model_type = model_type_c.as_ptr();
+        cfg.decoding_method = decoding_c.as_ptr();
+
+        let ptr = unsafe { (api.create_offline_recognizer)(&cfg) };
+        if ptr.is_null() {
+            return Err(anyhow!(
+                "SherpaOnnxCreateOfflineRecognizer returned NULL for encoder {}",
+                encoder.display()
+            ));
+        }
+        Ok(Self { api, ptr })
+    }
+
+    pub fn transcribe(&self, sample_rate: i32, samples: &[f32]) -> Result<OfflineTranscription> {
+        if samples.is_empty() {
+            return Ok(OfflineTranscription::default());
+        }
+        let n_samples = i32::try_from(samples.len())
+            .map_err(|_| anyhow!("audio slice too long for offline ASR"))?;
+        let stream = unsafe { (self.api.create_offline_stream)(self.ptr) };
+        if stream.is_null() {
+            return Err(anyhow!("SherpaOnnxCreateOfflineStream returned NULL"));
+        }
+        let res = (|| {
+            unsafe {
+                (self.api.accept_waveform_offline)(
+                    stream,
+                    sample_rate,
+                    samples.as_ptr(),
+                    n_samples,
+                );
+                (self.api.decode_offline_stream)(self.ptr, stream);
+            }
+            self.read_stream_result(stream)
+        })();
+        unsafe { (self.api.destroy_offline_stream)(stream) };
+        res
+    }
+
+    /// Decode multiple utterances in a single batched ONNX Runtime call.
+    pub fn transcribe_batch(
+        &self,
+        sample_rate: i32,
+        chunks: &[&[f32]],
+    ) -> Result<Vec<OfflineTranscription>> {
+        if chunks.is_empty() {
+            return Ok(Vec::new());
+        }
+        if chunks.len() == 1 {
+            return Ok(vec![self.transcribe(sample_rate, chunks[0])?]);
+        }
+
+        let mut streams: Vec<*const SherpaOnnxOfflineStream> = Vec::with_capacity(chunks.len());
+        let mut active_indices: Vec<usize> = Vec::with_capacity(chunks.len());
+        let mut results: Vec<OfflineTranscription> =
+            vec![OfflineTranscription::default(); chunks.len()];
+
+        let batch_res = (|| -> Result<()> {
+            for (idx, &samples) in chunks.iter().enumerate() {
+                if samples.is_empty() {
+                    continue;
+                }
+                let n_samples = i32::try_from(samples.len())
+                    .map_err(|_| anyhow!("audio slice too long for offline ASR"))?;
+                let stream = unsafe { (self.api.create_offline_stream)(self.ptr) };
+                if stream.is_null() {
+                    return Err(anyhow!("SherpaOnnxCreateOfflineStream returned NULL"));
+                }
+                streams.push(stream);
+                active_indices.push(idx);
+                unsafe {
+                    (self.api.accept_waveform_offline)(
+                        stream,
+                        sample_rate,
+                        samples.as_ptr(),
+                        n_samples,
+                    );
+                }
+            }
+            if !streams.is_empty() {
+                unsafe {
+                    (self.api.decode_multiple_offline_streams)(
+                        self.ptr,
+                        streams.as_ptr(),
+                        streams.len() as i32,
+                    );
+                }
+                for (stream, orig_idx) in streams.iter().zip(active_indices.iter()) {
+                    results[*orig_idx] = self.read_stream_result(*stream)?;
+                }
+            }
+            Ok(())
+        })();
+
+        for stream in streams {
+            unsafe { (self.api.destroy_offline_stream)(stream) };
+        }
+        batch_res?;
+        Ok(results)
+    }
+
+    fn read_stream_result(
+        &self,
+        stream: *const SherpaOnnxOfflineStream,
+    ) -> Result<OfflineTranscription> {
+        let json_ptr = unsafe { (self.api.get_offline_stream_result_json)(stream) };
+        if json_ptr.is_null() {
+            return Ok(OfflineTranscription::default());
+        }
+        let raw = unsafe { CStr::from_ptr(json_ptr) }
+            .to_string_lossy()
+            .into_owned();
+        unsafe { (self.api.destroy_offline_stream_result_json)(json_ptr) };
+        let parsed: OfflineTranscription =
+            serde_json::from_str(&raw).context("parsing offline ASR result JSON")?;
+        Ok(parsed)
+    }
+}
+
+impl Drop for OfflineRecognizer {
+    fn drop(&mut self) {
+        if !self.ptr.is_null() {
+            unsafe { (self.api.destroy_offline_recognizer)(self.ptr) };
             self.ptr = ptr::null();
         }
     }

@@ -5,7 +5,8 @@
 use std::sync::OnceLock;
 
 /// Short, common spoken words used to build near misses.
-const WORDS: &str = "a about after again all alone and any are arm ask at away back bad bag ball bang bank bar \
+const WORDS: &str =
+    "a about after again all alone and any are arm ask at away back bad bag ball bang bank bar \
     base bat be beat bed bell best bet big bike bit bite black blast bless block blood blow blue \
     board boat body bomb bone book boost boss both bow box boy brain brake brave bread break \
     bridge bright bring broke brown buck bug build bump burn bus but buy cab cake call came camp \
@@ -51,7 +52,8 @@ const WORDS: &str = "a about after again all alone and any are arm ask at away b
 
 /// Words that carry little sound of their own, so swapping them makes poor decoys.
 const FILLER: &[&str] = &[
-    "a", "an", "the", "that", "this", "it", "is", "to", "of", "on", "in", "my", "me", "im", "lets", "dont", "i", "and",
+    "a", "an", "the", "that", "this", "it", "is", "to", "of", "on", "in", "my", "me", "im", "lets",
+    "dont", "i", "and",
 ];
 
 /// Consonants that are easy to confuse on a noisy microphone. C, S and T stand for ch, sh and th.
@@ -59,16 +61,64 @@ const CONFUSABLE: &[&str] = &["kgtp", "fsvz", "pbtk", "mn", "lrw", "dtg", "sjz"]
 
 /// Words spelled differently that sound the same. A decoy like this could block the real command.
 const HOMOPHONES: &[&str] = &[
-    "here hear", "there their they're", "for four", "to too two toe tow", "role roll", "whole hole", "our hour", "red read",
-    "brake break", "by buy bye", "son sun", "hi high", "sale sail", "wood would", "plain plane", "won one", "write right",
-    "no know", "way weigh", "wait weight", "see sea", "meet meat", "week weak", "wear where", "steel steal", "piece peace",
-    "blue blew", "new knew", "night knight", "not knot", "peak peek", "male mail", "made maid", "road rode", "tail tale",
-    "be bee", "eight ate", "great grate", "wrap rap", "heal heel he'll", "deer dear", "flour flower", "fair fare", "hey hay",
-    "past passed", "pour poor pore", "rain reign", "sight site cite", "war wore", "wave waive", "which witch", "your you're",
+    "here hear",
+    "there their they're",
+    "for four",
+    "to too two toe tow",
+    "role roll",
+    "whole hole",
+    "our hour",
+    "red read",
+    "brake break",
+    "by buy bye",
+    "son sun",
+    "hi high",
+    "sale sail",
+    "wood would",
+    "plain plane",
+    "won one",
+    "write right",
+    "no know",
+    "way weigh",
+    "wait weight",
+    "see sea",
+    "meet meat",
+    "week weak",
+    "wear where",
+    "steel steal",
+    "piece peace",
+    "blue blew",
+    "new knew",
+    "night knight",
+    "not knot",
+    "peak peek",
+    "male mail",
+    "made maid",
+    "road rode",
+    "tail tale",
+    "be bee",
+    "eight ate",
+    "great grate",
+    "wrap rap",
+    "heal heel he'll",
+    "deer dear",
+    "flour flower",
+    "fair fare",
+    "hey hay",
+    "past passed",
+    "pour poor pore",
+    "rain reign",
+    "sight site cite",
+    "war wore",
+    "wave waive",
+    "which witch",
+    "your you're",
 ];
 
 fn same_sound(a: &str, b: &str) -> bool {
-    HOMOPHONES.iter().any(|set| set.split(' ').any(|w| w == a) && set.split(' ').any(|w| w == b))
+    HOMOPHONES
+        .iter()
+        .any(|set| set.split(' ').any(|w| w == a) && set.split(' ').any(|w| w == b))
 }
 
 const MAX_DISTANCE: f32 = 2.3;
@@ -77,8 +127,22 @@ const MAX_DISTANCE: f32 = 2.3;
 fn sound(word: &str) -> String {
     let mut s = word.replace('\'', "");
     for (from, to) in [
-        ("kn", "n"), ("wr", "r"), ("ck", "k"), ("tch", "C"), ("ch", "C"), ("sh", "S"), ("th", "T"), ("ph", "f"),
-        ("qu", "kw"), ("eigh", "ay"), ("ai", "ay"), ("ey", "ay"), ("ow", "o"), ("oa", "o"), ("ea", "ee"), ("c", "k"),
+        ("kn", "n"),
+        ("wr", "r"),
+        ("ck", "k"),
+        ("tch", "C"),
+        ("ch", "C"),
+        ("sh", "S"),
+        ("th", "T"),
+        ("ph", "f"),
+        ("qu", "kw"),
+        ("eigh", "ay"),
+        ("ai", "ay"),
+        ("ey", "ay"),
+        ("ow", "o"),
+        ("oa", "o"),
+        ("ea", "ee"),
+        ("c", "k"),
     ] {
         s = s.replace(from, to);
     }
@@ -88,9 +152,15 @@ fn sound(word: &str) -> String {
 /// Opening consonants, first vowel sound, and the rest.
 fn parts(sound: &str) -> (&str, &str, &str) {
     let vowel = |c: char, first: bool| "aeiou".contains(c) || (c == 'y' && !first);
-    let start = sound.char_indices().find(|&(i, c)| vowel(c, i == 0)).map_or(sound.len(), |(i, _)| i);
+    let start = sound
+        .char_indices()
+        .find(|&(i, c)| vowel(c, i == 0))
+        .map_or(sound.len(), |(i, _)| i);
     let rest = &sound[start..];
-    let end = start + rest.find(|c: char| !"aeiouy".contains(c)).unwrap_or(rest.len());
+    let end = start
+        + rest
+            .find(|c: char| !"aeiouy".contains(c))
+            .unwrap_or(rest.len());
     (&sound[..start], &sound[start..end], &sound[end..])
 }
 
@@ -108,7 +178,10 @@ fn distance(a: &str, b: &str) -> f32 {
         for (j, &y) in b.iter().enumerate() {
             let swap = if x == y {
                 0.0
-            } else if CONFUSABLE.iter().any(|set| set.contains(x) && set.contains(y)) {
+            } else if CONFUSABLE
+                .iter()
+                .any(|set| set.contains(x) && set.contains(y))
+            {
                 0.6
             } else {
                 1.0
@@ -133,7 +206,13 @@ fn near_words(word: &str, limit: usize) -> Vec<&'static str> {
                 return None; // Same sound, so it could never be told apart.
             }
             let (o, v, c) = parts(s);
-            let vowel_cost = if v == vowel { 0.0 } else if o == onset { 0.4 } else { 1.6 };
+            let vowel_cost = if v == vowel {
+                0.0
+            } else if o == onset {
+                0.4
+            } else {
+                1.6
+            };
             let d = distance(onset, o) + distance(coda, c) + vowel_cost;
             (d > 0.0 && d <= MAX_DISTANCE).then_some((d, w))
         })
@@ -184,17 +263,26 @@ mod tests {
             ("snap that", "slap that"),
             ("got him", "got hit"),
         ] {
-            assert!(sound_alikes(phrase).iter().any(|p| p == expected), "{phrase} -> {expected}");
+            assert!(
+                sound_alikes(phrase).iter().any(|p| p == expected),
+                "{phrase} -> {expected}"
+            );
         }
     }
 
     #[test]
     fn never_returns_the_phrase_or_a_homophone() {
-        assert!(!sound_alikes("no way").iter().any(|p| p == "no way" || p == "know way"));
+        assert!(!sound_alikes("no way")
+            .iter()
+            .any(|p| p == "no way" || p == "know way"));
         assert!(sound_alikes("").is_empty());
         for (phrase, same) in [
-            ("right here", "right hear"), ("right there", "right their"), ("take two", "take to"), ("break it", "brake it"),
-            ("hi there", "high there"), ("whole thing", "hole thing"),
+            ("right here", "right hear"),
+            ("right there", "right their"),
+            ("take two", "take to"),
+            ("break it", "brake it"),
+            ("hi there", "high there"),
+            ("whole thing", "hole thing"),
         ] {
             assert!(!sound_alikes(phrase).iter().any(|p| p == same), "{phrase}");
         }

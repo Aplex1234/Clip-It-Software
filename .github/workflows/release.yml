@@ -115,12 +115,16 @@ jobs:
         run: |
           & .\tools\test_editor_bundle.ps1 -Bundle ".\dist-rust\ClipIt"
 
-      - name: Verify packaged installer
+      - name: Verify packaged installer and portable archive
         shell: pwsh
         run: |
           $installer = "dist\ClipIt-Setup-$env:APP_VERSION.exe"
           if (-not (Test-Path -LiteralPath $installer)) {
             throw "Missing required release asset: $installer"
+          }
+          $portable = "dist\ClipIt-Portable-$env:APP_VERSION.zip"
+          if (-not (Test-Path -LiteralPath $portable)) {
+            throw "Missing required release asset: $portable"
           }
           $feedPath = "dist-rust\ClipIt\update-feed.json"
           if (-not (Test-Path -LiteralPath $feedPath)) {
@@ -131,11 +135,13 @@ jobs:
             throw "update-feed.json does not reference this repository ($env:GITHUB_REPOSITORY)."
           }
 
-      - name: Upload the installer
+      - name: Upload release assets
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ClipIt-${{ env.APP_VERSION }}
-          path: Clip it!/dist/ClipIt-Setup-*.exe
+          path: |
+            Clip it!/dist/ClipIt-Setup-*.exe
+            Clip it!/dist/ClipIt-Portable-*.zip
           if-no-files-found: error
 
       - name: Prepare release notes
@@ -182,10 +188,12 @@ jobs:
         with:
           name: ClipIt-${{ needs.build.outputs.version }}
           path: dist
-      - name: Attest that this repository built the installer
+      - name: Attest that this repository built the release assets
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/ClipIt-Setup-*.exe
+          subject-path: |
+            dist/ClipIt-Setup-*.exe
+            dist/ClipIt-Portable-*.zip
 
   publish:
     if: github.ref_type == 'tag'
@@ -210,6 +218,6 @@ jobs:
           TAG: ${{ needs.build.outputs.tag }}
           VERSION: ${{ needs.build.outputs.version }}
         run: |
-          gh release create "$TAG" "dist/ClipIt-Setup-$VERSION.exe" \
+          gh release create "$TAG" "dist/ClipIt-Setup-$VERSION.exe" "dist/ClipIt-Portable-$VERSION.zip" \
             --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
             --title "Clip it! $TAG" --notes-file "notes/v$VERSION.md"

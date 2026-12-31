@@ -169,7 +169,9 @@ pub(super) fn row(ui: &mut egui::Ui, color: &mut Color32) -> bool {
                 *color = last;
             }
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| custom(ui, color));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            custom(ui, color)
+        });
     });
     before != *color
 }

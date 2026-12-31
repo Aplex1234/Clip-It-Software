@@ -649,7 +649,13 @@ fn paint_toast(t: &ToastState, v: &ToastView, s: f32) -> (Painter, Vec<TextItem>
         let mut p = Painter::new(w, h, s, (MX * s).round(), (MT * s).round());
         let mut texts = Vec::new();
 
-        p.card(width, height, MINI_RADIUS, &[(5.0, 14.0, 0.30), (1.0, 4.0, 0.36)], 0.045);
+        p.card(
+            width,
+            height,
+            MINI_RADIUS,
+            &[(5.0, 14.0, 0.30), (1.0, 4.0, 0.36)],
+            0.045,
+        );
 
         let accent = mode_accent(t.mode);
         let (bx, by) = (20., height * 0.5);
@@ -680,7 +686,13 @@ fn paint_toast(t: &ToastState, v: &ToastView, s: f32) -> (Painter, Vec<TextItem>
     let mut p = Painter::new(w, h, s, (MX * s).round(), (MT * s).round());
     let mut texts = Vec::new();
 
-    p.card(CARD_W, CARD_H, RADIUS, &[(7.0, 20.0, 0.34), (1.5, 5.0, 0.40)], 0.045);
+    p.card(
+        CARD_W,
+        CARD_H,
+        RADIUS,
+        &[(7.0, 20.0, 0.34), (1.5, 5.0, 0.40)],
+        0.045,
+    );
 
     // Status badge
     let accent = mode_accent(t.mode);
@@ -752,7 +764,14 @@ fn paint_toast(t: &ToastState, v: &ToastView, s: f32) -> (Painter, Vec<TextItem>
         let border = mix(line2(), line_hover(), v.hover[1]);
         p.fill_circle(nx, ny, NF_RAD, bg);
         p.stroke_circle(nx, ny, NF_RAD - 0.5, 1.0, border);
-        thumbs_down(&mut p, nx, ny + 0.5, 16.5, 1.45, mix(ink2(), ink1(), v.hover[1]));
+        thumbs_down(
+            &mut p,
+            nx,
+            ny + 0.5,
+            16.5,
+            1.45,
+            mix(ink2(), ink1(), v.hover[1]),
+        );
     }
 
     // Close ×
@@ -911,7 +930,10 @@ impl ToastUi {
             if self.pressed == self.hover {
                 pr[i] = 1.0;
             }
-        } else if self.hover == Hit::Body && !actions && self.toast.as_ref().is_some_and(|t| t.entry_id.is_none()) {
+        } else if self.hover == Hit::Body
+            && !actions
+            && self.toast.as_ref().is_some_and(|t| t.entry_id.is_none())
+        {
             // Whole toast dismisses: hint at it by lighting the close button.
             hv[2] = 0.6;
             if self.pressed == Hit::Body {

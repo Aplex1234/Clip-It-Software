@@ -16,6 +16,7 @@ param(
     [string]$TagName = "",
     [string]$SignerThumbprint = "",
     [switch]$Store,
+    [switch]$PortableOnly,
     [switch]$SkipBuild
 )
 
@@ -209,6 +210,48 @@ try {
     $distDir = Join-Path $Root "dist"
     New-Item -ItemType Directory -Force -Path $distDir | Out-Null
 
+    # Always package the portable ZIP alongside the installer.
+    $portableStage = Join-Path $Root "dist-rust\ClipItPortable"
+    if (Test-Path -LiteralPath $portableStage) {
+        Remove-Item -LiteralPath $portableStage -Recurse -Force
+    }
+    Copy-Item -LiteralPath $stageDir -Destination $portableStage -Recurse -Force
+    New-Item -ItemType Directory -Force -Path (Join-Path $portableStage "data") | Out-Null
+    $portableReadme = @(
+        "Clip it! Portable Mode"
+        ""
+        "This file tells Clip it! to store all settings, clip history, logs, and"
+        "downloaded models inside the 'data' folder right next to clip-it.exe."
+        ""
+        "To update later, download the new portable ZIP and extract it over this"
+        "folder. Your 'data' folder and settings will stay intact."
+        ""
+        "Delete this file if you want Clip it! to use the standard Windows AppData folder."
+    ) -join "`r`n"
+    [System.IO.File]::WriteAllText(
+        (Join-Path $portableStage "portable.txt"),
+        $portableReadme + "`r`n",
+        [System.Text.UTF8Encoding]::new($false)
+    )
+
+    $portableZipName = "ClipIt-Portable-$Version.zip"
+    $portableZipPath = Join-Path $distDir $portableZipName
+    if (Test-Path -LiteralPath $portableZipPath) {
+        Remove-Item -LiteralPath $portableZipPath -Force
+    }
+    Write-Host "Building portable archive $portableZipName..."
+    Compress-Archive -Path (Join-Path $portableStage "*") -DestinationPath $portableZipPath -CompressionLevel Optimal
+    if (-not (Test-Path -LiteralPath $portableZipPath)) {
+        throw "Failed to create portable archive at $portableZipPath."
+    }
+
+    if ($PortableOnly) {
+        Write-Host "Packaged Clip it! v${Version} (portable only):"
+        Write-Host "  Portable folder : $portableStage"
+        Write-Host "  Portable ZIP    : $portableZipPath"
+        return
+    }
+
     $installerName = "ClipIt-Setup-$Version.exe"
     $installerPath = Join-Path $distDir $installerName
     if (Test-Path -LiteralPath $installerPath) {
@@ -232,8 +275,9 @@ try {
     }
 
     Write-Host "Packaged Clip it! v${Version}:"
-    Write-Host "  Staged app : $stageDir"
-    Write-Host "  Installer  : $installerPath"
+    Write-Host "  Staged app   : $stageDir"
+    Write-Host "  Installer    : $installerPath"
+    Write-Host "  Portable ZIP : $portableZipPath"
 } finally {
     Pop-Location
 }

@@ -33,7 +33,7 @@ impl DiskCache {
 
     fn file(&self, path: &Path, tier: usize) -> PathBuf {
         let id = Sha256::digest(path.as_os_str().as_encoded_bytes());
-        self.root.join(format!("{id:x}-{tier}.rgba"))
+        self.root.join(format!("{id:x}-{tier}-v2.rgba"))
     }
 
     pub fn remove(&self, path: &Path, tier: usize) {

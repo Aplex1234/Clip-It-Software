@@ -27,7 +27,8 @@ use windows::Win32::Media::Audio::{
 
 const WAVE_FORMAT_EXTENSIBLE_TAG: u16 = 0xFFFE;
 // {00000003-0000-0010-8000-00AA00389B71}
-const KSDATAFORMAT_SUBTYPE_IEEE_FLOAT: GUID = GUID::from_u128(0x00000003_0000_0010_8000_00aa00389b71);
+const KSDATAFORMAT_SUBTYPE_IEEE_FLOAT: GUID =
+    GUID::from_u128(0x00000003_0000_0010_8000_00aa00389b71);
 use windows::Win32::System::Com::StructuredStorage::{
     PropVariantToStringAlloc, PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0,
 };
@@ -209,7 +210,7 @@ impl OwnedEvent {
 
 impl Drop for OwnedEvent {
     fn drop(&mut self) {
-        if !self.0.0.is_null() {
+        if !self.0 .0.is_null() {
             unsafe {
                 let _ = CloseHandle(self.0);
             }
@@ -260,8 +261,9 @@ impl IActivateAudioInterfaceCompletionHandler_Impl for LoopbackActivationHandler
             let mut iface = None;
             unsafe { op.GetActivateResult(&mut hr, &mut iface)? };
             hr.ok()?;
-            let unk = iface
-                .ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_NOINTERFACE))?;
+            let unk = iface.ok_or_else(|| {
+                windows::core::Error::from(windows::Win32::Foundation::E_NOINTERFACE)
+            })?;
             unk.cast::<IAudioClient>()
         })();
         let (lock, cv) = &*self.done;
@@ -332,7 +334,6 @@ unsafe fn activate_process_exclusion_loopback() -> Result<IAudioClient> {
 }
 
 impl WasapiCapture {
-
     /// Open capture, optionally excluding Clip it!'s own process audio when capturing the
     /// default speaker loopback (so notification chimes and editor playback stay out of clips).
     pub fn open_with_options(name: &str, is_loopback: bool, exclude_self: bool) -> Result<Self> {
@@ -342,8 +343,7 @@ impl WasapiCapture {
             // Try Windows process-exclusion loopback when capturing the system default speaker.
             if is_loopback && exclude_self {
                 let is_default = name.is_empty()
-                    || default_device_info(false)
-                        .is_ok_and(|def| def.id == info.id);
+                    || default_device_info(false).is_ok_and(|def| def.id == info.id);
                 if is_default {
                     if let Ok(client) = activate_process_exclusion_loopback() {
                         let channels: u16 = 2;
@@ -417,8 +417,8 @@ impl WasapiCapture {
             // Skip Windows' PCM autoconverter when the mic/device already runs natively at 48 kHz
             // so the audio passes through bit-clean without unnecessary resampling.
             let native_passthrough = native_sr == CAPTURE_SR && channels == native_channels;
-            let convert_flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
-                | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+            let convert_flags =
+                AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
             let preferred_flags = if native_passthrough {
                 loopback_flag
             } else {
@@ -488,7 +488,11 @@ impl WasapiCapture {
 
     /// Read exactly `num_frames` interleaved f32 frames (`num_frames * self.channels` samples).
     /// Returns `Ok(None)` if `stop` was signaled before completing the chunk.
-    pub fn read_frames(&mut self, num_frames: usize, stop: &AtomicBool) -> Result<Option<Vec<f32>>> {
+    pub fn read_frames(
+        &mut self,
+        num_frames: usize,
+        stop: &AtomicBool,
+    ) -> Result<Option<Vec<f32>>> {
         let needed_samples = num_frames * self.channels;
         let mut empty_wakeups = 0u32;
         while self.pending.len() < needed_samples {
@@ -512,9 +516,9 @@ impl WasapiCapture {
                         // (which causes micro-stutters/pops on USB or driver jitter).
                         let elapsed = self.last_packet.elapsed();
                         if self.is_loopback && elapsed >= Duration::from_millis(40) {
-                            let synth_frames =
-                                ((elapsed.as_secs_f64() * CAPTURE_SR as f64).round() as usize)
-                                    .min(num_frames);
+                            let synth_frames = ((elapsed.as_secs_f64() * CAPTURE_SR as f64).round()
+                                as usize)
+                                .min(num_frames);
                             if synth_frames > 0 {
                                 self.pending
                                     .resize(self.pending.len() + synth_frames * self.channels, 0.0);
@@ -532,9 +536,9 @@ impl WasapiCapture {
                     std::thread::sleep(Duration::from_millis(12));
                     let elapsed = self.last_packet.elapsed();
                     if self.is_loopback && elapsed >= Duration::from_millis(40) {
-                        let synth_frames =
-                            ((elapsed.as_secs_f64() * CAPTURE_SR as f64).round() as usize)
-                                .min(num_frames);
+                        let synth_frames = ((elapsed.as_secs_f64() * CAPTURE_SR as f64).round()
+                            as usize)
+                            .min(num_frames);
                         if synth_frames > 0 {
                             self.pending
                                 .resize(self.pending.len() + synth_frames * self.channels, 0.0);
@@ -551,7 +555,9 @@ impl WasapiCapture {
 
     // read_frames can return several chunks from one device wakeup.
     pub fn chunk_end(&self, epoch: Instant) -> f64 {
-        self.last_packet.saturating_duration_since(epoch).as_secs_f64()
+        self.last_packet
+            .saturating_duration_since(epoch)
+            .as_secs_f64()
             - self.pending.len() as f64 / (self.channels as f64 * CAPTURE_SR as f64)
     }
 
@@ -566,13 +572,8 @@ impl WasapiCapture {
                 let mut data_ptr = std::ptr::null_mut();
                 let mut frames_avail = 0u32;
                 let mut flags = 0u32;
-                self.capture.GetBuffer(
-                    &mut data_ptr,
-                    &mut frames_avail,
-                    &mut flags,
-                    None,
-                    None,
-                )?;
+                self.capture
+                    .GetBuffer(&mut data_ptr, &mut frames_avail, &mut flags, None, None)?;
                 if frames_avail == 0 {
                     self.capture.ReleaseBuffer(0)?;
                     break;
@@ -606,8 +607,8 @@ pub fn play_mono_f32(device_name: &str, sample_rate: u32, mono: &[f32]) -> Resul
     if mono.is_empty() {
         return Ok(());
     }
-    let (dev, _info) = open_device_by_name(false, device_name)
-        .or_else(|_| open_device_by_name(false, ""))?;
+    let (dev, _info) =
+        open_device_by_name(false, device_name).or_else(|_| open_device_by_name(false, ""))?;
 
     unsafe {
         let client: IAudioClient = dev.Activate(CLSCTX_ALL, None)?;

@@ -102,7 +102,9 @@ fn stats_ms(samples: &[f64]) -> (f64, f64, f64, f64) {
 #[test]
 #[ignore]
 fn bench_1_game_only_idle_ai_memory() {
-    println!("\n=== BENCH 1: Model footprint only (simulated v2.24.3 idle, then explicit unload) ===");
+    println!(
+        "\n=== BENCH 1: Model footprint only (simulated v2.24.3 idle, then explicit unload) ==="
+    );
 
     winutil::trim_working_set();
     std::thread::sleep(Duration::from_millis(100));
@@ -135,7 +137,10 @@ fn bench_1_game_only_idle_ai_memory() {
     voice.load();
     let deadline = Instant::now() + Duration::from_secs(30);
     while !voice.is_ready() {
-        assert!(Instant::now() < deadline, "VoxNexus ASR did not become ready");
+        assert!(
+            Instant::now() < deadline,
+            "VoxNexus ASR did not become ready"
+        );
         std::thread::sleep(Duration::from_millis(20));
     }
     let asr_ms = t_asr.elapsed().as_secs_f64() * 1000.0;
@@ -261,9 +266,7 @@ fn bench_2_360s_mono_mic_buffer_and_mix() {
     let m1 = MemSnapshot::now();
     let end_ts = chunks_360 as f64 * 0.05;
     let buffered_s = rec.buffered_seconds(Some(end_ts));
-    println!(
-        "\nMeasured 360s exact 1-ch mono mic feed (7,200 x 50ms chunks):"
-    );
+    println!("\nMeasured 360s exact 1-ch mono mic feed (7,200 x 50ms chunks):");
     println!(
         "  buffered_seconds = {:.2} s | feed_time = {:.2} ms | WS delta = {:+.2} MiB | Private delta = {:+.2} MiB",
         buffered_s,
@@ -278,7 +281,9 @@ fn bench_2_360s_mono_mic_buffer_and_mix() {
     let mut out_dur = 0.0f64;
     for _ in 0..5 {
         let t = Instant::now();
-        let (pcm, dur) = rec.mix_window_for(end_ts - 360.0, end_ts, true).expect("360s mix");
+        let (pcm, dur) = rec
+            .mix_window_for(end_ts - 360.0, end_ts, true)
+            .expect("360s mix");
         mix_1src_ms.push(t.elapsed().as_secs_f64() * 1000.0);
         out_samples = pcm.len();
         out_dur = dur;
@@ -309,7 +314,9 @@ fn bench_2_360s_mono_mic_buffer_and_mix() {
     let mut mix_2src_ms = Vec::new();
     for _ in 0..5 {
         let t = Instant::now();
-        let (pcm, _dur) = rec.mix_window_for(end_ts - 360.0, end_ts, true).expect("360s 2-src mix");
+        let (pcm, _dur) = rec
+            .mix_window_for(end_ts - 360.0, end_ts, true)
+            .expect("360s 2-src mix");
         mix_2src_ms.push(t.elapsed().as_secs_f64() * 1000.0);
         drop(pcm);
     }
@@ -347,7 +354,10 @@ fn bench_2_360s_mono_mic_buffer_and_mix() {
 
 fn find_bundled_ffmpeg() -> PathBuf {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let p = manifest_dir.join("native").join("ffmpeg").join("ffmpeg.exe");
+    let p = manifest_dir
+        .join("native")
+        .join("ffmpeg")
+        .join("ffmpeg.exe");
     assert!(p.is_file(), "bundled ffmpeg not found at {}", p.display());
     p
 }
@@ -370,7 +380,8 @@ fn generate_synthetic_mp4s(dir: &Path, count: usize) -> Vec<PathBuf> {
                 "testsrc2=size=1920x1080:rate=30:duration=2",
                 "-c:v",
                 "libx264",
-                "-threads", "2",
+                "-threads",
+                "2",
                 "-preset",
                 "ultrafast",
                 "-pix_fmt",
@@ -381,7 +392,11 @@ fn generate_synthetic_mp4s(dir: &Path, count: usize) -> Vec<PathBuf> {
             .arg(&out)
             .status()
             .expect("spawn bundled ffmpeg");
-        assert!(status.success(), "ffmpeg failed generating {}", out.display());
+        assert!(
+            status.success(),
+            "ffmpeg failed generating {}",
+            out.display()
+        );
         paths.push(out);
     }
     paths
@@ -508,5 +523,7 @@ fn bench_3_thumbnail_cold_and_reopened() {
         reopen_fresh_ms,
         reopen_fresh_ms / clip_count as f64
     );
-    for path in path_strs { cache2.invalidate(&path); }
+    for path in path_strs {
+        cache2.invalidate(&path);
+    }
 }

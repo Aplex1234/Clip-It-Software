@@ -12,10 +12,12 @@ use windows::Win32::Graphics::Direct3D::{ID3DBlob, D3D_PRIMITIVE_TOPOLOGY_TRIANG
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, GetObjectW, SelectObject,
-    BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, GetObjectW,
+    SelectObject, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
 };
-use windows::Win32::UI::WindowsAndMessaging::{DrawIconEx, GetIconInfo, DI_NORMAL, HCURSOR, ICONINFO};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DrawIconEx, GetIconInfo, DI_NORMAL, HCURSOR, ICONINFO,
+};
 
 /// GDI blends every pointer pixel linearly with what is behind it, so drawing it
 /// once over black and once over white describes it completely. This covers
@@ -79,7 +81,10 @@ impl Shape {
             }
         }
         let size = (bm.bmWidth, if mono { bm.bmHeight / 2 } else { bm.bmHeight });
-        anyhow::ensure!((1..=1024).contains(&size.0) && (1..=1024).contains(&size.1), "Unexpected cursor size");
+        anyhow::ensure!(
+            (1..=1024).contains(&size.0) && (1..=1024).contains(&size.1),
+            "Unexpected cursor size"
+        );
         Ok(Self {
             hotspot: (info.xHotspot as i32, info.yHotspot as i32),
             size,
@@ -167,12 +172,20 @@ impl Overlay {
         }
         let art = self.current.as_ref()?;
         let (left, top) = origin(&art.shape, x - c.mon_left, y - c.mon_top, c.width, c.height)?;
-        Some(Placed { shape: art.id, left, top })
+        Some(Placed {
+            shape: art.id,
+            left,
+            top,
+        })
     }
 
     fn load(&mut self, device: &ID3D11Device, cursor: HCURSOR) -> Result<()> {
         // Recheck occasionally in case Windows reuses a handle for a different shape.
-        if self.current.as_ref().is_some_and(|a| a.cursor == cursor && a.checked.elapsed() < Duration::from_secs(1)) {
+        if self
+            .current
+            .as_ref()
+            .is_some_and(|a| a.cursor == cursor && a.checked.elapsed() < Duration::from_secs(1))
+        {
             return Ok(());
         }
         let shape = Shape::read(cursor)?;
@@ -187,26 +200,30 @@ impl Overlay {
             MipLevels: 1,
             ArraySize: 1,
             Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             Usage: D3D11_USAGE_DEFAULT,
             BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
             CPUAccessFlags: 0,
             MiscFlags: 0,
         };
-        let texture = |pixels: &[u32]| -> Result<(ID3D11Texture2D, Option<ID3D11ShaderResourceView>)> {
-            let data = D3D11_SUBRESOURCE_DATA {
-                pSysMem: pixels.as_ptr().cast(),
-                SysMemPitch: desc.Width * 4,
-                SysMemSlicePitch: 0,
+        let texture =
+            |pixels: &[u32]| -> Result<(ID3D11Texture2D, Option<ID3D11ShaderResourceView>)> {
+                let data = D3D11_SUBRESOURCE_DATA {
+                    pSysMem: pixels.as_ptr().cast(),
+                    SysMemPitch: desc.Width * 4,
+                    SysMemSlicePitch: 0,
+                };
+                let (mut tex, mut view) = (None, None);
+                unsafe {
+                    device.CreateTexture2D(&desc, Some(&data), Some(&mut tex))?;
+                    let tex = tex.context("Missing cursor texture")?;
+                    device.CreateShaderResourceView(&tex, None, Some(&mut view))?;
+                    Ok((tex, view))
+                }
             };
-            let (mut tex, mut view) = (None, None);
-            unsafe {
-                device.CreateTexture2D(&desc, Some(&data), Some(&mut tex))?;
-                let tex = tex.context("Missing cursor texture")?;
-                device.CreateShaderResourceView(&tex, None, Some(&mut view))?;
-                Ok((tex, view))
-            }
-        };
         let (_, black) = texture(&shape.on_black)?;
         let (_, white) = texture(&shape.on_white)?;
         let (behind, under) = texture(&shape.on_black)?;
@@ -234,7 +251,9 @@ impl Overlay {
                 }
             }
         }
-        let (Some(gpu), Some(art)) = (&self.gpu, &self.current) else { return false };
+        let (Some(gpu), Some(art)) = (&self.gpu, &self.current) else {
+            return false;
+        };
         let (w, h) = art.shape.size;
         let (x, y, area) = visible(at, (w, h), c);
         let ctx = &c.context;
@@ -284,7 +303,16 @@ impl Overlay {
             back: 1,
         };
         unsafe {
-            c.context.CopySubresourceRegion(&c.latest_bgra, 0, area.left, area.top, 0, &art.behind, 0, Some(&saved));
+            c.context.CopySubresourceRegion(
+                &c.latest_bgra,
+                0,
+                area.left,
+                area.top,
+                0,
+                &art.behind,
+                0,
+                Some(&saved),
+            );
         }
     }
 }
@@ -308,8 +336,19 @@ impl Pipeline {
         let compile = |entry: PCSTR, target: PCSTR| -> Result<ID3DBlob> {
             let mut code = None;
             unsafe {
-                D3DCompile(SHADER.as_ptr().cast(), SHADER.len(), PCSTR::null(), None, None,
-                    entry, target, 0, 0, &mut code, None)?;
+                D3DCompile(
+                    SHADER.as_ptr().cast(),
+                    SHADER.len(),
+                    PCSTR::null(),
+                    None,
+                    None,
+                    entry,
+                    target,
+                    0,
+                    0,
+                    &mut code,
+                    None,
+                )?;
             }
             code.context("Missing shader")
         };
@@ -317,10 +356,15 @@ impl Pipeline {
         let ps = compile(s!("ps"), s!("ps_5_0"))?;
         let (mut vertex, mut pixel, mut target) = (None, None, None);
         unsafe {
-            let bytes = |b: &ID3DBlob| std::slice::from_raw_parts(b.GetBufferPointer().cast::<u8>(), b.GetBufferSize());
-            c.device.CreateVertexShader(bytes(&vs), None, Some(&mut vertex))?;
-            c.device.CreatePixelShader(bytes(&ps), None, Some(&mut pixel))?;
-            c.device.CreateRenderTargetView(&c.latest_bgra, None, Some(&mut target))?;
+            let bytes = |b: &ID3DBlob| {
+                std::slice::from_raw_parts(b.GetBufferPointer().cast::<u8>(), b.GetBufferSize())
+            };
+            c.device
+                .CreateVertexShader(bytes(&vs), None, Some(&mut vertex))?;
+            c.device
+                .CreatePixelShader(bytes(&ps), None, Some(&mut pixel))?;
+            c.device
+                .CreateRenderTargetView(&c.latest_bgra, None, Some(&mut target))?;
         }
         Ok(Self {
             vertex: vertex.context("Missing vertex shader")?,
@@ -336,7 +380,12 @@ mod tests {
 
     #[test]
     fn cursor_is_clipped_only_when_fully_outside_the_monitor() {
-        let shape = Shape { hotspot: (7, 9), size: (32, 48), on_black: vec![], on_white: vec![] };
+        let shape = Shape {
+            hotspot: (7, 9),
+            size: (32, 48),
+            on_black: vec![],
+            on_white: vec![],
+        };
         let origin = |x, y| origin(&shape, x, y, 1920, 1080);
         assert_eq!(origin(-25, 0), None);
         assert_eq!(origin(-24, 0), Some((-31, -9)));

@@ -18,8 +18,8 @@ use crossbeam_channel::Sender;
 use parking_lot::Mutex;
 
 use super::config::{Settings, SCREENSHOT_PHRASE};
-use super::sound_alikes::sound_alikes;
 use super::sherpa::{KeywordSpotter, KeywordStream, OnlineRecognizer, OnlineStream};
+use super::sound_alikes::sound_alikes;
 use super::version;
 use super::winutil;
 
@@ -52,26 +52,46 @@ impl ActivePhrases {
         if screenshots.first().is_some_and(|p| p == SCREENSHOT_PHRASE) {
             screenshots.push("screen shot this".into());
         }
-        Self { clips: wanted_phrases(settings), screenshots }
+        Self {
+            clips: wanted_phrases(settings),
+            screenshots,
+        }
     }
 }
 
 pub fn wanted_screenshot_phrases(settings: &Settings) -> Vec<String> {
     std::iter::once(SCREENSHOT_PHRASE)
-        .chain(settings.custom_screenshot_phrases.iter().map(String::as_str))
+        .chain(
+            settings
+                .custom_screenshot_phrases
+                .iter()
+                .map(String::as_str),
+        )
         .filter(|p| !settings.screenshot_phrases_off.iter().any(|off| off == p))
         .map(str::to_owned)
         .collect()
 }
 
 /// A partial transcript can trigger a shorter command before the longer one finishes.
-pub fn phrase_conflict(phrase: &str, screenshot: bool, settings: &Settings) -> Option<&'static str> {
+pub fn phrase_conflict(
+    phrase: &str,
+    screenshot: bool,
+    settings: &Settings,
+) -> Option<&'static str> {
     let overlaps = |other: &str| contains_phrase(phrase, other) || contains_phrase(other, phrase);
     if CANCEL_PHRASES.iter().any(|p| overlaps(p)) {
         return Some("That overlaps a cancel command. Try another phrase.");
     }
-    let clip = CLIP_PHRASES.iter().copied().chain(settings.custom_clip_phrases.iter().map(String::as_str));
-    let shot = SCREENSHOT_PHRASES.iter().copied().chain(settings.custom_screenshot_phrases.iter().map(String::as_str));
+    let clip = CLIP_PHRASES
+        .iter()
+        .copied()
+        .chain(settings.custom_clip_phrases.iter().map(String::as_str));
+    let shot = SCREENSHOT_PHRASES.iter().copied().chain(
+        settings
+            .custom_screenshot_phrases
+            .iter()
+            .map(String::as_str),
+    );
     let same = |other: &str| strip_apostrophe_words(phrase) == strip_apostrophe_words(other);
     if screenshot {
         if clip.into_iter().any(overlaps) {
@@ -326,7 +346,11 @@ fn match_active_phrases(
         }
     }
     for (enabled, kind, list) in [
-        (commands.screenshots, VoiceKind::Screenshot, &phrases.screenshots),
+        (
+            commands.screenshots,
+            VoiceKind::Screenshot,
+            &phrases.screenshots,
+        ),
         (commands.clips, VoiceKind::Clip, &phrases.clips),
     ] {
         if enabled {
@@ -405,8 +429,10 @@ impl VoiceSettings {
         self.custom_clip_phrases
             .clone_from(&settings.custom_clip_phrases);
         self.phrases_off.clone_from(&settings.phrases_off);
-        self.custom_screenshot_phrases.clone_from(&settings.custom_screenshot_phrases);
-        self.screenshot_phrases_off.clone_from(&settings.screenshot_phrases_off);
+        self.custom_screenshot_phrases
+            .clone_from(&settings.custom_screenshot_phrases);
+        self.screenshot_phrases_off
+            .clone_from(&settings.screenshot_phrases_off);
         self.phrases = ActivePhrases::new(settings);
         self.initialized = true;
     }
@@ -421,8 +447,13 @@ pub fn screenshot_enabled(settings: &Settings) -> bool {
     settings.voice_screenshot.unwrap_or_else(|| {
         // Preserve existing custom video commands and respect an empty phrase selection.
         settings.hype_phrases
-            && !settings.custom_clip_phrases.iter().any(|p| SCREENSHOT_PHRASES.contains(&p.as_str()))
-            && CLIP_PHRASES.iter().copied()
+            && !settings
+                .custom_clip_phrases
+                .iter()
+                .any(|p| SCREENSHOT_PHRASES.contains(&p.as_str()))
+            && CLIP_PHRASES
+                .iter()
+                .copied()
                 .chain(settings.custom_clip_phrases.iter().map(String::as_str))
                 .any(|p| !settings.phrases_off.iter().any(|off| off == p))
     })
@@ -448,7 +479,11 @@ pub fn wanted_phrases(settings: &Settings) -> Vec<String> {
 /// Build the keyword list for KWS fallback from a pre-resolved wanted-phrase list.
 /// Always includes cancellation/negation suppressors whenever clip phrases are enabled
 /// so "don't clip that" / "don't <phrase>" is consumed instead of triggering a clip.
-fn kws_phrases_from_wanted(cancel: bool, commands: SaveCommands, wanted: &ActivePhrases) -> Vec<String> {
+fn kws_phrases_from_wanted(
+    cancel: bool,
+    commands: SaveCommands,
+    wanted: &ActivePhrases,
+) -> Vec<String> {
     let mut phrases = Vec::new();
     let mut push_unique = |p: String| {
         if !p.is_empty() && !phrases.iter().any(|existing| existing == &p) {
@@ -461,11 +496,18 @@ fn kws_phrases_from_wanted(cancel: bool, commands: SaveCommands, wanted: &Active
         }
     }
     if commands.any() {
-        let active = wanted.screenshots
+        let active = wanted
+            .screenshots
             .iter()
             .map(String::as_str)
             .filter(|_| commands.screenshots)
-            .chain(wanted.clips.iter().map(String::as_str).filter(|_| commands.clips));
+            .chain(
+                wanted
+                    .clips
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|_| commands.clips),
+            );
         for p in active.clone() {
             push_unique(format!("don't {}", p));
             push_unique(format!("do not {}", p));
@@ -515,7 +557,10 @@ pub fn load_token_set(tokens_path: &Path) -> TokenRanks {
         .filter_map(|(i, line)| {
             let mut parts = line.split_whitespace();
             let token = parts.next()?.to_string();
-            Some((token, parts.next().and_then(|id| id.parse().ok()).unwrap_or(i)))
+            Some((
+                token,
+                parts.next().and_then(|id| id.parse().ok()).unwrap_or(i),
+            ))
         })
         .collect()
 }
@@ -620,15 +665,26 @@ const DECOY_MAX_TOKENS: usize = 4;
 const MAX_DECOYS: usize = 240;
 
 /// Full keyword list for the Light voice: commands, negations and sound-alike decoys.
-fn encode_light_keywords(cancel: bool, commands: SaveCommands, wanted: &ActivePhrases, tokens: &TokenRanks) -> String {
+fn encode_light_keywords(
+    cancel: bool,
+    commands: SaveCommands,
+    wanted: &ActivePhrases,
+    tokens: &TokenRanks,
+) -> String {
     let phrases = kws_phrases_from_wanted(cancel, commands, wanted);
     let mut out = encode_keywords(&phrases, tokens);
     let encode = |phrase: &str| -> Option<Vec<String>> {
-        let words: Option<Vec<_>> = phrase.split_whitespace().map(|w| encode_word(w, tokens)).collect();
+        let words: Option<Vec<_>> = phrase
+            .split_whitespace()
+            .map(|w| encode_word(w, tokens))
+            .collect();
         Some(words?.concat())
     };
     let mut seen = HashSet::new();
-    let active = wanted.clips.iter().filter(|_| commands.clips)
+    let active = wanted
+        .clips
+        .iter()
+        .filter(|_| commands.clips)
         .chain(wanted.screenshots.iter().filter(|_| commands.screenshots));
     // "Dude, clip that" sounds like "don't clip that", so listen for it by name.
     for phrase in active.clone() {
@@ -641,21 +697,34 @@ fn encode_light_keywords(cancel: bool, commands: SaveCommands, wanted: &ActivePh
             let plain = encode(phrase).map_or(1, |t| t.len());
             let score = kws_boost_params(plain).0 * plain as f32 / toks.len() as f32;
             let threshold = kws_boost_params(toks.len()).1;
-            out.push_str(&format!("\n{} :{score:.2} #{threshold:.2} @{}", toks.join(" "), phrase.replace(' ', "_")));
+            out.push_str(&format!(
+                "\n{} :{score:.2} #{threshold:.2} @{}",
+                toks.join(" "),
+                phrase.replace(' ', "_")
+            ));
         }
     }
     for phrase in active {
-        let Some(tokens_used) = encode(phrase).map(|t| t.len()).filter(|&n| n <= DECOY_MAX_TOKENS) else {
+        let Some(tokens_used) = encode(phrase)
+            .map(|t| t.len())
+            .filter(|&n| n <= DECOY_MAX_TOKENS)
+        else {
             continue;
         };
         // A decoy must never be favored over the command it guards.
         let score = kws_boost_params(tokens_used).0.min(1.76) * 0.85;
         // "Clip the hedges" is not "clip that".
-        let unfinished = ["that", "this", "it"].iter().find_map(|w| phrase.strip_suffix(w))
-            .filter(|start| start.ends_with(' ')).map(|start| format!("{start}the"));
+        let unfinished = ["that", "this", "it"]
+            .iter()
+            .find_map(|w| phrase.strip_suffix(w))
+            .filter(|start| start.ends_with(' '))
+            .map(|start| format!("{start}the"));
         for decoy in sound_alikes(phrase).into_iter().chain(unfinished) {
             // Never shadow something the user asked for.
-            if phrases.iter().any(|p| contains_phrase(p, &decoy) || contains_phrase(&decoy, p)) {
+            if phrases
+                .iter()
+                .any(|p| contains_phrase(p, &decoy) || contains_phrase(&decoy, p))
+            {
                 continue;
             }
             if let Some(toks) = encode(&decoy).filter(|t| !t.is_empty()) {
@@ -671,7 +740,11 @@ fn encode_light_keywords(cancel: bool, commands: SaveCommands, wanted: &ActivePh
 /// Build the hotword phrase list for streaming ASR (`OnlineRecognizer` with `modified_beam_search`).
 /// Includes active clip/screenshot phrases plus cancel phrases so negations ("don't clip")
 /// receive matching boost and are never drowned out by positive triggers.
-fn asr_hotword_phrases(cancel: bool, commands: SaveCommands, wanted: &ActivePhrases) -> Vec<String> {
+fn asr_hotword_phrases(
+    cancel: bool,
+    commands: SaveCommands,
+    wanted: &ActivePhrases,
+) -> Vec<String> {
     let mut phrases = Vec::new();
     let mut push_unique = |p: String| {
         if !p.is_empty() && !phrases.iter().any(|existing| existing == &p) {
@@ -763,7 +836,11 @@ pub fn encode_asr_hotwords(phrases: &[String], token_set: &TokenRanks) -> String
         // an awkward split never changes how strongly it is favored. One and two token phrases
         // ("no way") stay gently boosted because everyday speech is full of near misses.
         let tokens = variants.iter().map(Vec::len).min().unwrap_or(0) as f32;
-        let total = if tokens >= 3.0 { (tokens * 1.35).min(5.4).max(tokens) } else { tokens * 0.50 };
+        let total = if tokens >= 3.0 {
+            (tokens * 1.35).min(5.4).max(tokens)
+        } else {
+            tokens * 0.50
+        };
         for toks in variants {
             let score = total / toks.len() as f32;
             let line = format!("{} :{score:.2}", toks.join(" "));
@@ -790,8 +867,8 @@ const PRE_ROLL_SAMPLES: usize = 9_600; // 0.60 s rolling audio memory while asle
 const POPUP_LEAD_SILENCE_SAMPLES: usize = 3_200; // 0.20 s clean silence seeded after clearing pre-popup audio
 const SUBFRAME_SAMPLES: usize = 160; // 10 ms activity window (prevents boundary-straddling clicks from waking)
 const WAKE_SAMPLES: usize = 1_600; // 0.10 s sustained sound to ignore mechanical key clicks
-// Allow a short consonant stop-closure gap (e.g. /p/ in "clip it") after at least 50 ms of
-// activity. Quiet samples never count as speech, and the budget is shared across the wake.
+                                   // Allow a short consonant stop-closure gap (e.g. /p/ in "clip it") after at least 50 ms of
+                                   // activity. Quiet samples never count as speech, and the budget is shared across the wake.
 const WAKE_GAP_SAMPLES: usize = 1_600; // 100 ms at 16 kHz
 /// Light voice listens to the same audio twice: once as is, and once slightly sped up and shifted
 /// by half a model step. Each misses different commands, and both share one loaded model.
@@ -1004,8 +1081,8 @@ impl VoiceGate {
                 .min(self.noise_floor.max(MIN_ABS_RMS) * WAKE_RATIO)
                 .min(MAX_NOISE_FLOOR);
             let alpha = 1.0 - (-dt / NOISE_TAU_UP_SECS).exp();
-            self.noise_floor = (self.noise_floor + alpha * (target - self.noise_floor))
-                .min(MAX_NOISE_FLOOR);
+            self.noise_floor =
+                (self.noise_floor + alpha * (target - self.noise_floor)).min(MAX_NOISE_FLOOR);
         }
     }
 
@@ -1151,14 +1228,33 @@ struct Listener {
 
 impl Listener {
     fn load(dir: &Path) -> anyhow::Result<Self> {
-        let recognizer = OnlineRecognizer::small_ctc(&dir.join("clip-listener.txt"), &dir.join("clip-listener.onnx"), 1)?;
-        Ok(Self { recognizer, stream: None, read: 0, clock: 0, last_hit: [None; 3], blocked_at: None })
+        let recognizer = OnlineRecognizer::small_ctc(
+            &dir.join("clip-listener.txt"),
+            &dir.join("clip-listener.onnx"),
+            1,
+        )?;
+        Ok(Self {
+            recognizer,
+            stream: None,
+            read: 0,
+            clock: 0,
+            last_hit: [None; 3],
+            blocked_at: None,
+        })
     }
 
     /// Phrases the user added need the keyword spotter as well.
     fn covers(commands: SaveCommands, wanted: &ActivePhrases) -> bool {
-        (!commands.clips || wanted.clips.iter().all(|p| LISTENER_CLIPS.contains(&p.as_str())))
-            && (!commands.screenshots || wanted.screenshots.iter().all(|p| LISTENER_SCREENSHOTS.contains(&p.as_str())))
+        (!commands.clips
+            || wanted
+                .clips
+                .iter()
+                .all(|p| LISTENER_CLIPS.contains(&p.as_str())))
+            && (!commands.screenshots
+                || wanted
+                    .screenshots
+                    .iter()
+                    .all(|p| LISTENER_SCREENSHOTS.contains(&p.as_str())))
     }
 
     fn knows(phrase: &str) -> bool {
@@ -1170,7 +1266,13 @@ impl Listener {
         self.read = 0;
     }
 
-    fn hear(&mut self, audio16: &[f32], cancel: bool, commands: SaveCommands, wanted: &ActivePhrases) -> Option<VoiceHeard> {
+    fn hear(
+        &mut self,
+        audio16: &[f32],
+        cancel: bool,
+        commands: SaveCommands,
+        wanted: &ActivePhrases,
+    ) -> Option<VoiceHeard> {
         self.clock += audio16.len() as u64;
         if self.stream.is_none() {
             match self.recognizer.create_stream() {
@@ -1199,13 +1301,21 @@ impl Listener {
         let mut heard = None;
         for label in all.split_whitespace().skip(self.read) {
             self.read += 1;
-            heard = self.judge(&label.replace('_', " "), cancel, commands, wanted).or(heard);
+            heard = self
+                .judge(&label.replace('_', " "), cancel, commands, wanted)
+                .or(heard);
         }
         heard
     }
 
     /// Applies the user's phrase choices and drops flickers inside one command.
-    fn judge(&mut self, text: &str, cancel: bool, commands: SaveCommands, wanted: &ActivePhrases) -> Option<VoiceHeard> {
+    fn judge(
+        &mut self,
+        text: &str,
+        cancel: bool,
+        commands: SaveCommands,
+        wanted: &ActivePhrases,
+    ) -> Option<VoiceHeard> {
         let kind = if LISTENER_CLIPS.contains(&text) {
             VoiceKind::Clip
         } else if LISTENER_SCREENSHOTS.contains(&text) {
@@ -1219,13 +1329,21 @@ impl Listener {
                 cancel
             }
             VoiceKind::Clip => commands.clips && wanted.clips.iter().any(|p| p == text),
-            VoiceKind::Screenshot => commands.screenshots && wanted.screenshots.iter().any(|p| p == text),
+            VoiceKind::Screenshot => {
+                commands.screenshots && wanted.screenshots.iter().any(|p| p == text)
+            }
         };
-        let blocked = kind != VoiceKind::Cancel && self.blocked_at.is_some_and(|t| self.clock - t < LIGHT_VETO_SAMPLES);
+        let blocked = kind != VoiceKind::Cancel
+            && self
+                .blocked_at
+                .is_some_and(|t| self.clock - t < LIGHT_VETO_SAMPLES);
         if !on || blocked || !self.first_in(kind, LISTENER_REPEAT_SAMPLES) {
             return None;
         }
-        Some(VoiceHeard { kind, text: text.to_string() })
+        Some(VoiceHeard {
+            kind,
+            text: text.to_string(),
+        })
     }
 
     /// Notes a command of this kind, unless one already counted within `gap`.
@@ -1243,8 +1361,19 @@ impl Listener {
 pub fn check_listener(dir: &Path) -> anyhow::Result<()> {
     let mut listener = Listener::load(dir)?;
     let wanted = ActivePhrases::new(&Settings::default());
-    let heard = listener.hear(&[0.0; 16_000], false, SaveCommands { clips: true, screenshots: true }, &wanted);
-    anyhow::ensure!(listener.stream.is_some() && heard.is_none(), "The light voice model misbehaves");
+    let heard = listener.hear(
+        &[0.0; 16_000],
+        false,
+        SaveCommands {
+            clips: true,
+            screenshots: true,
+        },
+        &wanted,
+    );
+    anyhow::ensure!(
+        listener.stream.is_some() && heard.is_none(),
+        "The light voice model misbehaves"
+    );
     Ok(())
 }
 
@@ -1253,7 +1382,16 @@ fn load_spotter() -> anyhow::Result<Option<(KeywordSpotter, TokenRanks)>> {
         return Ok(None);
     };
     let empty_kw = empty_keywords_file(&model_dir());
-    let spotter = KeywordSpotter::new(&tokens_p, &enc, &dec, &joi, &empty_kw, 1, KEYWORDS_SCORE, KEYWORDS_THRESHOLD)?;
+    let spotter = KeywordSpotter::new(
+        &tokens_p,
+        &enc,
+        &dec,
+        &joi,
+        &empty_kw,
+        1,
+        KEYWORDS_SCORE,
+        KEYWORDS_THRESHOLD,
+    )?;
     Ok(Some((spotter, load_token_set(&tokens_p))))
 }
 
@@ -1266,10 +1404,20 @@ struct LightEar {
 }
 
 impl LightEar {
-    fn new(spotter: &KeywordSpotter, keywords: &str, speed: f32, lead: usize) -> anyhow::Result<Self> {
+    fn new(
+        spotter: &KeywordSpotter,
+        keywords: &str,
+        speed: f32,
+        lead: usize,
+    ) -> anyhow::Result<Self> {
         let stream = spotter.create_stream_with_keywords(keywords)?;
         stream.accept_waveform(RATE, &vec![0.0; lead]);
-        Ok(Self { stream, speed, pos: 1.0, prev: 0.0 })
+        Ok(Self {
+            stream,
+            speed,
+            pos: 1.0,
+            prev: 0.0,
+        })
     }
 
     fn accept(&mut self, samples: &[f32]) {
@@ -1285,7 +1433,9 @@ impl LightEar {
 /// Linear resampling that continues smoothly from one chunk to the next.
 fn speed_up(samples: &[f32], speed: f32, pos: &mut f32, prev: &mut f32) -> Vec<f32> {
     let mut out = Vec::with_capacity((samples.len() as f32 / speed) as usize + 2);
-    let Some(&last) = samples.last() else { return out };
+    let Some(&last) = samples.last() else {
+        return out;
+    };
     while (*pos as usize) < samples.len() {
         let i = *pos as usize;
         let from = if i == 0 { *prev } else { samples[i - 1] };
@@ -1307,19 +1457,27 @@ struct EarJudge {
 
 impl EarJudge {
     /// `None` is a near miss or a negation that must not save anything.
-    fn pick(&mut self, samples: usize, heard: Vec<(usize, Option<VoiceHeard>)>) -> Option<VoiceHeard> {
+    fn pick(
+        &mut self,
+        samples: usize,
+        heard: Vec<(usize, Option<VoiceHeard>)>,
+    ) -> Option<VoiceHeard> {
         self.clock += samples as u64;
         let now = self.clock;
         if heard.iter().any(|(_, h)| h.is_none()) {
             self.blocked_at = Some(now);
         }
-        let blocked = self.blocked_at.is_some_and(|t| now - t < LIGHT_VETO_SAMPLES);
+        let blocked = self
+            .blocked_at
+            .is_some_and(|t| now - t < LIGHT_VETO_SAMPLES);
         let last = self.last_hit;
         let (ear, hit) = heard
             .into_iter()
             .filter_map(|(ear, h)| Some((ear, h?)))
             .filter(|(_, h)| h.kind == VoiceKind::Cancel || !blocked)
-            .filter(|(ear, _)| last.is_none_or(|(t, e)| e == *ear || now - t >= LIGHT_REPEAT_SAMPLES))
+            .filter(|(ear, _)| {
+                last.is_none_or(|(t, e)| e == *ear || now - t >= LIGHT_REPEAT_SAMPLES)
+            })
             .min_by_key(|(_, h)| h.kind != VoiceKind::Cancel)?;
         self.last_hit = Some((now, ear));
         Some(hit)
@@ -1413,9 +1571,7 @@ fn kws_stream_key_matches(
     wanted: &ActivePhrases,
 ) -> bool {
     let want_cancel_group = cancel || commands.any();
-    existing.is_some_and(|(hc, wc, w)| {
-        *hc == commands && *wc == want_cancel_group && w == wanted
-    })
+    existing.is_some_and(|(hc, wc, w)| *hc == commands && *wc == want_cancel_group && w == wanted)
 }
 
 pub struct VoiceCommands {
@@ -1457,10 +1613,20 @@ impl VoiceCommands {
         let rt = self.runtime.lock();
         let backend = match &rt.loaded {
             Some(LoadedVoice::Asr { .. }) => "VoxNexus 24M",
-            Some(LoadedVoice::Kws { listener: Some(_), spotter, .. }) if rt.mode == VoiceMode::Light => {
-                if spotter.is_some() { "Clip it! light voice + custom phrases" } else { "Clip it! light voice" }
+            Some(LoadedVoice::Kws {
+                listener: Some(_),
+                spotter,
+                ..
+            }) if rt.mode == VoiceMode::Light => {
+                if spotter.is_some() {
+                    "Clip it! light voice + custom phrases"
+                } else {
+                    "Clip it! light voice"
+                }
             }
-            Some(LoadedVoice::Kws { .. }) if rt.mode == VoiceMode::Light => "Zipformer-KWS (light mode)",
+            Some(LoadedVoice::Kws { .. }) if rt.mode == VoiceMode::Light => {
+                "Zipformer-KWS (light mode)"
+            }
             Some(LoadedVoice::Kws { .. }) => "Zipformer-KWS (fallback)",
             None if self.loading.load(Ordering::Relaxed) => "loading",
             None => "unloaded",
@@ -1487,7 +1653,9 @@ impl VoiceCommands {
 
     /// Voice commands are on but their model couldn't be loaded.
     pub fn load_failed(&self) -> bool {
-        self.failed.load(Ordering::Relaxed) && self.wanted.load(Ordering::Relaxed) && !self.is_loading()
+        self.failed.load(Ordering::Relaxed)
+            && self.wanted.load(Ordering::Relaxed)
+            && !self.is_loading()
     }
 
     pub fn is_loading(&self) -> bool {
@@ -1495,7 +1663,11 @@ impl VoiceCommands {
     }
 
     pub fn set_lite_mode(&self, lite: bool) {
-        self.set_mode(if lite { VoiceMode::Light } else { VoiceMode::Full });
+        self.set_mode(if lite {
+            VoiceMode::Light
+        } else {
+            VoiceMode::Full
+        });
     }
 
     pub fn set_mode(&self, mode: VoiceMode) {
@@ -1584,7 +1756,10 @@ impl VoiceCommands {
             // A rapid game restart can coincide with a previous load being discarded.
             let _rt = self.runtime.lock();
             self.wanted.store(true, Ordering::Release);
-            if self.ready.load(Ordering::Relaxed) || self.loading.load(Ordering::Acquire) || !available() {
+            if self.ready.load(Ordering::Relaxed)
+                || self.loading.load(Ordering::Acquire)
+                || !available()
+            {
                 return;
             }
             self.loading.store(true, Ordering::Release);
@@ -1600,7 +1775,9 @@ impl VoiceCommands {
                         return Ok(None);
                     };
                     let tokens = load_token_set(&tokens_p);
-                    let recognizer = OnlineRecognizer::streaming_transducer(&tokens_p, &enc, &dec, &joi, 1, true)?;
+                    let recognizer = OnlineRecognizer::streaming_transducer(
+                        &tokens_p, &enc, &dec, &joi, 1, true,
+                    )?;
                     let stream = recognizer.create_stream()?;
                     Ok(Some((
                         LoadedVoice::Asr {
@@ -1620,8 +1797,15 @@ impl VoiceCommands {
                 };
                 let load_kws = || -> anyhow::Result<Option<(LoadedVoice, &'static str)>> {
                     let listener = Listener::load(&model_dir())
-                        .map_err(|e| log::warn!("Light voice model: {e}; using the keyword spotter")).ok();
-                    let spotter = if listener.is_none() { load_spotter()? } else { None };
+                        .map_err(|e| {
+                            log::warn!("Light voice model: {e}; using the keyword spotter")
+                        })
+                        .ok();
+                    let spotter = if listener.is_none() {
+                        load_spotter()?
+                    } else {
+                        None
+                    };
                     if listener.is_none() && spotter.is_none() {
                         return Ok(None);
                     }
@@ -1698,13 +1882,7 @@ impl VoiceCommands {
 
     /// Session-scoped steady-state entry point so a retiring mic listener can never feed a
     /// replacement microphone session.
-    pub fn feed_session(
-        &self,
-        session: u64,
-        chunk48: &[f32],
-        gated: bool,
-        config: &VoiceSettings,
-    ) {
+    pub fn feed_session(&self, session: u64, chunk48: &[f32], gated: bool, config: &VoiceSettings) {
         if self.session_id.load(Ordering::Acquire) != session {
             return;
         }
@@ -1724,7 +1902,9 @@ impl VoiceCommands {
         let cancel = self.active.load(Ordering::Acquire) && config.voice_cancel;
         let commands = SaveCommands {
             clips: config.hype_phrases && !gated && !config.phrases.clips.is_empty(),
-            screenshots: config.voice_screenshot && !gated && !config.phrases.screenshots.is_empty(),
+            screenshots: config.voice_screenshot
+                && !gated
+                && !config.phrases.screenshots.is_empty(),
         };
 
         let mut rt = self.runtime.lock();
@@ -1778,14 +1958,9 @@ impl VoiceCommands {
             GateAction::Feed { sleep_after } => (gate.audio16.as_slice(), sleep_after),
         };
 
-        if let Some(kind) = self.process_audio(
-            voice,
-            samples,
-            gen,
-            cancel,
-            commands,
-            &config.phrases,
-        ) {
+        if let Some(kind) =
+            self.process_audio(voice, samples, gen, cancel, commands, &config.phrases)
+        {
             match kind {
                 VoiceKind::Clip => *session_clip_hits += 1,
                 VoiceKind::Screenshot => *session_screenshot_hits += 1,
@@ -1873,8 +2048,9 @@ impl VoiceCommands {
                     let already_cancel = CANCEL_PHRASES
                         .iter()
                         .any(|p| contains_phrase(&existing_norm, p));
-                    let preserve_negation =
-                        !existing_norm.is_empty() && !already_cancel && ends_with_negation_prefix(&existing_norm);
+                    let preserve_negation = !existing_norm.is_empty()
+                        && !already_cancel
+                        && ends_with_negation_prefix(&existing_norm);
                     if !preserve_negation {
                         recognizer.reset(stream);
                         last_raw.clear();
@@ -1887,9 +2063,8 @@ impl VoiceCommands {
                     recognizer.decode(stream);
                     decoded = true;
                 }
-                let config_changed = *last_cancel != cancel
-                    || *last_commands != commands
-                    || last_wanted != wanted;
+                let config_changed =
+                    *last_cancel != cancel || *last_commands != commands || last_wanted != wanted;
                 if decoded || (config_changed && !last_raw.is_empty()) {
                     let raw = if decoded {
                         recognizer.get_result(stream)
@@ -1898,12 +2073,7 @@ impl VoiceCommands {
                     };
                     if raw != *last_raw || config_changed {
                         let matched = if !raw.is_empty() {
-                            match_active_phrases(
-                                &raw,
-                                cancel,
-                                commands,
-                                wanted,
-                            )
+                            match_active_phrases(&raw, cancel, commands, wanted)
                         } else {
                             None
                         };
@@ -1977,7 +2147,10 @@ impl VoiceCommands {
                     *had_speech = false;
                     *silent_chunks = 0;
                 }
-                if let Some((spotter, _)) = spotter.as_ref().filter(|_| ears.is_empty() && !keywords.is_empty()) {
+                if let Some((spotter, _)) = spotter
+                    .as_ref()
+                    .filter(|_| ears.is_empty() && !keywords.is_empty())
+                {
                     let fresh: anyhow::Result<Vec<_>> = LIGHT_EARS
                         .iter()
                         .map(|&(speed, lead)| LightEar::new(spotter, keywords, speed, lead))
@@ -2019,7 +2192,9 @@ impl VoiceCommands {
                 }
                 let mut detections = Vec::new();
                 for (i, ear) in ears.iter_mut().enumerate() {
-                    let Some((spotter, _)) = spotter.as_ref() else { break };
+                    let Some((spotter, _)) = spotter.as_ref() else {
+                        break;
+                    };
                     ear.accept(audio16);
                     while spotter.is_ready(&ear.stream) {
                         spotter.decode(&ear.stream);
@@ -2028,7 +2203,8 @@ impl VoiceCommands {
                             // Keep the context for a quick repeat. The next pause starts clean streams.
                             spotter.reset(&ear.stream);
                             *silent_chunks = 0;
-                            detections.push((i, classify_kws_result(&raw, cancel, commands, wanted)));
+                            detections
+                                .push((i, classify_kws_result(&raw, cancel, commands, wanted)));
                         }
                     }
                 }
@@ -2036,8 +2212,10 @@ impl VoiceCommands {
                 if let Some(l) = listener {
                     let own = l.hear(audio16, cancel, commands, wanted);
                     // The listener decides on the phrases it knows; the spotter only adds the user's own.
-                    let custom = heard.filter(|h| h.kind != VoiceKind::Cancel && !Listener::knows(&h.text));
-                    heard = own.or_else(|| custom.filter(|h| l.first_in(h.kind, LIGHT_REPEAT_SAMPLES)));
+                    let custom =
+                        heard.filter(|h| h.kind != VoiceKind::Cancel && !Listener::knows(&h.text));
+                    heard =
+                        own.or_else(|| custom.filter(|h| l.first_in(h.kind, LIGHT_REPEAT_SAMPLES)));
                 }
                 if let Some(heard) = heard {
                     let kind = heard.kind;
@@ -2067,7 +2245,10 @@ impl VoiceCommands {
 mod tests {
     use super::*;
 
-    const CLIPS_ONLY: SaveCommands = SaveCommands { clips: true, screenshots: false };
+    const CLIPS_ONLY: SaveCommands = SaveCommands {
+        clips: true,
+        screenshots: false,
+    };
 
     #[test]
     fn test_phrase_classification() {
@@ -2089,12 +2270,20 @@ mod tests {
             ..Settings::default()
         };
         let mut cfg = VoiceSettings::from_settings(&s);
-        let only = SaveCommands { clips: false, screenshots: true };
+        let only = SaveCommands {
+            clips: false,
+            screenshots: true,
+        };
         for p in ["cheese", "please snap that"] {
             let hit = match_transcript(p, false, false, &s).unwrap();
             assert_eq!(hit.kind, VoiceKind::Screenshot);
         }
-        for p in ["cheesecake", "never snap that", "screenshot this", "screen shot this"] {
+        for p in [
+            "cheesecake",
+            "never snap that",
+            "screenshot this",
+            "screen shot this",
+        ] {
             assert!(match_transcript(p, false, false, &s).is_none());
         }
         let kws = kws_phrases(false, false, &s);
@@ -2102,17 +2291,30 @@ mod tests {
         assert!(kws.contains(&"do not snap that".to_string()));
         assert!(!kws.contains(&"screenshot this".to_string()));
         let hit = classify_kws_result("snap_that", false, only, &cfg.phrases).unwrap();
-        assert_eq!((hit.kind, hit.text.as_str()), (VoiceKind::Screenshot, "snap that"));
+        assert_eq!(
+            (hit.kind, hit.text.as_str()),
+            (VoiceKind::Screenshot, "snap that")
+        );
         let key = (only, true, cfg.phrases.clone());
         s.screenshot_phrases_off.push("snap that".into());
         cfg.sync_from(&s);
-        assert!(!kws_stream_key_matches(Some(&key), false, only, &cfg.phrases));
+        assert!(!kws_stream_key_matches(
+            Some(&key),
+            false,
+            only,
+            &cfg.phrases
+        ));
         assert!(classify_kws_result("snap_that", false, only, &cfg.phrases).is_none());
         s.custom_screenshot_phrases.clear();
         cfg.sync_from(&s);
         assert!(cfg.phrases.screenshots.is_empty());
         s.screenshot_phrases_off.clear();
-        assert_eq!(match_transcript("screen shot this", false, false, &s).unwrap().text, SCREENSHOT_PHRASE);
+        assert_eq!(
+            match_transcript("screen shot this", false, false, &s)
+                .unwrap()
+                .text,
+            SCREENSHOT_PHRASE
+        );
     }
 
     #[test]
@@ -2120,7 +2322,14 @@ mod tests {
         let mut s = Settings::default();
         s.custom_clip_phrases.push("save that".into());
         s.custom_screenshot_phrases.push("snap it".into());
-        for p in ["clip it", "save that", "please save that", "cancel clip", "screen shot this", "snap it"] {
+        for p in [
+            "clip it",
+            "save that",
+            "please save that",
+            "cancel clip",
+            "screen shot this",
+            "snap it",
+        ] {
             assert!(phrase_conflict(p, true, &s).is_some(), "{p}");
         }
         assert!(phrase_conflict("snap it", false, &s).is_some());
@@ -2130,20 +2339,26 @@ mod tests {
 
     #[test]
     fn legacy_screenshot_inheritance_only_applies_at_migration() {
-        let mut settings = Settings::from_json_value(&serde_json::json!({"hype_phrases":true})).unwrap();
+        let mut settings =
+            Settings::from_json_value(&serde_json::json!({"hype_phrases":true})).unwrap();
         assert!(screenshot_enabled(&settings));
         settings.phrases_off = wanted_phrases(&settings);
         assert!(screenshot_enabled(&settings));
         let disabled = Settings::from_json_value(&serde_json::json!({
             "hype_phrases": true, "phrases_off": settings.phrases_off
-        })).unwrap();
+        }))
+        .unwrap();
         assert!(!screenshot_enabled(&disabled));
         settings.phrases_off.clear();
         let legacy = Settings::from_json_value(&serde_json::json!({
             "hype_phrases": true, "custom_clip_phrases": ["screenshot this"]
-        })).unwrap();
+        }))
+        .unwrap();
         assert!(!screenshot_enabled(&legacy));
-        assert_eq!(phrase_kind_for("screenshot this", &legacy), Some(VoiceKind::Clip));
+        assert_eq!(
+            phrase_kind_for("screenshot this", &legacy),
+            Some(VoiceKind::Clip)
+        );
         settings.voice_screenshot = Some(false);
         assert!(!screenshot_enabled(&settings));
         assert!(match_transcript("screenshot this", false, true, &settings).is_none());
@@ -2198,7 +2413,9 @@ mod tests {
         let keywords = kws_phrases(false, false, &settings);
         assert!(keywords.iter().any(|p| p == "don't screenshot this"));
         assert!(!keywords.iter().any(|p| p == "clip that"));
-        assert!(classify_kws_result("do_not_screen_shot_this", false, only, &cached.phrases).is_none());
+        assert!(
+            classify_kws_result("do_not_screen_shot_this", false, only, &cached.phrases).is_none()
+        );
         assert_eq!(
             classify_kws_result("screen_shot_this", false, only, &cached.phrases)
                 .unwrap()
@@ -2219,7 +2436,9 @@ mod tests {
         let hit = match_transcript("Save a clip!", false, true, &s).unwrap();
         assert_eq!(hit.kind, VoiceKind::Clip);
         assert!(match_transcript("don't save a clip", false, true, &s).is_none());
-        assert!(kws_phrases(false, true, &s).iter().any(|p| p == "save a clip"));
+        assert!(kws_phrases(false, true, &s)
+            .iter()
+            .any(|p| p == "save a clip"));
         s.phrases_off.push("save a clip".into());
         assert!(match_transcript("save a clip", false, true, &s).is_none());
         assert!(!wanted_phrases(&s).iter().any(|p| p == "save a clip"));
@@ -2243,10 +2462,8 @@ mod tests {
         let p = model_dir().join("tokens.txt");
         if p.is_file() {
             let toks = load_token_set(&p);
-            let encoded = encode_keywords(
-                &["clip that".to_string(), "don't clip".to_string()],
-                &toks,
-            );
+            let encoded =
+                encode_keywords(&["clip that".to_string(), "don't clip".to_string()], &toks);
             assert!(encoded.contains("@clip_that"));
             assert!(encoded.contains("@don't_clip"));
         }
@@ -2310,7 +2527,10 @@ mod tests {
         // A clipped "don't" heard as "don" must cancel, never clip.
         assert!(match_transcript("don clip it", false, true, &s).is_none());
         let misheard = match_transcript("don clip it", true, true, &s).unwrap();
-        assert_eq!((misheard.kind, misheard.text.as_str()), (VoiceKind::Cancel, "don't clip"));
+        assert_eq!(
+            (misheard.kind, misheard.text.as_str()),
+            (VoiceKind::Cancel, "don't clip")
+        );
 
         // With popup active (cancel = true), cancel phrases still cancel
         let cancel_hit = match_transcript("don't clip that", true, true, &s).unwrap();
@@ -2332,8 +2552,14 @@ mod tests {
         s.custom_clip_phrases = vec!["save that".to_string()];
 
         // Curly/typographic apostrophes normalize cleanly to ASCII '\''
-        assert_eq!(normalize_transcript("Don\u{2019}t clip that!"), "don't clip that");
-        assert_eq!(normalize_transcript("Don\u{2018}t save that"), "don't save that");
+        assert_eq!(
+            normalize_transcript("Don\u{2019}t clip that!"),
+            "don't clip that"
+        );
+        assert_eq!(
+            normalize_transcript("Don\u{2018}t save that"),
+            "don't save that"
+        );
         assert!(match_transcript("Don\u{2019}t clip that", false, true, &s).is_none());
         assert!(match_transcript("Don\u{2019}t save that", false, true, &s).is_none());
         let cancel_hit = match_transcript("Don\u{2019}t clip that", true, true, &s).unwrap();
@@ -2355,7 +2581,9 @@ mod tests {
         assert!(classify_kws_result("don't_clip", false, CLIPS_ONLY, &wanted).is_none());
         assert!(classify_kws_result("don't_clip_that", false, CLIPS_ONLY, &wanted).is_none());
         assert!(classify_kws_result("don't_save_that", false, CLIPS_ONLY, &wanted).is_none());
-        assert!(classify_kws_result("don\u{2019}t_clip_that", false, CLIPS_ONLY, &wanted).is_none());
+        assert!(
+            classify_kws_result("don\u{2019}t_clip_that", false, CLIPS_ONLY, &wanted).is_none()
+        );
 
         // With popup active, cancel emits Cancel; non-negated clip emits Clip
         let c = classify_kws_result("don't_clip", true, CLIPS_ONLY, &wanted).unwrap();
@@ -2388,21 +2616,38 @@ mod tests {
         let mut cfg = VoiceSettings::from_settings(&settings);
         let mut gate = VoiceGate::new();
         gate.audio16 = vec![0.; 800];
-        assert_eq!(gate.step_with_policy(cfg.voice_always_awake), GateAction::Sleep);
+        assert_eq!(
+            gate.step_with_policy(cfg.voice_always_awake),
+            GateAction::Sleep
+        );
         settings.voice_always_awake = true;
         cfg.sync_from(&settings);
-        assert_eq!(gate.step_with_policy(cfg.voice_always_awake), GateAction::WakeAndFeed);
+        assert_eq!(
+            gate.step_with_policy(cfg.voice_always_awake),
+            GateAction::WakeAndFeed
+        );
         assert_eq!(gate.replay_buf.len(), 1600);
         for _ in 0..600 {
-            assert_eq!(gate.step_with_policy(cfg.voice_always_awake), GateAction::Feed { sleep_after: false });
+            assert_eq!(
+                gate.step_with_policy(cfg.voice_always_awake),
+                GateAction::Feed { sleep_after: false }
+            );
         }
         settings.voice_always_awake = false;
         cfg.sync_from(&settings);
         for i in 1..=40 {
-            assert_eq!(gate.step_with_policy(cfg.voice_always_awake), GateAction::Feed { sleep_after: i == 40 });
+            assert_eq!(
+                gate.step_with_policy(cfg.voice_always_awake),
+                GateAction::Feed {
+                    sleep_after: i == 40
+                }
+            );
         }
         gate.finish_sleep();
-        assert_eq!(gate.step_with_policy(cfg.voice_always_awake), GateAction::Sleep);
+        assert_eq!(
+            gate.step_with_policy(cfg.voice_always_awake),
+            GateAction::Sleep
+        );
     }
 
     #[test]
@@ -2440,7 +2685,10 @@ mod tests {
             typing_gate.audio16 = chunk.to_vec();
             typing_gate.step_audio16();
         }
-        assert_eq!(typing_gate.stats.wakes, 0, "rapid 25 ms clicks must not bridge into a wake");
+        assert_eq!(
+            typing_gate.stats.wakes, 0,
+            "rapid 25 ms clicks must not bridge into a wake"
+        );
     }
 
     #[test]
@@ -2462,7 +2710,10 @@ mod tests {
             gate.audio16 = chunk.to_vec();
             gate.step_audio16();
         }
-        assert_eq!(gate.stats.wakes, 1, "soft two-syllable command after 30 s silence must wake");
+        assert_eq!(
+            gate.stats.wakes, 1,
+            "soft two-syllable command after 30 s silence must wake"
+        );
 
         // Steady low-level mic hiss (~0.001 RMS) must adapt and stay asleep with zero wakes.
         let mut hiss_gate = VoiceGate::new();
@@ -2483,7 +2734,10 @@ mod tests {
             hiss_gate.audio16 = (0..800).map(|_| next_hiss()).collect();
             assert_eq!(hiss_gate.step_audio16(), GateAction::Sleep);
         }
-        assert_eq!(hiss_gate.stats.wakes, wakes_before, "steady low mic hiss must not false-wake");
+        assert_eq!(
+            hiss_gate.stats.wakes, wakes_before,
+            "steady low mic hiss must not false-wake"
+        );
     }
 
     #[test]
@@ -2610,10 +2864,25 @@ mod tests {
         let wanted = ActivePhrases::new(&Settings::default());
         let key = (CLIPS_ONLY, true, wanted.clone());
         // Closing popup flips cancel to false without changing gen or effective KWS keywords.
-        assert!(kws_stream_key_matches(Some(&key), false, CLIPS_ONLY, &wanted));
-        assert!(kws_stream_key_matches(Some(&key), true, CLIPS_ONLY, &wanted));
+        assert!(kws_stream_key_matches(
+            Some(&key),
+            false,
+            CLIPS_ONLY,
+            &wanted
+        ));
+        assert!(kws_stream_key_matches(
+            Some(&key),
+            true,
+            CLIPS_ONLY,
+            &wanted
+        ));
         // Turning off clip phrases DOES require a new KWS stream.
-        assert!(!kws_stream_key_matches(Some(&key), true, SaveCommands::default(), &wanted));
+        assert!(!kws_stream_key_matches(
+            Some(&key),
+            true,
+            SaveCommands::default(),
+            &wanted
+        ));
 
         // Negation prefix detection for popup-crossing utterances.
         assert!(ends_with_negation_prefix("don't"));
@@ -2655,7 +2924,10 @@ mod tests {
         vc.end_mic_session(s1);
         {
             let rt = vc.runtime.lock();
-            assert!(rt.gate.awake, "retiring session must not reset replacement session");
+            assert!(
+                rt.gate.awake,
+                "retiring session must not reset replacement session"
+            );
             assert_eq!(rt.gate.preroll.len, 300);
         }
         // Ending active session 2 DOES reset cleanly.
@@ -2780,20 +3052,36 @@ mod tests {
         // Case 1: 5s total silence -> sudden "clip that" -> 2.5s silence.
         vc.reset_stream_and_preroll();
         feed_silence_cfg(&vc, 5.0, false, &cfg);
-        assert!(!vc.runtime.lock().gate.awake, "should stay asleep during 5s silence");
+        assert!(
+            !vc.runtime.lock().gate.awake,
+            "should stay asleep during 5s silence"
+        );
         feed_audio_cfg(&vc, &clip_that, 1.0, 0.0, &cfg);
         feed_silence_cfg(&vc, 2.5, false, &cfg);
-        let heard = rx.try_recv().expect("must hear 'clip that' immediately after silence");
-        assert_eq!((heard.kind, heard.text.as_str()), (VoiceKind::Clip, "clip that"));
+        let heard = rx
+            .try_recv()
+            .expect("must hear 'clip that' immediately after silence");
+        assert_eq!(
+            (heard.kind, heard.text.as_str()),
+            (VoiceKind::Clip, "clip that")
+        );
         assert!(rx.try_recv().is_err());
-        assert!(!vc.runtime.lock().gate.awake, "should return to sleep after 2.5s silence");
+        assert!(
+            !vc.runtime.lock().gate.awake,
+            "should return to sleep after 2.5s silence"
+        );
 
         // Case 2: Quiet/soft speech (20% amplitude = -14 dB) after 5s silence.
         feed_silence_cfg(&vc, 5.0, false, &cfg);
         feed_audio_cfg(&vc, &clip_that, 0.20, 0.0, &cfg);
         feed_silence_cfg(&vc, 2.5, false, &cfg);
-        let soft = rx.try_recv().expect("must still hear quiet 'clip that' after silence");
-        assert_eq!((soft.kind, soft.text.as_str()), (VoiceKind::Clip, "clip that"));
+        let soft = rx
+            .try_recv()
+            .expect("must still hear quiet 'clip that' after silence");
+        assert_eq!(
+            (soft.kind, soft.text.as_str()),
+            (VoiceKind::Clip, "clip that")
+        );
 
         // Case 3: Steady room fan noise (~0.008 RMS) for 10s -> adapts & sleeps -> "clip that" over fan.
         vc.reset_stream_and_preroll();
@@ -2806,11 +3094,19 @@ mod tests {
             }
             vc.feed_with_config(&fan_chunk, false, &cfg);
         }
-        assert!(!vc.runtime.lock().gate.awake, "should sleep during steady fan noise");
+        assert!(
+            !vc.runtime.lock().gate.awake,
+            "should sleep during steady fan noise"
+        );
         feed_audio_cfg(&vc, &clip_that, 1.0, 0.014, &cfg);
         feed_silence_cfg(&vc, 2.5, false, &cfg);
-        let over_fan = rx.try_recv().expect("must hear 'clip that' over steady fan noise");
-        assert_eq!((over_fan.kind, over_fan.text.as_str()), (VoiceKind::Clip, "clip that"));
+        let over_fan = rx
+            .try_recv()
+            .expect("must hear 'clip that' over steady fan noise");
+        assert_eq!(
+            (over_fan.kind, over_fan.text.as_str()),
+            (VoiceKind::Clip, "clip that")
+        );
 
         // Case 4: Popup opens (`vc.start()`) while asleep -> immediate "don't clip".
         vc.reset_stream_and_preroll();
@@ -2822,7 +3118,10 @@ mod tests {
         let heard = rx
             .try_recv()
             .expect("must hear 'don't clip' when popup opened while asleep");
-        assert_eq!((heard.kind, heard.text.as_str()), (VoiceKind::Cancel, "don't clip"));
+        assert_eq!(
+            (heard.kind, heard.text.as_str()),
+            (VoiceKind::Cancel, "don't clip")
+        );
         assert!(!vc.is_active(), "cancel must deactivate popup listening");
 
         // Case 5: Pre-popup completed "don't clip" (cancel-only mode) must NOT cancel a popup
@@ -2862,7 +3161,11 @@ mod tests {
         // Case 7: Full fixture matrix after 3s silence — zero false positives / zero false negatives.
         let cases: &[(&str, bool, Option<(VoiceKind, &str)>)] = &[
             ("clip_that.wav", false, Some((VoiceKind::Clip, "clip that"))),
-            ("dont_clip.wav", true, Some((VoiceKind::Cancel, "don't clip"))),
+            (
+                "dont_clip.wav",
+                true,
+                Some((VoiceKind::Cancel, "don't clip")),
+            ),
             ("dont_clip.wav", false, None),
             ("lets_go.wav", false, Some((VoiceKind::Clip, "let's go"))),
             ("no_way.wav", false, Some((VoiceKind::Clip, "no way"))),
@@ -2890,7 +3193,13 @@ mod tests {
         vc.reset_stream_and_preroll();
         vc.stop();
         feed_silence_cfg(&vc, 1.0, false, &cfg);
-        feed_audio_cfg(&vc, &clip_that[..clip_that.len().min(12_000)], 1.0, 0.0, &cfg);
+        feed_audio_cfg(
+            &vc,
+            &clip_that[..clip_that.len().min(12_000)],
+            1.0,
+            0.0,
+            &cfg,
+        );
         assert!(vc.runtime.lock().gate.awake);
         feed_silence_cfg(&vc, 0.1, true, &cfg);
         assert!(!vc.runtime.lock().gate.awake);
@@ -2920,7 +3229,10 @@ mod tests {
         let wait_ready = |vc: &Arc<VoiceCommands>| {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
             while !vc.is_ready() {
-                assert!(std::time::Instant::now() < deadline, "voice model did not become ready");
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "voice model did not become ready"
+                );
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
             vc.diagnostics().backend
@@ -2935,11 +3247,15 @@ mod tests {
         let mut settings = Settings::default();
         settings.hype_phrases = true;
         let cfg = VoiceSettings::from_settings(&settings);
-        let mut reader = hound::WavReader::open(version::resource("tests/data/clip_that.wav")).unwrap();
+        let mut reader =
+            hound::WavReader::open(version::resource("tests/data/clip_that.wav")).unwrap();
         let spec = reader.spec();
         assert_eq!(spec.sample_rate, 16_000);
         let scale = (1_i64 << (spec.bits_per_sample - 1)) as f32;
-        let samples: Vec<f32> = reader.samples::<i32>().map(|s| s.unwrap() as f32 / scale).collect();
+        let samples: Vec<f32> = reader
+            .samples::<i32>()
+            .map(|s| s.unwrap() as f32 / scale)
+            .collect();
         let audio48: Vec<f32> = samples
             .chunks(spec.channels as usize)
             .flat_map(|c| [c.iter().sum::<f32>() / c.len() as f32; 3])
@@ -2956,7 +3272,10 @@ mod tests {
         for _ in 0..50 {
             vc.feed_with_config(&zero, false, &cfg);
         }
-        assert_eq!(rx.try_recv().expect("light mode heard \"clip that\"").kind, VoiceKind::Clip);
+        assert_eq!(
+            rx.try_recv().expect("light mode heard \"clip that\"").kind,
+            VoiceKind::Clip
+        );
 
         // Turning light mode off drops the small model and brings back the full one.
         vc.set_lite_mode(false);
@@ -2967,16 +3286,25 @@ mod tests {
 
         settings.voice_cancel = true;
         let cfg = VoiceSettings::from_settings(&settings);
-        for (file, kind) in [("clip_that.wav", VoiceKind::Clip), ("dont_clip.wav", VoiceKind::Cancel)] {
+        for (file, kind) in [
+            ("clip_that.wav", VoiceKind::Clip),
+            ("dont_clip.wav", VoiceKind::Cancel),
+        ] {
             vc.reset_stream_and_preroll();
             if kind == VoiceKind::Cancel {
                 vc.start();
             }
-            let mut wav = hound::WavReader::open(version::resource(&format!("tests/data/{file}"))).unwrap();
+            let mut wav =
+                hound::WavReader::open(version::resource(&format!("tests/data/{file}"))).unwrap();
             assert_eq!(wav.spec(), spec);
-            let samples: Vec<_> = wav.samples::<i32>().map(|s| s.unwrap() as f32 / scale).collect();
-            let mut audio: Vec<_> = samples.chunks(spec.channels as usize)
-                .flat_map(|c| [c.iter().sum::<f32>() / c.len() as f32; 3]).collect();
+            let samples: Vec<_> = wav
+                .samples::<i32>()
+                .map(|s| s.unwrap() as f32 / scale)
+                .collect();
+            let mut audio: Vec<_> = samples
+                .chunks(spec.channels as usize)
+                .flat_map(|c| [c.iter().sum::<f32>() / c.len() as f32; 3])
+                .collect();
             audio.resize(audio.len() + 144_000, 0.0);
             for chunk in audio.chunks_exact(2400) {
                 vc.feed_with_config(chunk, false, &cfg);
@@ -3004,22 +3332,37 @@ mod tests {
             vc.load();
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
             while !vc.is_ready() {
-                assert!(std::time::Instant::now() < deadline, "voice model did not become ready");
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "voice model did not become ready"
+                );
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
-            let settings = Settings { hype_phrases: true, ..Settings::default() };
+            let settings = Settings {
+                hype_phrases: true,
+                ..Settings::default()
+            };
             let cfg = VoiceSettings::from_settings(&settings);
             let say = |file: &str, pause: usize| {
-                let mut wav = hound::WavReader::open(version::resource(&format!("tests/data/{file}"))).unwrap();
-                let mut audio: Vec<f32> = wav.samples::<i16>().flat_map(|s| [s.unwrap() as f32 / 32768.0; 3]).collect();
+                let mut wav =
+                    hound::WavReader::open(version::resource(&format!("tests/data/{file}")))
+                        .unwrap();
+                let mut audio: Vec<f32> = wav
+                    .samples::<i16>()
+                    .flat_map(|s| [s.unwrap() as f32 / 32768.0; 3])
+                    .collect();
                 audio.resize(audio.len().next_multiple_of(2400) + pause * 2400, 0.0);
                 for chunk in audio.chunks_exact(2400) {
                     vc.feed_with_config(chunk, false, &cfg);
                 }
             };
             // A popup opening between "don't" and "clip" must not turn it into a save.
-            let mut wav = hound::WavReader::open(version::resource("tests/data/dont_clip.wav")).unwrap();
-            let mut audio: Vec<f32> = wav.samples::<i16>().flat_map(|s| [s.unwrap() as f32 / 32768.0; 3]).collect();
+            let mut wav =
+                hound::WavReader::open(version::resource("tests/data/dont_clip.wav")).unwrap();
+            let mut audio: Vec<f32> = wav
+                .samples::<i16>()
+                .flat_map(|s| [s.unwrap() as f32 / 32768.0; 3])
+                .collect();
             audio.resize(audio.len().next_multiple_of(2400) + 50 * 2400, 0.0);
             for split in 4..12 {
                 vc.reset_stream_and_preroll();
@@ -3030,7 +3373,10 @@ mod tests {
                     vc.feed_with_config(chunk, false, &cfg);
                 }
                 vc.stop();
-                assert!(rx.try_iter().all(|h| h.kind != VoiceKind::Clip), "lite={lite} split={split}");
+                assert!(
+                    rx.try_iter().all(|h| h.kind != VoiceKind::Clip),
+                    "lite={lite} split={split}"
+                );
             }
             // A command soon after another, while still listening.
             vc.reset_stream_and_preroll();
@@ -3041,7 +3387,12 @@ mod tests {
             say("clip_that.wav", 50);
             assert_eq!(rx.try_iter().count(), 2, "lite={lite}");
             for round in 0..3 {
-                for file in ["lets_see.wav", "no_wait_come_back.wav", "nice_shot.wav", "dont_clip.wav"] {
+                for file in [
+                    "lets_see.wav",
+                    "no_wait_come_back.wav",
+                    "nice_shot.wav",
+                    "dont_clip.wav",
+                ] {
                     say(file, 0);
                 }
                 say("nice_shot.wav", 50);
@@ -3065,21 +3416,42 @@ mod tests {
             ("voxnexus", "screenshot", "\u{2581}s c re en s ho t"),
         ] {
             let tokens = load_token_set(&version::resource(&format!("models/{dir}/tokens.txt")));
-            assert_eq!(encode_word(word, &tokens).unwrap().join(" "), expected, "{dir} {word}");
+            assert_eq!(
+                encode_word(word, &tokens).unwrap().join(" "),
+                expected,
+                "{dir} {word}"
+            );
         }
     }
 
     #[test]
     fn two_ears_save_once_and_near_misses_or_negations_block_both() {
-        let hit = |kind| Some(VoiceHeard { kind, text: "x".into() });
+        let hit = |kind| {
+            Some(VoiceHeard {
+                kind,
+                text: "x".into(),
+            })
+        };
         let clip = || hit(VoiceKind::Clip);
         let mut j = EarJudge::default();
         assert!(j.pick(800, vec![(0, clip()), (1, clip())]).is_some());
-        assert!(j.pick(4_800, vec![(1, clip())]).is_none(), "same command in the other ear");
-        assert!(j.pick(4_800, vec![(0, clip())]).is_some(), "a quick repeat in the same ear");
-        assert!(j.pick(12_800, vec![(1, clip())]).is_some(), "a later command only the other ear heard");
+        assert!(
+            j.pick(4_800, vec![(1, clip())]).is_none(),
+            "same command in the other ear"
+        );
+        assert!(
+            j.pick(4_800, vec![(0, clip())]).is_some(),
+            "a quick repeat in the same ear"
+        );
+        assert!(
+            j.pick(12_800, vec![(1, clip())]).is_some(),
+            "a later command only the other ear heard"
+        );
         assert!(j.pick(16_000, vec![(0, None)]).is_none());
-        assert!(j.pick(4_800, vec![(1, clip())]).is_none(), "blocked by the first ear");
+        assert!(
+            j.pick(4_800, vec![(1, clip())]).is_none(),
+            "blocked by the first ear"
+        );
         assert!(j.pick(4_800, vec![(1, clip())]).is_some());
         assert!(j.pick(16_000, vec![(0, None), (1, clip())]).is_none());
         let both = j.pick(16_000, vec![(0, clip()), (1, hit(VoiceKind::Cancel))]);
@@ -3088,32 +3460,81 @@ mod tests {
 
     #[test]
     fn listener_respects_choices_negations_and_quick_repeats() {
-        let all = SaveCommands { clips: true, screenshots: true };
-        let wanted = ActivePhrases::new(&Settings { phrases_off: vec!["clip it".into()], ..Settings::default() });
+        let all = SaveCommands {
+            clips: true,
+            screenshots: true,
+        };
+        let wanted = ActivePhrases::new(&Settings {
+            phrases_off: vec!["clip it".into()],
+            ..Settings::default()
+        });
         let mut l = Listener::load(&model_dir()).unwrap();
         let mut say = |wait: u64, text: &str, cancel: bool, commands: SaveCommands| {
             l.clock += wait;
             l.judge(text, cancel, commands, &wanted).map(|h| h.kind)
         };
         assert_eq!(say(16_000, "clip that", false, all), Some(VoiceKind::Clip));
-        assert_eq!(say(3_200, "clip that", false, all), None, "a flicker inside one command");
-        assert_eq!(say(9_600, "clip that", false, all), Some(VoiceKind::Clip), "a quick repeat");
-        assert_eq!(say(16_000, "clip it", false, all), None, "turned off by the user");
+        assert_eq!(
+            say(3_200, "clip that", false, all),
+            None,
+            "a flicker inside one command"
+        );
+        assert_eq!(
+            say(9_600, "clip that", false, all),
+            Some(VoiceKind::Clip),
+            "a quick repeat"
+        );
+        assert_eq!(
+            say(16_000, "clip it", false, all),
+            None,
+            "turned off by the user"
+        );
         assert_eq!(say(0, "save a clip", false, all), Some(VoiceKind::Clip));
-        assert_eq!(say(16_000, "screenshot this", false, all), Some(VoiceKind::Screenshot));
-        assert_eq!(say(16_000, "screenshot that", false, all), None, "not one of this user's phrases");
-        assert_eq!(say(16_000, "clip that", false, SaveCommands { clips: false, screenshots: true }), None);
-        assert_eq!(say(16_000, "cancel clip", false, all), None, "no popup to cancel");
+        assert_eq!(
+            say(16_000, "screenshot this", false, all),
+            Some(VoiceKind::Screenshot)
+        );
+        assert_eq!(
+            say(16_000, "screenshot that", false, all),
+            None,
+            "not one of this user's phrases"
+        );
+        assert_eq!(
+            say(
+                16_000,
+                "clip that",
+                false,
+                SaveCommands {
+                    clips: false,
+                    screenshots: true
+                }
+            ),
+            None
+        );
+        assert_eq!(
+            say(16_000, "cancel clip", false, all),
+            None,
+            "no popup to cancel"
+        );
         assert_eq!(say(3_200, "clip that", false, all), None, "don't clip that");
-        assert_eq!(say(16_000, "cancel clip", true, all), Some(VoiceKind::Cancel));
+        assert_eq!(
+            say(16_000, "cancel clip", true, all),
+            Some(VoiceKind::Cancel)
+        );
         assert_eq!(say(16_000, "clip that", false, all), Some(VoiceKind::Clip));
     }
 
     /// The user's own phrases still work, and a phrase both models hear saves once.
     #[test]
     fn light_voice_adds_the_spotter_only_for_custom_phrases() {
-        let all = SaveCommands { clips: true, screenshots: true };
-        let mut settings = Settings { hype_phrases: true, ..Settings::default() };
+        let all = SaveCommands {
+            clips: true,
+            screenshots: true,
+        };
+        let mut settings = Settings {
+            hype_phrases: true,
+            ..Settings::default()
+        };
         settings.custom_screenshot_phrases = vec!["screenshot that".into()];
         assert!(Listener::covers(all, &ActivePhrases::new(&settings)));
         let (tx, rx) = crossbeam_channel::unbounded();
@@ -3122,13 +3543,20 @@ mod tests {
         vc.load();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while !vc.is_ready() {
-            assert!(std::time::Instant::now() < deadline, "voice model did not become ready");
+            assert!(
+                std::time::Instant::now() < deadline,
+                "voice model did not become ready"
+            );
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         let load = |file: &str| {
-            let mut wav = hound::WavReader::open(version::resource(&format!("tests/data/{file}"))).unwrap();
+            let mut wav =
+                hound::WavReader::open(version::resource(&format!("tests/data/{file}"))).unwrap();
             assert_eq!((wav.spec().sample_rate, wav.spec().channels), (16_000, 1));
-            let mut audio: Vec<f32> = wav.samples::<i16>().flat_map(|s| [s.unwrap() as f32 / 32768.0; 3]).collect();
+            let mut audio: Vec<f32> = wav
+                .samples::<i16>()
+                .flat_map(|s| [s.unwrap() as f32 / 32768.0; 3])
+                .collect();
             audio.resize(audio.len().next_multiple_of(2400) + 60 * 2400, 0.0);
             audio
         };
@@ -3147,8 +3575,15 @@ mod tests {
         settings.custom_clip_phrases = vec!["nice shot".into()];
         assert!(!Listener::covers(all, &ActivePhrases::new(&settings)));
         assert_eq!(hear(&shot, &settings), ["nice shot"]);
-        assert_eq!(hear(&clip, &settings), ["clip that"], "both models know it, one save");
-        assert_eq!(vc.diagnostics().backend, "Clip it! light voice + custom phrases");
+        assert_eq!(
+            hear(&clip, &settings),
+            ["clip that"],
+            "both models know it, one save"
+        );
+        assert_eq!(
+            vc.diagnostics().backend,
+            "Clip it! light voice + custom phrases"
+        );
         settings.phrases_off = vec!["clip that".into(), "clip it".into(), "save a clip".into()];
         assert_eq!(hear(&clip, &settings), none, "turned off for both models");
         settings.custom_clip_phrases.clear();
@@ -3173,12 +3608,27 @@ mod tests {
     #[test]
     fn light_decoys_never_trigger_or_shadow_a_chosen_phrase() {
         let tokens = load_token_set(&version::resource("models/kws/tokens.txt"));
-        let settings = Settings { custom_clip_phrases: vec!["flip that".into()], ..Settings::default() };
+        let settings = Settings {
+            custom_clip_phrases: vec!["flip that".into()],
+            ..Settings::default()
+        };
         let wanted = ActivePhrases::new(&settings);
-        let all = SaveCommands { clips: true, screenshots: true };
+        let all = SaveCommands {
+            clips: true,
+            screenshots: true,
+        };
         let keywords = encode_light_keywords(true, all, &wanted, &tokens);
-        let decoys: Vec<_> = keywords.lines().filter(|l| l.ends_with("@__decoy")).collect();
-        let line = |phrase: &str| encode_keywords(&[phrase.into()], &tokens).split(" :").next().unwrap().to_string();
+        let decoys: Vec<_> = keywords
+            .lines()
+            .filter(|l| l.ends_with("@__decoy"))
+            .collect();
+        let line = |phrase: &str| {
+            encode_keywords(&[phrase.into()], &tokens)
+                .split(" :")
+                .next()
+                .unwrap()
+                .to_string()
+        };
         assert!(decoys.iter().any(|l| l.starts_with(&line("click that"))));
         assert!(!decoys.iter().any(|l| l.starts_with(&line("flip that"))));
         assert!(keywords.contains("@never_clip_that"));
@@ -3191,21 +3641,44 @@ mod tests {
         let tokens = load_token_set(&version::resource("models/kws/tokens.txt"));
         let custom: Vec<String> = "watch this|got him|nice one|big play|oh no|that hit|so good|he is dead|run it|right here|my bad|we won|go again|hold on|love it|too easy|head shot|last one|save me|good game"
             .split('|').map(String::from).collect();
-        let settings = Settings { custom_clip_phrases: custom, ..Settings::default() };
+        let settings = Settings {
+            custom_clip_phrases: custom,
+            ..Settings::default()
+        };
         let wanted = ActivePhrases::new(&settings);
         let start = std::time::Instant::now();
-        let keywords = encode_light_keywords(true, SaveCommands { clips: true, screenshots: true }, &wanted, &tokens);
+        let keywords = encode_light_keywords(
+            true,
+            SaveCommands {
+                clips: true,
+                screenshots: true,
+            },
+            &wanted,
+            &tokens,
+        );
         let took = start.elapsed();
         println!("{} keywords in {took:?}", keywords.lines().count());
         assert!(keywords.lines().filter(|l| l.ends_with(DECOY)).count() <= MAX_DECOYS);
         assert!(took < std::time::Duration::from_secs(2));
         let (tokens_p, enc, dec, joi) = model_files(None).unwrap();
-        let spotter = KeywordSpotter::new(&tokens_p, &enc, &dec, &joi, &empty_keywords_file(&model_dir()), 1, 1.5, 0.25).unwrap();
+        let spotter = KeywordSpotter::new(
+            &tokens_p,
+            &enc,
+            &dec,
+            &joi,
+            &empty_keywords_file(&model_dir()),
+            1,
+            1.5,
+            0.25,
+        )
+        .unwrap();
         let start = std::time::Instant::now();
         for _ in 0..20 {
             drop(spotter.create_stream_with_keywords(&keywords).unwrap());
         }
         println!("new stream: {:?} each", start.elapsed() / 20);
-        assert!(contains_phrase("caf\u{e9}", "caf\u{e9}") && !contains_phrase("caf\u{e9}", "\u{e9}"));
+        assert!(
+            contains_phrase("caf\u{e9}", "caf\u{e9}") && !contains_phrase("caf\u{e9}", "\u{e9}")
+        );
     }
 }

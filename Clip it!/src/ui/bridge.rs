@@ -273,21 +273,23 @@ impl AppBridge {
     pub fn open_files(self: &Arc<Self>, paths: Vec<std::path::PathBuf>) {
         let request = self.open_requests.fetch_add(1, Ordering::SeqCst) + 1;
         let b = Arc::clone(self);
-        let _ = std::thread::Builder::new().name("open-file".into()).spawn(move || {
-            let result = clips::openable_file(&paths).map(|path| {
-                let history = b.ctrl.lock().history.clone();
-                clips::entry_for_file(path, &history)
+        let _ = std::thread::Builder::new()
+            .name("open-file".into())
+            .spawn(move || {
+                let result = clips::openable_file(&paths).map(|path| {
+                    let history = b.ctrl.lock().history.clone();
+                    clips::entry_for_file(path, &history)
+                });
+                // A slow network file must not replace one opened after it.
+                if b.open_requests.load(Ordering::SeqCst) != request {
+                    return;
+                }
+                *b.opened_file.lock() = Some(result);
+                // A hidden window picks this up when it is shown.
+                if b.is_visible() {
+                    b.repaint();
+                }
             });
-            // A slow network file must not replace one opened after it.
-            if b.open_requests.load(Ordering::SeqCst) != request {
-                return;
-            }
-            *b.opened_file.lock() = Some(result);
-            // A hidden window picks this up when it is shown.
-            if b.is_visible() {
-                b.repaint();
-            }
-        });
     }
 
     pub fn repaint(&self) {
@@ -388,33 +390,35 @@ impl AppBridge {
             return;
         }
         let b = Arc::clone(self);
-        let watching = std::thread::Builder::new().name("exit-watch".into()).spawn(move || {
-            let mut responsive = Instant::now();
-            let mut recording = false;
-            loop {
-                std::thread::sleep(Duration::from_millis(500));
-                if !b.is_quitting() {
-                    if !b.exit_pending() {
-                        b.exit_watched.store(false, Ordering::SeqCst);
-                        return;
-                    }
-                    if let Some(c) = b.ctrl.try_lock_for(Duration::from_millis(500)) {
-                        // The update runs without the lock, so a free lock says nothing about it.
-                        if !b.updating() {
-                            responsive = Instant::now();
+        let watching = std::thread::Builder::new()
+            .name("exit-watch".into())
+            .spawn(move || {
+                let mut responsive = Instant::now();
+                let mut recording = false;
+                loop {
+                    std::thread::sleep(Duration::from_millis(500));
+                    if !b.is_quitting() {
+                        if !b.exit_pending() {
+                            b.exit_watched.store(false, Ordering::SeqCst);
+                            return;
                         }
-                        recording = c.manual_active();
+                        if let Some(c) = b.ctrl.try_lock_for(Duration::from_millis(500)) {
+                            // The update runs without the lock, so a free lock says nothing about it.
+                            if !b.updating() {
+                                responsive = Instant::now();
+                            }
+                            recording = c.manual_active();
+                        }
+                    }
+                    // Closing early drops exports. A recording still gets time to finish its file.
+                    let limit = if recording { EXIT_STUCK } else { CLOSE_NOW };
+                    let forced = b.close_now.lock().is_some_and(|at| at.elapsed() >= limit);
+                    if forced || responsive.elapsed() >= EXIT_STUCK {
+                        log::error!("Clip it! could not finish closing, so it was ended");
+                        winutil::end_process();
                     }
                 }
-                // Closing early drops exports. A recording still gets time to finish its file.
-                let limit = if recording { EXIT_STUCK } else { CLOSE_NOW };
-                let forced = b.close_now.lock().is_some_and(|at| at.elapsed() >= limit);
-                if forced || responsive.elapsed() >= EXIT_STUCK {
-                    log::error!("Clip it! could not finish closing, so it was ended");
-                    winutil::end_process();
-                }
-            }
-        });
+            });
         if watching.is_err() {
             self.exit_watched.store(false, Ordering::SeqCst);
         }
@@ -451,7 +455,8 @@ impl AppBridge {
             self.sync_tray_now();
             return false;
         }
-        self.relaunch.store(action == ExitAction::Relaunch, Ordering::SeqCst);
+        self.relaunch
+            .store(action == ExitAction::Relaunch, Ordering::SeqCst);
         true
     }
 
@@ -482,7 +487,12 @@ impl AppBridge {
             if c.toast_dirty {
                 c.toast_dirty = false;
                 let s = c.snapshot_settings();
-                Some((c.visible_toast(), s.monitor, s.position.clone(), s.popup_size.clone()))
+                Some((
+                    c.visible_toast(),
+                    s.monitor,
+                    s.position.clone(),
+                    s.popup_size.clone(),
+                ))
             } else {
                 None
             }
@@ -566,7 +576,11 @@ pub fn build_tray_state(c: &Controller) -> TrayState {
         running: s.running,
         manual: c.manual_active(),
         colors: s.tray_status_colors,
-        recording_label: if s.tray_status_colors { c.recording_label() } else { None },
+        recording_label: if s.tray_status_colors {
+            c.recording_label()
+        } else {
+            None
+        },
         desktop: !s.use_video_mode() || c.status() != crate::core::controller::AppStatus::Listening,
         game: c.game.clone(),
         blocked_app: c.protected_app_name().map(str::to_string),
@@ -580,9 +594,17 @@ mod tests {
     use super::*;
 
     fn tray_bridge() -> Arc<AppBridge> {
-        let ctrl = Controller::new(crate::core::config::Settings { running: false, ..Default::default() });
+        let ctrl = Controller::new(crate::core::config::Settings {
+            running: false,
+            ..Default::default()
+        });
         let toast = ToastOverlay::start(ctrl.toast_action_tx.clone());
-        AppBridge::new(Arc::new(Mutex::new(ctrl)), toast, TrayController::preview(), true)
+        AppBridge::new(
+            Arc::new(Mutex::new(ctrl)),
+            toast,
+            TrayController::preview(),
+            true,
+        )
     }
 
     #[test]
@@ -591,8 +613,12 @@ mod tests {
             let b = tray_bridge();
             let waiter = Arc::clone(&b);
             let (tx, rx) = std::sync::mpsc::channel();
-            let main = std::thread::spawn(move || tx.send(waiter.wait_until_window_or_quit()).unwrap());
-            assert!(rx.recv_timeout(Duration::from_millis(150)).is_err(), "nothing asked for the window yet");
+            let main =
+                std::thread::spawn(move || tx.send(waiter.wait_until_window_or_quit()).unwrap());
+            assert!(
+                rx.recv_timeout(Duration::from_millis(150)).is_err(),
+                "nothing asked for the window yet"
+            );
             // Everything the tray can reach copes without a window.
             b.settle_hidden_event_loop();
             b.hide_to_tray(None);
@@ -622,7 +648,10 @@ mod tests {
         b.open_files(vec!["missing.mp4".into()]);
         let end = Instant::now() + Duration::from_secs(5);
         while b.opened_file.lock().is_none() {
-            assert!(Instant::now() < end, "the file is kept for the window's first frame");
+            assert!(
+                Instant::now() < end,
+                "the file is kept for the window's first frame"
+            );
             std::thread::sleep(Duration::from_millis(5));
         }
         b.quit_flag.store(true, Ordering::SeqCst);
@@ -633,7 +662,10 @@ mod tests {
     #[test]
     fn editing_defers_quit_and_restart_until_confirmed() {
         for action in [ExitAction::Quit, ExitAction::Restart, ExitAction::Relaunch] {
-            let mut jobs = SaveJobs { editing: true, ..Default::default() };
+            let mut jobs = SaveJobs {
+                editing: true,
+                ..Default::default()
+            };
             assert!(!jobs.request_exit(action));
             assert!(jobs.confirm_exit.take() == Some(action));
             assert!(jobs.ready().is_none());
@@ -649,13 +681,20 @@ mod tests {
 
     #[test]
     fn closing_starts_its_clock_once_approved() {
-        let mut jobs = SaveJobs { editing: true, ..Default::default() };
+        let mut jobs = SaveJobs {
+            editing: true,
+            ..Default::default()
+        };
         assert!(!jobs.request_exit(ExitAction::Quit) && jobs.exit_at.is_none());
         jobs.editing = false;
         assert!(jobs.request_exit(ExitAction::Quit));
         let first = jobs.exit_at.unwrap();
         assert!(jobs.request_exit(ExitAction::Quit));
-        assert_eq!(jobs.exit_at, Some(first), "asking again must not restart the wait");
+        assert_eq!(
+            jobs.exit_at,
+            Some(first),
+            "asking again must not restart the wait"
+        );
     }
 
     #[test]

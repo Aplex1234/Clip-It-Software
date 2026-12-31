@@ -50,12 +50,32 @@ impl Mark {
 
     fn same(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Pen { points: a, color: c, width: w }, Self::Pen { points: b, color, width }) =>
-                Arc::ptr_eq(a, b) && c == color && w == width,
-            (Self::Text { at: a, pixels: p, .. }, Self::Text { at, pixels, .. }) =>
-                a == at && Arc::ptr_eq(p, pixels),
-            (Self::Cover { rect: r, color: c, blur: b }, Self::Cover { rect, color, blur }) =>
-                r == rect && c == color && b == blur,
+            (
+                Self::Pen {
+                    points: a,
+                    color: c,
+                    width: w,
+                },
+                Self::Pen {
+                    points: b,
+                    color,
+                    width,
+                },
+            ) => Arc::ptr_eq(a, b) && c == color && w == width,
+            (
+                Self::Text {
+                    at: a, pixels: p, ..
+                },
+                Self::Text { at, pixels, .. },
+            ) => a == at && Arc::ptr_eq(p, pixels),
+            (
+                Self::Cover {
+                    rect: r,
+                    color: c,
+                    blur: b,
+                },
+                Self::Cover { rect, color, blur },
+            ) => r == rect && c == color && b == blur,
             _ => false,
         }
     }
@@ -407,8 +427,8 @@ fn box_blur_radii(sigma: f32) -> [usize; 3] {
     }
     wl = wl.max(1);
     let wu = wl + 2;
-    let m_ideal = (12.0 * s2 - 3.0 * (wl * wl) as f32 - 12.0 * wl as f32 - 9.0)
-        / (-4.0 * wl as f32 - 4.0);
+    let m_ideal =
+        (12.0 * s2 - 3.0 * (wl * wl) as f32 - 12.0 * wl as f32 - 9.0) / (-4.0 * wl as f32 - 4.0);
     let m = m_ideal.round().clamp(0.0, 3.0) as usize;
     let rl = ((wl - 1) / 2) as usize;
     let ru = ((wu - 1) / 2) as usize;
@@ -540,22 +560,39 @@ fn compose(img: &mut RgbaImage, marks: &[Mark], scale: f32) {
                     imageops::overlay(img, pixels.as_ref(), at.x as i64, at.y as i64);
                 } else {
                     let side = |v: u32| ((v as f32 * scale).round() as u32).max(1);
-                    let label = imageops::resize(pixels.as_ref(), side(pixels.width()),
-                        side(pixels.height()), imageops::FilterType::Triangle);
+                    let label = imageops::resize(
+                        pixels.as_ref(),
+                        side(pixels.width()),
+                        side(pixels.height()),
+                        imageops::FilterType::Triangle,
+                    );
                     imageops::overlay(img, &label, at.x.round() as i64, at.y.round() as i64);
                 }
             }
-            Mark::Pen { points, color, width } => {
+            Mark::Pen {
+                points,
+                color,
+                width,
+            } => {
                 if points.len() == 1 {
                     let p = at_scale(points[0]);
                     ink(img, p, p, *color, *width * scale);
                 }
                 for pair in points.windows(2) {
-                    ink(img, at_scale(pair[0]), at_scale(pair[1]), *color, *width * scale);
+                    ink(
+                        img,
+                        at_scale(pair[0]),
+                        at_scale(pair[1]),
+                        *color,
+                        *width * scale,
+                    );
                 }
             }
             Mark::Cover { rect, color, blur } => apply_cover(
-                img, Rect::from_min_max(at_scale(rect.min), at_scale(rect.max)), *color, *blur,
+                img,
+                Rect::from_min_max(at_scale(rect.min), at_scale(rect.max)),
+                *color,
+                *blur,
             ),
         }
     }
@@ -584,9 +621,8 @@ fn save_copy(folder: &Path, image: &RgbaImage) -> anyhow::Result<PathBuf> {
         use image::ImageEncoder;
         use std::io::{BufWriter, Write};
         let mut out = BufWriter::new(temp.as_file());
-        let encoder = PngEncoder::new_with_quality(
-            &mut out, CompressionType::Default, FilterType::Adaptive,
-        );
+        let encoder =
+            PngEncoder::new_with_quality(&mut out, CompressionType::Default, FilterType::Adaptive);
         let (w, h) = image.dimensions();
         if image.pixels().all(|p| p[3] == 255) {
             let rgb: image::RgbImage = image::buffer::ConvertBuffer::convert(image);
@@ -628,7 +664,13 @@ impl Shape {
     fn points(self, from: Pos2, to: Pos2, width: f32) -> Vec<Pos2> {
         match self {
             Self::Free => vec![from, to],
-            Self::Box => vec![from, Pos2::new(to.x, from.y), to, Pos2::new(from.x, to.y), from],
+            Self::Box => vec![
+                from,
+                Pos2::new(to.x, from.y),
+                to,
+                Pos2::new(from.x, to.y),
+                from,
+            ],
             Self::Arrow => {
                 let line = from - to;
                 let head = line.normalized() * (width * 4.).max(12.).min(line.length() * 0.6);
@@ -774,7 +816,9 @@ impl Viewer {
             }
             // Edits of a picture from elsewhere on the PC belong with the other screenshots.
             let folder = if entry.in_library() {
-                path.parent().ok_or_else(|| anyhow::anyhow!("Missing screenshot folder"))?.to_path_buf()
+                path.parent()
+                    .ok_or_else(|| anyhow::anyhow!("Missing screenshot folder"))?
+                    .to_path_buf()
             } else {
                 config::screenshots_folder(&ctrl.lock().settings_arc())
             };
@@ -862,8 +906,12 @@ impl Viewer {
 
     fn refresh_blurs(&mut self, ctx: &egui::Context) {
         let marks = &self.marks;
-        self.blurs.retain(|i, _| matches!(marks.get(*i), Some(Mark::Cover { blur: true, .. })));
-        if !marks.iter().any(|m| matches!(m, Mark::Cover { blur: true, .. })) {
+        self.blurs
+            .retain(|i, _| matches!(marks.get(*i), Some(Mark::Cover { blur: true, .. })));
+        if !marks
+            .iter()
+            .any(|m| matches!(m, Mark::Cover { blur: true, .. }))
+        {
             return;
         }
         let Some(pixels) = &self.preview_pixels else {
@@ -872,19 +920,28 @@ impl Viewer {
         let base = self.blur_base.get_or_insert_with(|| {
             if pixels.height() > 540 {
                 let (w, h) = ((pixels.width() / 2).max(1), (pixels.height() / 2).max(1));
-                Arc::new(imageops::resize(pixels.as_ref(), w, h, imageops::FilterType::Triangle))
+                Arc::new(imageops::resize(
+                    pixels.as_ref(),
+                    w,
+                    h,
+                    imageops::FilterType::Triangle,
+                ))
             } else {
                 Arc::clone(pixels)
             }
         });
         let scale = base.width() as f32 / self.original.x;
         for (i, mark) in marks.iter().enumerate() {
-            let Mark::Cover { rect, blur: true, .. } = mark else {
+            let Mark::Cover {
+                rect, blur: true, ..
+            } = mark
+            else {
                 continue;
             };
             let below = &marks[..i];
-            let cached = self.blurs.get(&i)
-                .filter(|b| b.below.len() == i && b.below.iter().zip(below).all(|(a, b)| a.same(b)));
+            let cached = self.blurs.get(&i).filter(|b| {
+                b.below.len() == i && b.below.iter().zip(below).all(|(a, b)| a.same(b))
+            });
             if cached.is_some_and(|b| b.rect == *rect) {
                 continue;
             }
@@ -906,13 +963,19 @@ impl Viewer {
             let patch = gaussian_blur_rgba(&patch, under.height() as f32 * BLUR_STRENGTH);
             let origin = Vec2::new(x0 as f32, y0 as f32);
             let dims = Vec2::new((x1 - x0) as f32, (y1 - y0) as f32);
-            self.blurs.insert(i, Blur {
-                below: below.to_vec(),
-                under,
-                rect: *rect,
-                texture: texture(ctx, &patch),
-                uv: Rect::from_min_max(((min - origin) / dims).to_pos2(), ((max - origin) / dims).to_pos2()),
-            });
+            self.blurs.insert(
+                i,
+                Blur {
+                    below: below.to_vec(),
+                    under,
+                    rect: *rect,
+                    texture: texture(ctx, &patch),
+                    uv: Rect::from_min_max(
+                        ((min - origin) / dims).to_pos2(),
+                        ((max - origin) / dims).to_pos2(),
+                    ),
+                },
+            );
         }
     }
 
@@ -967,7 +1030,10 @@ impl Viewer {
     /// keeps hold of the selected one.
     fn layer_at(&self, clicked: bool, contains: impl Fn(&Mark) -> bool) -> Option<usize> {
         let below = |end: usize| self.marks[..end].iter().rposition(&contains);
-        match self.selected.filter(|&i| self.marks.get(i).is_some_and(&contains)) {
+        match self
+            .selected
+            .filter(|&i| self.marks.get(i).is_some_and(&contains))
+        {
             Some(i) if !clicked => Some(i),
             Some(i) => below(i).or_else(|| below(self.marks.len())),
             None => below(self.marks.len()),
@@ -987,12 +1053,20 @@ impl Viewer {
         self.selected = None;
         match self.tool {
             Tool::Pen => {}
-            Tool::Text => match self.marks.iter().rposition(|m| matches!(m, Mark::Text { .. })) {
+            Tool::Text => match self
+                .marks
+                .iter()
+                .rposition(|m| matches!(m, Mark::Text { .. }))
+            {
                 Some(i) => self.select_text(i),
                 None => self.caption.text.clear(),
             },
             Tool::Cover => {
-                if let Some(i) = self.marks.iter().rposition(|m| matches!(m, Mark::Cover { .. })) {
+                if let Some(i) = self
+                    .marks
+                    .iter()
+                    .rposition(|m| matches!(m, Mark::Cover { .. }))
+                {
                     self.select_cover(i);
                 }
             }
@@ -1135,7 +1209,9 @@ impl Viewer {
         let clicked = response.clicked();
         let hit_cover = |pos: Pos2| {
             let p = map(pos);
-            self.layer_at(clicked, |m| m.cover_rect().is_some_and(|rect| rect.contains(p)))
+            self.layer_at(clicked, |m| {
+                m.cover_rect().is_some_and(|rect| rect.contains(p))
+            })
         };
 
         let hover = response.hover_pos();
@@ -1307,7 +1383,9 @@ impl Viewer {
         let clicked = response.clicked() && !response.double_clicked();
         let hit = |pos: Pos2| {
             let p = map(pos);
-            self.layer_at(clicked, |m| m.text_rect().is_some_and(|rect| rect.contains(p)))
+            self.layer_at(clicked, |m| {
+                m.text_rect().is_some_and(|rect| rect.contains(p))
+            })
         };
         let origin = ui
             .input(|i| i.pointer.press_origin())
@@ -1468,7 +1546,10 @@ impl Viewer {
                     } else if points.len() <= 5 {
                         // Round every corner like the saved image. Sharp turns would spike otherwise.
                         for pair in points.windows(2) {
-                            painter.line_segment([screen(&pair[0]), screen(&pair[1])], Stroke::new(width * scale, *color));
+                            painter.line_segment(
+                                [screen(&pair[0]), screen(&pair[1])],
+                                Stroke::new(width * scale, *color),
+                            );
                         }
                         for point in points.iter() {
                             painter.circle_filled(screen(point), width * scale / 2., *color);
@@ -1605,7 +1686,8 @@ impl Viewer {
     /// Return true when this viewer can be removed.
     pub fn show(&mut self, ctx: &egui::Context, bridge: &std::sync::Arc<AppBridge>) -> bool {
         self.poll(ctx);
-        if self.inline && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        if self.inline && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
             self.finish_inline(ctx);
         }
         let mut close = false;
@@ -1620,75 +1702,106 @@ impl Viewer {
             let side = (screen.x * 0.24).clamp(248., 310.);
             let room = (screen - Vec2::new(48., 48. + HEADER)).max(Vec2::new(500., 300.));
             let width = room.x.min(1720.);
-            let aspect = if self.original.x > 0. { self.original.y / self.original.x } else { 9. / 16. };
-            let height = ((width - side - PAD * 2.) * aspect + PAD * 2.).max(500.).min(room.y);
+            let aspect = if self.original.x > 0. {
+                self.original.y / self.original.x
+            } else {
+                9. / 16.
+            };
+            let height = ((width - side - PAD * 2.) * aspect + PAD * 2.)
+                .max(500.)
+                .min(room.y);
             let settings = bridge.ctrl.lock().settings_arc();
-            egui::Modal::new(egui::Id::new("screenshot-editor")).frame(frame).show(ctx, |ui| {
-                let (all, _) = ui.allocate_exact_size(Vec2::new(width, HEADER + height), Sense::hover());
-                let (top, body) = all.split_top_bottom_at_y(all.top() + HEADER);
-                let (left, right) = body.split_left_right_at_x(body.right() - side);
-                let line = Stroke::new(1_f32, col_line());
-                ui.painter().hline(all.x_range(), top.bottom(), line);
-                ui.painter().vline(right.left(), right.y_range(), line);
-                let area = |rect: Rect, layout| egui::UiBuilder::new().max_rect(rect).layout(layout);
-                let row = egui::Layout::left_to_right(egui::Align::Center);
-                ui.scope_builder(area(top.shrink2(Vec2::new(PAD, 0.)), row), |ui| {
-                    if self.discard {
-                        discard = self.discard_row(ui);
-                        return;
-                    }
-                    let (rect, back) = ui.allocate_exact_size(Vec2::splat(32.), Sense::click());
-                    back.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Back"));
-                    if back.hovered() || back.has_focus() {
-                        ui.painter().rect_filled(rect, 7, col_hover());
-                    }
-                    paint_icon_rotated(ui.painter(), Rect::from_center_size(rect.center(), Vec2::splat(18.)),
-                        Icon::ArrowRight, col_t1(), std::f32::consts::PI);
-                    close = back.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Back").clicked();
-                    if super::theme::fresh() {
-                        ui.label(super::theme::title(ui.ctx(), "Edit screenshot", 18., 16.));
-                    } else {
-                        ui.label(egui::RichText::new("Edit screenshot").strong().size(16.));
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let ready = !busy && self.preview.is_some() && self.crop.is_none();
-                        save = ui
-                            .add_enabled_ui(ready && self.dirty(), |ui| accent_button(ui, "Save copy", 34.))
-                            .inner
-                            .clicked();
-                        if ghost_icon_button(ui, Icon::Folder, 32., "Show in folder").clicked() {
-                            winutil::reveal(&self.entry.file);
+            egui::Modal::new(egui::Id::new("screenshot-editor"))
+                .frame(frame)
+                .show(ctx, |ui| {
+                    let (all, _) =
+                        ui.allocate_exact_size(Vec2::new(width, HEADER + height), Sense::hover());
+                    let (top, body) = all.split_top_bottom_at_y(all.top() + HEADER);
+                    let (left, right) = body.split_left_right_at_x(body.right() - side);
+                    let line = Stroke::new(1_f32, col_line());
+                    ui.painter().hline(all.x_range(), top.bottom(), line);
+                    ui.painter().vline(right.left(), right.y_range(), line);
+                    let area =
+                        |rect: Rect, layout| egui::UiBuilder::new().max_rect(rect).layout(layout);
+                    let row = egui::Layout::left_to_right(egui::Align::Center);
+                    ui.scope_builder(area(top.shrink2(Vec2::new(PAD, 0.)), row), |ui| {
+                        if self.discard {
+                            discard = self.discard_row(ui);
+                            return;
                         }
-                        ui.add_enabled_ui(ready, |ui| {
-                            let reset = ui.add_enabled_ui(self.dirty(), |ui| ghost_button(ui, None, "Reset", 32., false)).inner;
-                            if reset.on_hover_text("Clear every edit").clicked() {
-                                self.reset();
-                            }
-                            self.history_controls(ui, &settings);
+                        let (rect, back) = ui.allocate_exact_size(Vec2::splat(32.), Sense::click());
+                        back.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Back")
                         });
-                        ui.add(egui::Label::new(egui::RichText::new(&self.notice).color(col_t2())).truncate())
+                        if back.hovered() || back.has_focus() {
+                            ui.painter().rect_filled(rect, 7, col_hover());
+                        }
+                        paint_icon_rotated(
+                            ui.painter(),
+                            Rect::from_center_size(rect.center(), Vec2::splat(18.)),
+                            Icon::ArrowRight,
+                            col_t1(),
+                            std::f32::consts::PI,
+                        );
+                        close = back
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .on_hover_text("Back")
+                            .clicked();
+                        if super::theme::fresh() {
+                            ui.label(super::theme::title(ui.ctx(), "Edit screenshot", 18., 16.));
+                        } else {
+                            ui.label(egui::RichText::new("Edit screenshot").strong().size(16.));
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let ready = !busy && self.preview.is_some() && self.crop.is_none();
+                            save = ui
+                                .add_enabled_ui(ready && self.dirty(), |ui| {
+                                    accent_button(ui, "Save copy", 34.)
+                                })
+                                .inner
+                                .clicked();
+                            if ghost_icon_button(ui, Icon::Folder, 32., "Show in folder").clicked()
+                            {
+                                winutil::reveal(&self.entry.file);
+                            }
+                            ui.add_enabled_ui(ready, |ui| {
+                                let reset = ui
+                                    .add_enabled_ui(self.dirty(), |ui| {
+                                        ghost_button(ui, None, "Reset", 32., false)
+                                    })
+                                    .inner;
+                                if reset.on_hover_text("Clear every edit").clicked() {
+                                    self.reset();
+                                }
+                                self.history_controls(ui, &settings);
+                            });
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(&self.notice).color(col_t2()))
+                                    .truncate(),
+                            )
                             .on_hover_text(&self.notice);
+                        });
                     });
-                });
-                let left = left.shrink(PAD);
-                let fit = |view: Rect| (left.size() / view.size()).min_elem().min(2.);
-                let column = egui::Layout::top_down(egui::Align::Min);
-                // The canvas may apply or replace what the panel edits, so the panel runs first.
-                ui.scope_builder(area(right.shrink2(Vec2::new(PAD, 0.)), column), |ui| {
-                    ui.add_enabled_ui(!busy && self.preview.is_some() && !self.discard, |ui| {
-                        self.sidebar(ui)
+                    let left = left.shrink(PAD);
+                    let fit = |view: Rect| (left.size() / view.size()).min_elem().min(2.);
+                    let column = egui::Layout::top_down(egui::Align::Min);
+                    // The canvas may apply or replace what the panel edits, so the panel runs first.
+                    ui.scope_builder(area(right.shrink2(Vec2::new(PAD, 0.)), column), |ui| {
+                        ui.add_enabled_ui(!busy && self.preview.is_some() && !self.discard, |ui| {
+                            self.sidebar(ui)
+                        });
                     });
-                });
-                let size = if self.preview.is_some() {
-                    self.view.size() * fit(self.view)
-                } else {
-                    Vec2::new(left.width(), 120.)
-                };
-                let spot = Rect::from_center_size(left.center(), size);
-                ui.scope_builder(area(spot, egui::Layout::top_down(egui::Align::Center)), |ui| {
-                    self.canvas(ui, size)
-                });
-            })
+                    let size = if self.preview.is_some() {
+                        self.view.size() * fit(self.view)
+                    } else {
+                        Vec2::new(left.width(), 120.)
+                    };
+                    let spot = Rect::from_center_size(left.center(), size);
+                    ui.scope_builder(
+                        area(spot, egui::Layout::top_down(egui::Align::Center)),
+                        |ui| self.canvas(ui, size),
+                    );
+                })
         } else {
             let bounds = (screen - Vec2::new(94., 144.)).max(Vec2::splat(100.));
             let size = if self.preview.is_some() {
@@ -1696,38 +1809,44 @@ impl Viewer {
             } else {
                 Vec2::new(600., 260.)
             };
-            egui::Modal::new(egui::Id::new("screenshot-preview")).frame(frame.inner_margin(14)).show(ctx, |ui| {
-                ui.set_width(size.x.max(550.).min(bounds.x));
-                ui.spacing_mut().item_spacing.y = 9.;
-                ui.horizontal(|ui| {
-                    ui.set_height(30.);
-                    if self.discard {
-                        discard = self.discard_row(ui);
-                        return;
-                    }
-                    if super::theme::fresh() {
-                        ui.label(super::theme::title(ui.ctx(), "Screenshot", 18., 16.));
-                    } else {
-                        ui.strong("Screenshot");
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        close = close_button(ui, 30., "Close screenshot", col_t1()).clicked();
-                        ui.add_enabled_ui(!busy && self.preview.is_some(), |ui| {
-                            if primary_button(ui, None, "Edit", 30.).clicked() {
-                                self.editing = true;
-                                self.notice.clear();
-                            }
-                            copy = ghost_button(ui, None, "Copy", 30., false).clicked();
-                        });
-                        if icon_square_button(ui, Icon::Folder, 30., "Show in folder").clicked() {
-                            winutil::reveal(&self.entry.file);
+            egui::Modal::new(egui::Id::new("screenshot-preview"))
+                .frame(frame.inner_margin(14))
+                .show(ctx, |ui| {
+                    ui.set_width(size.x.max(550.).min(bounds.x));
+                    ui.spacing_mut().item_spacing.y = 9.;
+                    ui.horizontal(|ui| {
+                        ui.set_height(30.);
+                        if self.discard {
+                            discard = self.discard_row(ui);
+                            return;
                         }
-                        ui.add(egui::Label::new(egui::RichText::new(&self.notice).color(col_t2())).truncate())
+                        if super::theme::fresh() {
+                            ui.label(super::theme::title(ui.ctx(), "Screenshot", 18., 16.));
+                        } else {
+                            ui.strong("Screenshot");
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            close = close_button(ui, 30., "Close screenshot", col_t1()).clicked();
+                            ui.add_enabled_ui(!busy && self.preview.is_some(), |ui| {
+                                if primary_button(ui, None, "Edit", 30.).clicked() {
+                                    self.editing = true;
+                                    self.notice.clear();
+                                }
+                                copy = ghost_button(ui, None, "Copy", 30., false).clicked();
+                            });
+                            if icon_square_button(ui, Icon::Folder, 30., "Show in folder").clicked()
+                            {
+                                winutil::reveal(&self.entry.file);
+                            }
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(&self.notice).color(col_t2()))
+                                    .truncate(),
+                            )
                             .on_hover_text(&self.notice);
+                        });
                     });
-                });
-                ui.vertical_centered(|ui| self.canvas(ui, size));
-            })
+                    ui.vertical_centered(|ui| self.canvas(ui, size));
+                })
         };
         if save || copy {
             self.export(bridge, copy);
@@ -1924,15 +2043,27 @@ mod tests {
     }
 
     /// Lay out the sidebar and report where each piece of text was painted.
-    fn sidebar(v: &mut Viewer, ctx: &egui::Context, events: Vec<egui::Event>) -> Vec<(String, Pos2)> {
+    fn sidebar(
+        v: &mut Viewer,
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+    ) -> Vec<(String, Pos2)> {
         let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(212., 500.));
-        let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            events,
+            ..Default::default()
+        };
         let out = ctx.run(input, |ctx| {
-            egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| v.sidebar(ui));
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ctx, |ui| v.sidebar(ui));
         });
         fn walk(shape: &egui::Shape, out: &mut Vec<(String, Pos2)>) {
             match shape {
-                egui::Shape::Text(t) => out.push((t.galley.text().to_owned(), t.pos + t.galley.size() * 0.5)),
+                egui::Shape::Text(t) => {
+                    out.push((t.galley.text().to_owned(), t.pos + t.galley.size() * 0.5))
+                }
                 egui::Shape::Vec(all) => all.iter().for_each(|s| walk(s, out)),
                 _ => {}
             }
@@ -1943,10 +2074,16 @@ mod tests {
     }
 
     fn click(v: &mut Viewer, ctx: &egui::Context, label: &str) {
-        let pos = sidebar(v, ctx, vec![]).iter().find(|(t, _)| t == label)
-            .unwrap_or_else(|| panic!("{label} is not on the panel: {:?}", sidebar(v, ctx, vec![]))).1;
+        let pos = sidebar(v, ctx, vec![])
+            .iter()
+            .find(|(t, _)| t == label)
+            .unwrap_or_else(|| panic!("{label} is not on the panel: {:?}", sidebar(v, ctx, vec![])))
+            .1;
         let button = |pressed| egui::Event::PointerButton {
-            pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default(),
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
         };
         sidebar(v, ctx, vec![egui::Event::PointerMoved(pos)]);
         sidebar(v, ctx, vec![button(true)]);
@@ -1982,7 +2119,9 @@ mod tests {
         click(&mut v, &ctx, "Text");
         click(&mut v, &ctx, "More options");
         click(&mut v, &ctx, "Box");
-        assert!(matches!(&v.marks[..], [Mark::Text { caption, .. }] if caption.style == Style::Box));
+        assert!(
+            matches!(&v.marks[..], [Mark::Text { caption, .. }] if caption.style == Style::Box)
+        );
         // Removing the last caption must not leave text behind that a style change brings back.
         v.remove_selected();
         click(&mut v, &ctx, "Outline");
@@ -2004,7 +2143,10 @@ mod tests {
         v.preview = Some(texture(&ctx, &RgbaImage::new(400, 200)));
         let drag = |v: &mut Viewer, from: Pos2, to: Pos2| {
             let button = |pos, pressed| egui::Event::PointerButton {
-                pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default(),
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
             };
             for events in [
                 vec![egui::Event::PointerMoved(from)],
@@ -2014,9 +2156,14 @@ mod tests {
                 vec![button(to, false)],
             ] {
                 let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(400., 200.));
-                let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+                let input = egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                };
                 let _ = ctx.run(input, |ctx| {
-                    egui::CentralPanel::default().frame(egui::Frame::NONE)
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::NONE)
                         .show(ctx, |ui| v.canvas(ui, Vec2::new(400., 200.)));
                 });
             }
@@ -2027,19 +2174,35 @@ mod tests {
         for (shape, corners) in [(Shape::Arrow, 5), (Shape::Box, 5)] {
             v.shape = shape;
             drag(&mut v, Pos2::new(20., 20.), Pos2::new(120., 60.));
-            let Some(Mark::Pen { points, .. }) = v.marks.pop() else { panic!("Nothing drawn") };
+            let Some(Mark::Pen { points, .. }) = v.marks.pop() else {
+                panic!("Nothing drawn")
+            };
             assert!(points.len() == corners && points[0] == Pos2::new(20., 20.));
             assert!(points.contains(&Pos2::new(120., 60.)));
         }
-        v.marks.push(Mark::Pen { points: Arc::new(vec![Pos2::ZERO]), color: Color32::RED, width: 2. });
+        v.marks.push(Mark::Pen {
+            points: Arc::new(vec![Pos2::ZERO]),
+            color: Color32::RED,
+            width: 2.,
+        });
         v.tool = Tool::Cover;
         v.add_default_cover();
         let before = v.marks[1].cover_rect().unwrap();
-        drag(&mut v, before.center(), before.center() + Vec2::new(30., -20.));
-        assert_eq!(v.marks[1].cover_rect().unwrap(), before.translate(Vec2::new(30., -20.)));
+        drag(
+            &mut v,
+            before.center(),
+            before.center() + Vec2::new(30., -20.),
+        );
+        assert_eq!(
+            v.marks[1].cover_rect().unwrap(),
+            before.translate(Vec2::new(30., -20.))
+        );
         let corner = v.marks[1].cover_rect().unwrap().right_bottom();
         drag(&mut v, corner, corner + Vec2::new(15., 10.));
-        assert_eq!(v.marks[1].cover_rect().unwrap().right_bottom(), corner + Vec2::new(15., 10.));
+        assert_eq!(
+            v.marks[1].cover_rect().unwrap().right_bottom(),
+            corner + Vec2::new(15., 10.)
+        );
 
         // Cropped smaller than the cover: it slides but always fills the picture.
         let cover = v.marks[1].cover_rect().unwrap();
@@ -2053,10 +2216,18 @@ mod tests {
         v.view = Rect::from_min_size(Pos2::new(100., 100.), Vec2::new(50., 25.));
         for (x, press) in [(100.5, 100.2), (149.5, 149.8)] {
             let rect = Rect::from_center_size(Pos2::new(x, 112.), Vec2::new(2., 10.));
-            v.marks[1] = Mark::Cover { rect, color: Color32::BLACK, blur: true };
+            v.marks[1] = Mark::Cover {
+                rect,
+                color: Color32::BLACK,
+                blur: true,
+            };
             v.selected = Some(1);
             let from = ((Pos2::new(press, 112.) - v.view.min) * 8.).to_pos2();
-            drag(&mut v, from, from + Vec2::new(if x < 125. { 40. } else { -40. }, 0.));
+            drag(
+                &mut v,
+                from,
+                from + Vec2::new(if x < 125. { 40. } else { -40. }, 0.),
+            );
             assert!(v.marks[1].cover_rect().unwrap().width() >= 2.);
         }
     }
@@ -2072,9 +2243,14 @@ mod tests {
                 v.refresh_caption(&ctx);
                 click(&mut v, &ctx, "More options");
             }
-            if tab == "Cover" { click(&mut v, &ctx, "Blur"); }
+            if tab == "Cover" {
+                click(&mut v, &ctx, "Blur");
+            }
             let items = sidebar(&mut v, &ctx, vec![]);
-            assert!(items.iter().all(|(_, p)| p.y < 475. && p.x <= 212.), "{tab}: {items:?}");
+            assert!(
+                items.iter().all(|(_, p)| p.y < 475. && p.x <= 212.),
+                "{tab}: {items:?}"
+            );
         }
     }
 
@@ -2121,9 +2297,16 @@ mod tests {
         let mut shown = v.blurs[&1].under.as_ref().clone();
         compose(&mut shown, &v.marks[1..], 1.);
         assert_eq!(shown, saved);
-        assert_eq!(v.blurs[&1].uv, Rect::from_min_max(Pos2::ZERO, Pos2::new(1., 1.)));
+        assert_eq!(
+            v.blurs[&1].uv,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1., 1.))
+        );
         v.refresh_blurs(&ctx);
-        assert_eq!(v.blurs[&1].texture.id(), first, "Unchanged layers must reuse the preview");
+        assert_eq!(
+            v.blurs[&1].texture.id(),
+            first,
+            "Unchanged layers must reuse the preview"
+        );
         v.marks.remove(0);
         v.refresh_blurs(&ctx);
         assert_eq!(v.blurs.len(), 1);
@@ -2135,7 +2318,11 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("shot.png");
         let base = RgbaImage::from_fn(200, 120, |x, y| {
-            let v = if ((x / 8) + (y / 8)) % 2 == 0 { 240 } else { 20 };
+            let v = if ((x / 8) + (y / 8)) % 2 == 0 {
+                240
+            } else {
+                20
+            };
             image::Rgba([v, v, v, 255])
         });
         base.save(&path).unwrap();

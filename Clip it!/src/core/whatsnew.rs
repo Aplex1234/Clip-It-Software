@@ -51,7 +51,10 @@ pub fn preview_notes() -> Vec<ReleaseEntry> {
     if lines.is_empty() {
         lines.push("This is the original test build. Open a contribution from the blue shortcut to see its changes.".into());
     }
-    vec![ReleaseEntry { version: title, lines }]
+    vec![ReleaseEntry {
+        version: title,
+        lines,
+    }]
 }
 
 /// The privacy policy, built into the app so it can always be read.
@@ -105,6 +108,8 @@ mod tests {
         let lines = privacy_policy();
         assert!(lines[0].starts_with("Last updated: "));
         assert!(lines.iter().filter(|l| l.starts_with('#')).count() >= 5);
-        assert!(lines.iter().all(|l| !l.contains("**") && !l.starts_with("# ")));
+        assert!(lines
+            .iter()
+            .all(|l| !l.contains("**") && !l.starts_with("# ")));
     }
 }

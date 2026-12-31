@@ -447,7 +447,9 @@ impl SourceTelemetry {
     /// A clean start that remembers an unsolved problem. A listener that keeps stalling would
     /// otherwise look new after every restart and never be reported.
     fn restarted(old: Option<&Self>) -> Self {
-        let Some(old) = old else { return Self::default() };
+        let Some(old) = old else {
+            return Self::default();
+        };
         Self {
             broken_since: old.broken_since,
             stream_interruptions: old.stream_interruptions,
@@ -567,7 +569,8 @@ impl Engine {
         if let Some(existing) = self.shared_tagger.lock().as_ref() {
             return Ok(Some(Arc::clone(existing)));
         }
-        let loaded = ced_model_paths().and_then(|(onnx, csv)| AudioTagger::new_ced(&onnx, &csv, 1, 527));
+        let loaded =
+            ced_model_paths().and_then(|(onnx, csv)| AudioTagger::new_ced(&onnx, &csv, 1, 527));
         self.tagger_failed.store(loaded.is_err(), Ordering::Relaxed);
         let tagger = loaded?;
         let shared = Arc::new(Mutex::new(tagger));
@@ -639,13 +642,12 @@ impl Engine {
         let mut threads = self.threads.lock();
         let existing: Vec<SourceKey> = threads.keys().cloned().collect();
         for key in existing {
-            let needs_exclusion_restart = key.kind == SourceKind::Out
-                && !want_exclusion
-                && self
-                    .telemetry
-                    .read()
-                    .get(&key)
-                    .is_some_and(|t| t.exclusion_state == wasapi::LoopbackExclusionState::Active);
+            let needs_exclusion_restart =
+                key.kind == SourceKind::Out
+                    && !want_exclusion
+                    && self.telemetry.read().get(&key).is_some_and(|t| {
+                        t.exclusion_state == wasapi::LoopbackExclusionState::Active
+                    });
             if !wanted.contains(&key) || needs_exclusion_restart {
                 if let Some(stop) = threads.remove(&key) {
                     stop.store(true, Ordering::Release);
@@ -1209,8 +1211,13 @@ impl Engine {
                         // Voice commands and sound detection use the live audio below.
                         self.recorder.drop_excluded_mics();
                     } else if running && !gated {
-                        self.recorder
-                            .feed(&key, &block, stream.channels, keep_secs, Some(stream.chunk_end(self.recorder.epoch())));
+                        self.recorder.feed(
+                            &key,
+                            &block,
+                            stream.channels,
+                            keep_secs,
+                            Some(stream.chunk_end(self.recorder.epoch())),
+                        );
                     }
 
                     let default_check_secs = if want_exclude {
@@ -1331,7 +1338,7 @@ mod tests {
             vec![1.0, 2.0],
             vec![3.0, 4.0, 5.0, 6.0, 7.0], // straddles hop=6 (gap=4, rem=1)
             vec![8.0, 9.0, 10.0],
-            vec![11.0, 12.0, 13.0],        // completes hop=6 cleanly
+            vec![11.0, 12.0, 13.0],               // completes hop=6 cleanly
             (14..34).map(|x| x as f32).collect(), // oversized (> window.len())
             vec![34.0, 35.0, 36.0, 37.0, 38.0, 39.0], // exact hop after reset
         ];
@@ -1366,7 +1373,8 @@ mod tests {
             "triggers": SOUND_KEYS,
             "sound_sources": {},
             "detection_profiles": {"Game": {"triggers": SOUND_KEYS}}
-        })).unwrap();
+        }))
+        .unwrap();
         for game in [None, Some("Game")] {
             s.select_game(game);
             for sound in SOUND_KEYS {
@@ -1375,7 +1383,8 @@ mod tests {
                 assert_eq!(judge(&scores, "out:Speakers", &s).0, None);
             }
         }
-        s.defaults.set_sound_source("laughter", "out:Speakers", true);
+        s.defaults
+            .set_sound_source("laughter", "out:Speakers", true);
         let saved = serde_json::to_value(&s).unwrap();
         let mut loaded = Settings::from_json_value(&saved).unwrap();
         let p = &mut loaded.defaults;
@@ -1397,7 +1406,8 @@ mod tests {
         s.defaults.triggers = vec!["laughter".into(), "cheering".into()];
         s.defaults.threshold = 0.30;
         s.defaults.sound_levels.insert("cheering".into(), 0.20);
-        s.defaults.set_sound_source("laughter", "out:Speakers", true);
+        s.defaults
+            .set_sound_source("laughter", "out:Speakers", true);
 
         let mut scores = HashMap::new();
         scores.insert("laughter".into(), 0.30); // strength 1.0
@@ -1451,21 +1461,31 @@ mod tests {
             crossbeam_channel::unbounded().0,
             VoiceCommands::new(crossbeam_channel::unbounded().0),
         );
-        engine.threads.lock().insert(key.clone(), Arc::new(AtomicBool::new(false)));
+        engine
+            .threads
+            .lock()
+            .insert(key.clone(), Arc::new(AtomicBool::new(false)));
         let since = now_unix() - 11.0;
-        engine.telemetry.write().insert(key.clone(), SourceTelemetry {
-            alive: Instant::now() - Duration::from_secs(9),
-            broken_since: Some(since),
-            stream_interruptions: 2,
-            ..Default::default()
-        });
+        engine.telemetry.write().insert(
+            key.clone(),
+            SourceTelemetry {
+                alive: Instant::now() - Duration::from_secs(9),
+                broken_since: Some(since),
+                stream_interruptions: 2,
+                ..Default::default()
+            },
+        );
         assert_eq!(engine.restart_stalled(), vec![key.clone()]);
         assert_eq!(engine.telemetry.read()[&key].broken_since, Some(since));
         assert_eq!(engine.telemetry.read()[&key].stream_interruptions, 2);
         assert_eq!(engine.problems(10.0), vec![key.clone()]);
         // Turning everything off forgets the problem.
         engine.stop_all();
-        assert!(SourceTelemetry::restarted(engine.telemetry.read().get(&key)).broken_since.is_none());
+        assert!(
+            SourceTelemetry::restarted(engine.telemetry.read().get(&key))
+                .broken_since
+                .is_none()
+        );
     }
 
     #[test]

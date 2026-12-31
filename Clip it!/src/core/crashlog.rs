@@ -1,8 +1,8 @@
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
@@ -80,7 +80,9 @@ fn redact_paths(input: &str) -> String {
                         let ends_quote = next_byte.is_none()
                             || matches!(
                                 next_byte,
-                                Some(b' ' | b'\t' | b'\n' | b'\r' | b':' | b',' | b';' | b')' | b']')
+                                Some(
+                                    b' ' | b'\t' | b'\n' | b'\r' | b':' | b',' | b';' | b')' | b']'
+                                )
                             );
                         if ends_quote {
                             break;
@@ -178,7 +180,11 @@ pub fn sanitize_log_message(message: &str) -> String {
 pub fn clear_logs() -> std::io::Result<()> {
     let _guard = LOG_WRITE.lock();
     let path = version::log_path();
-    for file in [path.with_extension("log.1"), path.with_file_name("last-fault.txt"), path] {
+    for file in [
+        path.with_extension("log.1"),
+        path.with_file_name("last-fault.txt"),
+        path,
+    ] {
         match OpenOptions::new().write(true).truncate(true).open(file) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
             _ => (),
@@ -617,11 +623,15 @@ mod tests {
     fn test_sanitize_log_message_redacts_personal_info_but_keeps_errors() {
         DETAILED.store(false, Ordering::Relaxed);
         assert_eq!(
-            sanitize_log_message(r"Couldn't read C:\Users\Player\AppData\Roaming\Clip it!\settings.json: Access is denied"),
+            sanitize_log_message(
+                r"Couldn't read C:\Users\Player\AppData\Roaming\Clip it!\settings.json: Access is denied"
+            ),
             "Couldn't read [path]: Access is denied"
         );
         assert_eq!(
-            sanitize_log_message(r"saved built-in video clip: D:\Videos\Clip it!\FIFA_2026.mp4 (15.0 s, 1920x1080 @ 60 fps)"),
+            sanitize_log_message(
+                r"saved built-in video clip: D:\Videos\Clip it!\FIFA_2026.mp4 (15.0 s, 1920x1080 @ 60 fps)"
+            ),
             "saved built-in video clip: [path] (15.0 s, 1920x1080 @ 60 fps)"
         );
         assert_eq!(
@@ -629,7 +639,9 @@ mod tests {
             "listening on: [device]"
         );
         assert_eq!(
-            sanitize_log_message("[Headphones (Sony)] process-exclusion active (Clip it! audio excluded)"),
+            sanitize_log_message(
+                "[Headphones (Sony)] process-exclusion active (Clip it! audio excluded)"
+            ),
             "[source] process-exclusion active (Clip it! audio excluded)"
         );
         assert_eq!(
@@ -654,7 +666,9 @@ mod tests {
     fn test_sanitize_log_message_handles_utf8_and_punctuation_in_paths() {
         DETAILED.store(false, Ordering::Relaxed);
         assert_eq!(
-            sanitize_log_message(r"Couldn't read C:\Users\José\Videos\Pokémon\clip.mp4: Access is denied"),
+            sanitize_log_message(
+                r"Couldn't read C:\Users\José\Videos\Pokémon\clip.mp4: Access is denied"
+            ),
             "Couldn't read [path]: Access is denied"
         );
         assert_eq!(
@@ -662,15 +676,21 @@ mod tests {
             "moved clip file to Recycle Bin: [path]"
         );
         assert_eq!(
-            sanitize_log_message(r"moved clip file to Recycle Bin: D:\Videos (Personal)\Family\Holiday\clip.mp4"),
+            sanitize_log_message(
+                r"moved clip file to Recycle Bin: D:\Videos (Personal)\Family\Holiday\clip.mp4"
+            ),
             "moved clip file to Recycle Bin: [path]"
         );
         assert_eq!(
-            sanitize_log_message(r"saved built-in video clip: D:\Videos (Personal)\Sam's Clips, 2026\FIFA.mp4 (15.0 s, 1920x1080 @ 60 fps)"),
+            sanitize_log_message(
+                r"saved built-in video clip: D:\Videos (Personal)\Sam's Clips, 2026\FIFA.mp4 (15.0 s, 1920x1080 @ 60 fps)"
+            ),
             "saved built-in video clip: [path] (15.0 s, 1920x1080 @ 60 fps)"
         );
         assert_eq!(
-            sanitize_log_message(r"Couldn't inspect clip file D:\Sam's Clips, 2026\FIFA (1)\goal.mp4 before Recycle Bin move: locked"),
+            sanitize_log_message(
+                r"Couldn't inspect clip file D:\Sam's Clips, 2026\FIFA (1)\goal.mp4 before Recycle Bin move: locked"
+            ),
             "Couldn't inspect clip file [path] before Recycle Bin move: locked"
         );
         assert_eq!(

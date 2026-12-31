@@ -177,7 +177,12 @@ impl Session {
                             break;
                         }
                         if let Some(block) = d.video.capture_block() {
-                            let msg = match block.app.as_ref().map(|a| a.name.as_str()).filter(|n| !n.is_empty()) {
+                            let msg = match block
+                                .app
+                                .as_ref()
+                                .map(|a| a.name.as_str())
+                                .filter(|n| !n.is_empty())
+                            {
                                 Some(name) => format!("{name} prevents screen recording"),
                                 None => "An open app prevents screen recording".to_string(),
                             };
@@ -262,7 +267,8 @@ impl Feed {
             || winutil::disk_free_space_bytes(folder).is_none_or(|n| n > 256 * 1024 * 1024);
         anyhow::ensure!(space_ok(), "Low disk space");
         // Keep the guard alive until the sink closes, including finalize/publish errors.
-        let tmp = tempfile::TempPath::try_from_path(recorder::unique_temp_path(folder, stem, ".mp4"))?;
+        let tmp =
+            tempfile::TempPath::try_from_path(recorder::unique_temp_path(folder, stem, ".mp4"))?;
         let mut sink: Option<Mp4Writer> = None;
         let mut written_end = 0.;
         let mut last_space = Instant::now();
@@ -288,7 +294,10 @@ impl Feed {
                 // when Stop arrived during the normal audio settling interval.
                 let horizon = stop.unwrap_or(now - 0.25);
                 let Some((mut pkt, meta)) = self.next(sink.is_none())? else {
-                    anyhow::ensure!(last_output.elapsed() < Duration::from_secs(5), "No video frames received");
+                    anyhow::ensure!(
+                        last_output.elapsed() < Duration::from_secs(5),
+                        "No video frames received"
+                    );
                     if stop.is_some_and(|at| now >= at + 0.25) {
                         return Ok(());
                     }
@@ -329,7 +338,10 @@ impl Feed {
                         horizon.min(next_pts.unwrap_or(pkt.pts_secs + pkt.duration_secs))
                     }
                     _ => {
-                        anyhow::ensure!(last_output.elapsed() < Duration::from_secs(5), "No video frames received");
+                        anyhow::ensure!(
+                            last_output.elapsed() < Duration::from_secs(5),
+                            "No video frames received"
+                        );
                         self.seq -= 1;
                         std::thread::sleep(Duration::from_millis(15));
                         continue;
@@ -486,7 +498,8 @@ mod tests {
         settings.audio_clips_folder = folder.path().to_string_lossy().into_owned();
         let audio = Arc::new(AudioRecorder::new(Some(5.)));
         let video = VideoRecorder::new(audio.epoch(), &settings);
-        let session = Session::begin(video.clone(), audio.clone(), &settings, String::new(), true).unwrap();
+        let session =
+            Session::begin(video.clone(), audio.clone(), &settings, String::new(), true).unwrap();
         for _ in 0..250 {
             if session.start.lock().is_some() || session.worker.is_finished() {
                 break;
