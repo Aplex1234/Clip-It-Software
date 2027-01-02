@@ -505,6 +505,15 @@ fn spawn_suspend_timeout_with(
         });
 }
 
+fn edit_without_overlays(edit: Option<&Value>) -> Option<Value> {
+    let mut val = edit?.clone();
+    if let Some(obj) = val.as_object_mut() {
+        obj.remove("subtitles");
+        obj.remove("overlays");
+    }
+    Some(val)
+}
+
 fn apply_export_result_to_draft(draft: &mut Option<Value>, dirty: &mut bool, success: bool) {
     if let Some(Value::Object(ref mut obj)) = draft {
         if success {
@@ -513,7 +522,8 @@ fn apply_export_result_to_draft(draft: &mut Option<Value>, dirty: &mut bool, suc
             }
         }
         obj.insert("exporting".into(), Value::Null);
-        let is_dirty = obj.get("edit") != obj.get("savedEdit");
+        let is_dirty =
+            edit_without_overlays(obj.get("edit")) != edit_without_overlays(obj.get("savedEdit"));
         obj.insert("dirty".into(), Value::Bool(is_dirty));
         *dirty = is_dirty;
     }
@@ -638,10 +648,62 @@ pub struct Player {
     replaced: Option<HistoryEntry>,
     sub_cancel: Option<Arc<AtomicBool>>,
     sub_gen_id: u64,
+    subtitles_enabled: bool,
+    hidden_saved_subtitles: Option<subtitles::SubtitleTrack>,
+    last_saved_edit: Option<edit::ClipEditDraft>,
+    pending_edit_save: Option<(edit::ClipEditDraft, std::time::Instant)>,
+    copying_clip: bool,
+}
+
+impl Player {
+    fn flush_pending_edit_save(&mut self) {
+        let Some((draft, _)) = self.pending_edit_save.take() else {
+            return;
+        };
+        if self.replaced.is_some() {
+            return;
+        }
+        if self.last_saved_edit.as_ref() == Some(&draft) {
+            return;
+        }
+        if draft.is_empty() && self.last_saved_edit.as_ref().is_none_or(|d| d.is_empty()) {
+            self.last_saved_edit = Some(draft);
+            return;
+        }
+        if let Err(err) = edit::save_clip_edit(Path::new(&self.entry.file), &draft) {
+            log::warn!("Could not auto-save clip edits: {err:#}");
+            return;
+        }
+        self.last_saved_edit = Some(draft);
+    }
+
+    fn queue_edit_save(&mut self, mut draft: edit::ClipEditDraft) {
+        if !self.subtitles_enabled {
+            draft.subtitles = self.hidden_saved_subtitles.clone().unwrap_or_default();
+        }
+        if self.last_saved_edit.as_ref() == Some(&draft) {
+            self.pending_edit_save = None;
+            return;
+        }
+        if draft.is_empty() && self.last_saved_edit.as_ref().is_none_or(|d| d.is_empty()) {
+            self.pending_edit_save = None;
+            return;
+        }
+        self.pending_edit_save = Some((draft, std::time::Instant::now()));
+    }
 }
 
 impl Drop for Player {
     fn drop(&mut self) {
+        self.flush_pending_edit_save();
+        if self.replaced.is_none()
+            && self
+                .last_saved_edit
+                .as_ref()
+                .is_some_and(|d| d.has_active_edits(self.subtitles_enabled))
+        {
+            edit::prewarm_share_file(PathBuf::from(&self.entry.file), self.subtitles_enabled);
+        }
         if let Some(cancel) = self.sub_cancel.take() {
             cancel.store(true, Ordering::Relaxed);
         }
@@ -695,26 +757,12 @@ impl Media {
     }
 }
 
-/// The player's page. The new look adds its own styles on top.
-fn player_page(new_look: bool) -> String {
-    let page = include_str!("player.html");
-    if !new_look {
-        return page.to_owned();
-    }
-    page.replacen("<html lang=\"en\">", "<html lang=\"en\" class=\"new\">", 1)
-        .replacen(
-            "</style>",
-            concat!(include_str!("player_new.css"), "</style>"),
-            1,
-        )
-}
-
 fn serve(media: &Media, req: Request<Vec<u8>>) -> anyhow::Result<Response<Vec<u8>>> {
     let res = Response::builder().header("Cache-Control", "no-store");
     if req.uri().path() == "/" {
         return Ok(res.header("Content-Type","text/html; charset=utf-8")
  .header("Content-Security-Policy","default-src 'none'; media-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src 'self'; connect-src 'self'")
- .body(player_page(super::theme::fresh()).into_bytes())?);
+ .body(include_str!("player.html").as_bytes().to_vec())?);
     }
     let font: Option<&[u8]> = match req.uri().path() {
         "/brand-600.ttf" => Some(include_bytes!(
@@ -914,6 +962,7 @@ impl Player {
         ctx: &egui::Context,
         bridge: &Arc<AppBridge>,
         start_editing: bool,
+        start_time: Option<f64>,
     ) -> anyhow::Result<Self> {
         let media = Arc::new(Media::open(Path::new(&entry.file))?);
         entry.file_id = media.identity.file_id.clone().or(entry.file_id);
@@ -941,7 +990,7 @@ impl Player {
             active_export: None,
             draft: None,
             history: None,
-            playback_time: None,
+            playback_time: start_time.filter(|t| t.is_finite() && *t >= 0.0),
             peaks: None,
             dirty: false,
             confirm_leave: None,
@@ -951,6 +1000,11 @@ impl Player {
             replaced: None,
             sub_cancel: None,
             sub_gen_id: 0,
+            subtitles_enabled: false,
+            hidden_saved_subtitles: None,
+            last_saved_edit: None,
+            pending_edit_save: None,
+            copying_clip: false,
         })
     }
 
@@ -1015,6 +1069,11 @@ impl Player {
             replaced: None,
             sub_cancel: None,
             sub_gen_id: 0,
+            subtitles_enabled: false,
+            hidden_saved_subtitles: None,
+            last_saved_edit: None,
+            pending_edit_save: None,
+            copying_clip: false,
         })
     }
 
@@ -1152,6 +1211,18 @@ impl Player {
                 true
             }
             "viewing" => {
+                self.flush_pending_edit_save();
+                if self.replaced.is_none()
+                    && self
+                        .last_saved_edit
+                        .as_ref()
+                        .is_some_and(|d| d.has_active_edits(self.subtitles_enabled))
+                {
+                    edit::prewarm_share_file(
+                        PathBuf::from(&self.entry.file),
+                        self.subtitles_enabled,
+                    );
+                }
                 self.in_editor = false;
                 self.draft = None;
                 self.history = None;
@@ -1159,6 +1230,10 @@ impl Player {
                 self.confirm_leave = None;
                 self.pending_notice = None;
                 self.save_failed_during_suspend = false;
+                true
+            }
+            "flush_subtitles" | "flush_edits" => {
+                self.flush_pending_edit_save();
                 true
             }
             _ if msg.starts_with("draft:") => {
@@ -1174,6 +1249,15 @@ impl Player {
                                 .filter(|t| t.is_finite() && *t >= 0.0)
                             {
                                 self.playback_time = Some(t);
+                            }
+                            if self.in_editor {
+                                if let Some(edit_val) = val.get("edit") {
+                                    if let Ok(draft) = serde_json::from_value::<edit::ClipEditDraft>(
+                                        edit_val.clone(),
+                                    ) {
+                                        self.queue_edit_save(draft);
+                                    }
+                                }
                             }
                             self.draft = Some(val);
                             if live_view || !self.save_failed_during_suspend {
@@ -1233,7 +1317,7 @@ impl Player {
         bridge: &AppBridge,
         live_view: bool,
     ) {
-        let Ok(settings) = serde_json::from_str::<edit::Edit>(payload) else {
+        let Ok(mut settings) = serde_json::from_str::<edit::Edit>(payload) else {
             self.apply_save_failure("Check the edit settings.", live_view);
             return;
         };
@@ -1242,6 +1326,45 @@ impl Player {
         let source = self.entry.clone();
         let replace = source.in_library()
             && serde_json::from_str::<SaveMode>(payload).is_ok_and(|mode| mode.replace);
+        let subs_enabled = self.subtitles_enabled;
+        // Overlays (subtitles, text, blur/color boxes) stay editable inside Clip it! on both
+        // Replace original and Save copy instead of being baked into Library clips, EXCEPT
+        // when saving with a size target (e.g. Fit for Discord), where overlays are baked
+        // directly so the finished clip stays under the file-size cap on Copy/Share.
+        let bake_for_size_limit = settings.max_mb > 0;
+        let carried_draft = if bake_for_size_limit {
+            if !subs_enabled {
+                settings.subtitles = Default::default();
+            }
+            edit::ClipEditDraft::default()
+        } else {
+            let payload_draft =
+                serde_json::from_str::<edit::ClipEditDraft>(payload).unwrap_or_default();
+            let remapped_overlays = settings
+                .remap_overlays_for_output(&payload_draft.overlays)
+                .ok()
+                .unwrap_or_default();
+            let remapped_subtitles = if subs_enabled {
+                settings
+                    .remap_subtitles_for_output()
+                    .ok()
+                    .unwrap_or_default()
+            } else if let Some(ref hidden) = self.hidden_saved_subtitles {
+                settings.subtitles = hidden.clone();
+                settings
+                    .remap_subtitles_for_output()
+                    .ok()
+                    .unwrap_or_default()
+            } else {
+                Default::default()
+            };
+            settings.overlays = Default::default();
+            settings.subtitles = Default::default();
+            edit::ClipEditDraft {
+                overlays: remapped_overlays,
+                subtitles: remapped_subtitles,
+            }
+        };
         let opened = self.media.identity.clone();
         let replaced_files = bridge.replaced_files.clone();
         let ctrl = bridge.ctrl.clone();
@@ -1252,6 +1375,7 @@ impl Player {
         let results = bridge.exports_done.clone();
         if let Err(message) = bridge.start_export(move || {
             let id = source.runtime_id;
+            let source_file = source.file.clone();
             let mut replaced = None;
             let result = match folder {
                 Some(folder) => edit::export_into(source, settings, &folder),
@@ -1265,6 +1389,20 @@ impl Player {
                         replace_original(&ctrl, id, &opened, &entry, winutil::move_to_recycle_bin)
                     });
                     if let Some(Ok((new, saved))) = swap {
+                        edit::delete_clip_edit(Path::new(&source_file));
+                        if !carried_draft.is_empty() {
+                            if let Err(err) =
+                                edit::save_clip_edit(Path::new(&new.file), &carried_draft)
+                            {
+                                log::warn!(
+                                    "Could not preserve editable overlays on replaced clip: {err:#}"
+                                );
+                            } else if carried_draft.has_active_edits(subs_enabled) {
+                                edit::prewarm_share_file(PathBuf::from(&new.file), subs_enabled);
+                            }
+                        } else {
+                            edit::delete_clip_edit(Path::new(&new.file));
+                        }
                         replaced_files.lock().push(new.file.clone());
                         replaced = Some(new);
                         if saved {
@@ -1274,12 +1412,26 @@ impl Player {
                             "Replaced the original, but could not update Library.".to_string()
                         }
                     } else if let Some(Err(reason)) = swap {
+                        if !carried_draft.is_empty() {
+                            let _ = edit::save_clip_edit(Path::new(&entry.file), &carried_draft);
+                            if carried_draft.has_active_edits(subs_enabled) {
+                                edit::prewarm_share_file(PathBuf::from(&entry.file), subs_enabled);
+                            }
+                        }
                         ctrl.lock().register_edit(entry);
                         format!("{reason} Your edit was saved as a new copy instead.")
-                    } else if ctrl.lock().register_edit(entry) {
-                        "Saved a new copy in Library.".to_string()
                     } else {
-                        format!("Saved to {path}, but could not update Library.")
+                        if !carried_draft.is_empty() {
+                            let _ = edit::save_clip_edit(Path::new(&entry.file), &carried_draft);
+                            if carried_draft.has_active_edits(subs_enabled) {
+                                edit::prewarm_share_file(PathBuf::from(&entry.file), subs_enabled);
+                            }
+                        }
+                        if ctrl.lock().register_edit(entry) {
+                            "Saved a new copy in Library.".to_string()
+                        } else {
+                            format!("Saved to {path}, but could not update Library.")
+                        }
                     }
                 }
                 Err(err) => format!("Export failed: {err}"),
@@ -1297,10 +1449,17 @@ impl Player {
         }
     }
 
-    fn start_subtitle_generation(&mut self, payload: &str, ctx: &egui::Context) {
+    fn start_subtitle_generation(
+        &mut self,
+        payload: &str,
+        ctx: &egui::Context,
+        bridge: &AppBridge,
+    ) {
         #[derive(serde::Deserialize)]
         struct Req {
             ranges: Vec<[f64; 2]>,
+            #[serde(default)]
+            engine: Option<String>,
         }
         let Ok(req) = serde_json::from_str::<Req>(payload) else {
             self.notify("Could not start subtitle generation.");
@@ -1314,6 +1473,27 @@ impl Player {
         let cancel = Arc::new(AtomicBool::new(false));
         self.sub_cancel = Some(Arc::clone(&cancel));
 
+        let settings = bridge.ctrl.lock().snapshot_settings();
+        let default_engine = subtitles::SubtitleEngine::from_settings(&settings);
+        let engine = match req.engine.as_deref() {
+            Some("regular")
+                if subtitles::is_engine_installed(subtitles::SubtitleEngine::Parakeet) =>
+            {
+                subtitles::SubtitleEngine::Parakeet
+            }
+            Some("lite")
+                if subtitles::is_engine_installed(subtitles::SubtitleEngine::TinyAsr) =>
+            {
+                subtitles::SubtitleEngine::TinyAsr
+            }
+            Some("cohere")
+                if settings.subtitles_cohere_lab
+                    && subtitles::is_engine_installed(subtitles::SubtitleEngine::CohereNano) =>
+            {
+                subtitles::SubtitleEngine::CohereNano
+            }
+            _ => default_engine,
+        };
         let file = PathBuf::from(&self.entry.file);
         let tx = self.tx.clone();
         let ctx = ctx.clone();
@@ -1329,15 +1509,21 @@ impl Player {
                 let _ = tx.send(format!("sub_prog:{msg}"));
                 ctx.request_repaint();
             };
-            let result =
-                subtitles::generate_for_ranges(&file, &req.ranges, &cancel, &mut on_progress);
+            let result = subtitles::generate_for_ranges_with_engine(
+                &file,
+                &req.ranges,
+                engine,
+                &cancel,
+                &mut on_progress,
+            );
             let cancelled = cancel.load(Ordering::Relaxed);
             let done = match result {
                 Ok(cues) => serde_json::json!({
                     "id": gen_id,
                     "ok": true,
                     "cues": cues,
-                    "modelReady": subtitles::is_model_installed(),
+                    "engine": engine.key(),
+                    "modelReady": subtitles::is_engine_installed(engine),
                     "cancelled": false,
                 }),
                 Err(err) => {
@@ -1348,7 +1534,8 @@ impl Player {
                         "id": gen_id,
                         "ok": false,
                         "cancelled": cancelled,
-                        "modelReady": subtitles::is_model_installed(),
+                        "engine": engine.key(),
+                        "modelReady": subtitles::is_engine_installed(engine),
                         "error": if cancelled { String::new() } else { format!("{err}") },
                     })
                 }
@@ -1538,6 +1725,7 @@ impl Player {
 
     /// Preserve lightweight editor state and drop the WebView2 instance.
     pub fn into_suspended(mut self, pending_leave: bool) -> SuspendedEditor {
+        self.flush_pending_edit_save();
         self.suspend_signal.lock().cancel();
         if self.active_export.is_none() {
             if let Some(Value::Object(ref mut obj)) = self.draft {
@@ -1581,6 +1769,47 @@ impl Player {
                     let name = self.entry.display_title();
                     let settings = ctrl.lock().settings_arc();
                     let filmstrip = filmstrip_cache().lock().get(&self.media.stamp);
+                    self.subtitles_enabled = settings.subtitles_lab;
+                    let loaded_draft = edit::load_clip_edit(Path::new(&self.entry.file));
+                    self.hidden_saved_subtitles = if !settings.subtitles_lab {
+                        loaded_draft
+                            .as_ref()
+                            .filter(|d| d.has_subtitles())
+                            .map(|d| d.subtitles.clone())
+                    } else {
+                        None
+                    };
+                    if self.last_saved_edit.is_none() {
+                        self.last_saved_edit = Some(loaded_draft.clone().unwrap_or_default());
+                    }
+                    // If Subtitles Labs was turned on while the editor was suspended, hydrate any
+                    // saved subtitles into the restored draft so the next edit cannot erase them.
+                    if settings.subtitles_lab {
+                        if let (Some(disk), Some(Value::Object(ref mut draft_obj))) =
+                            (loaded_draft.as_ref().filter(|d| d.has_subtitles()), &mut self.draft)
+                        {
+                            if let Some(Value::Object(ref mut edit_obj)) = draft_obj.get_mut("edit")
+                            {
+                                let empty_in_restore = edit_obj
+                                    .get("subtitles")
+                                    .and_then(|s| s.get("cues"))
+                                    .and_then(Value::as_array)
+                                    .is_none_or(|cues| cues.is_empty());
+                                if empty_in_restore {
+                                    if let Ok(sub_val) = serde_json::to_value(&disk.subtitles) {
+                                        edit_obj.insert("subtitles".into(), sub_val);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let saved_edit_for_ui = loaded_draft.map(|mut d| {
+                        if !settings.subtitles_lab {
+                            d.subtitles = subtitles::SubtitleTrack::default();
+                        }
+                        d
+                    });
+                    let active_sub_engine = subtitles::SubtitleEngine::from_settings(&settings);
                     let data = serde_json::json!({
                         "undo": crate::core::hotkey::parse_hotkey(&settings.editor_undo),
                         "redo": crate::core::hotkey::parse_hotkey(&settings.editor_redo),
@@ -1603,8 +1832,25 @@ impl Player {
                         "restoreTime": self.playback_time,
                         "filmstrip": filmstrip,
                         "subtitlesEnabled": settings.subtitles_lab,
-                        "subModelReady": subtitles::is_model_installed(),
-                        "subModelMb": subtitles::PARAKEET_DOWNLOAD_MB,
+                        "savedEdit": saved_edit_for_ui,
+                        "subEngine": active_sub_engine.key(),
+                        "subCohereLab": settings.subtitles_cohere_lab,
+                        "subModels": {
+                            "regular": {
+                                "ready": subtitles::is_engine_installed(subtitles::SubtitleEngine::Parakeet),
+                                "mb": subtitles::PARAKEET_DOWNLOAD_MB,
+                            },
+                            "lite": {
+                                "ready": subtitles::is_engine_installed(subtitles::SubtitleEngine::TinyAsr),
+                                "mb": subtitles::TINYASR_DOWNLOAD_MB,
+                            },
+                            "cohere": {
+                                "ready": subtitles::is_engine_installed(subtitles::SubtitleEngine::CohereNano),
+                                "mb": subtitles::COHERE_NANO_DOWNLOAD_MB,
+                            },
+                        },
+                        "subModelReady": subtitles::is_engine_installed(active_sub_engine),
+                        "subModelMb": active_sub_engine.download_mb(),
                     });
                     let _ = self.view().evaluate_script(&format!("init({data})"));
                 }
@@ -1672,6 +1918,54 @@ impl Player {
                         self.notify("Couldn't open this file.")
                     }
                 }
+                "copy_clip" => {
+                    self.flush_pending_edit_save();
+                    if self.copying_clip {
+                        continue;
+                    }
+                    let path = PathBuf::from(&self.entry.file);
+                    let subs_on = self.subtitles_enabled;
+                    if let Some(ready) = edit::cached_share_file(&path, subs_on) {
+                        let note = match screenshot::copy_file(&ready) {
+                            Ok(()) => "Clip copied to clipboard.",
+                            Err(_) => "Couldn't copy the clip. Try again.",
+                        };
+                        self.notify(note);
+                    } else if !path.is_file() {
+                        self.notify("Couldn't find the clip.");
+                    } else {
+                        self.copying_clip = true;
+                        self.notify("Preparing clip with edits…");
+                        let tx = self.tx.clone();
+                        let ctx = ctx.clone();
+                        let exports_done = bridge.exports_done.clone();
+                        if let Err(err_msg) = bridge.start_export(move || {
+                            let msg = match edit::prepare_share_file(&path, subs_on) {
+                                Ok(out) => match screenshot::copy_file(&out) {
+                                    Ok(()) => "Clip copied to clipboard.".to_string(),
+                                    Err(_) => "Couldn't copy the clip. Try again.".to_string(),
+                                },
+                                Err(err) => format!("Couldn't prepare clip: {err}"),
+                            };
+                            if tx.send(format!("copy_done:{msg}")).is_err() {
+                                exports_done.lock().push_back(ExportResult {
+                                    export_id: 0,
+                                    success: true,
+                                    message: msg,
+                                    replaced: None,
+                                });
+                            }
+                            ctx.request_repaint();
+                        }) {
+                            self.copying_clip = false;
+                            self.notify(err_msg);
+                        }
+                    }
+                }
+                _ if msg.starts_with("copy_done:") => {
+                    self.copying_clip = false;
+                    self.notify(&msg[10..]);
+                }
                 "folder" => winutil::reveal(&self.entry.file),
                 "favorite" => match ctrl.lock().toggle_favorite(self.entry.runtime_id) {
                     Ok(value) => {
@@ -1695,8 +1989,26 @@ impl Player {
                 _ if msg.starts_with("save:") && self.active_export.is_none() => {
                     self.start_save(&msg[5..], ctx, bridge, true);
                 }
+                _ if msg.starts_with("sub_model:") => {
+                    let choice = &msg[10..];
+                    ctrl.lock().mutate_settings(|s| match choice {
+                        "lite" => {
+                            s.subtitles_lite_model = true;
+                            s.subtitles_cohere_model = false;
+                        }
+                        "cohere" => {
+                            s.subtitles_cohere_lab = true;
+                            s.subtitles_cohere_model = true;
+                            s.subtitles_lite_model = false;
+                        }
+                        _ => {
+                            s.subtitles_lite_model = false;
+                            s.subtitles_cohere_model = false;
+                        }
+                    });
+                }
                 _ if msg.starts_with("sub_gen:") => {
-                    self.start_subtitle_generation(&msg[8..], ctx);
+                    self.start_subtitle_generation(&msg[8..], ctx, bridge);
                 }
                 "sub_cancel" => {
                     if let Some(cancel) = self.sub_cancel.take() {
@@ -1730,6 +2042,13 @@ impl Player {
         if self.loaded {
             self.deliver_export_result(bridge);
         }
+        if let Some((_, queued_at)) = self.pending_edit_save {
+            if queued_at.elapsed() >= Duration::from_millis(400) {
+                self.flush_pending_edit_save();
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(120));
+            }
+        }
         Action::Stay
     }
 }
@@ -1737,14 +2056,6 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_the_new_look_adds_its_styles_to_the_player() {
-        let (standard, new) = (player_page(false), player_page(true));
-        assert_eq!(standard, include_str!("player.html"));
-        assert!(new.contains("class=\"new\"") && new.contains(include_str!("player_new.css")));
-        assert_eq!(new.matches("</style>").count(), 1);
-    }
 
     fn request(method: &str, range: &str) -> Request<Vec<u8>> {
         request_uri("/media", method, range)
@@ -1895,6 +2206,11 @@ mod tests {
             replaced: None,
             sub_cancel: None,
             sub_gen_id: 0,
+            subtitles_enabled: false,
+            hidden_saved_subtitles: None,
+            last_saved_edit: None,
+            pending_edit_save: None,
+            copying_clip: false,
         };
         (player, tx)
     }
@@ -2227,5 +2543,76 @@ mod tests {
         .unwrap();
         assert!(changed);
         assert_eq!(Path::new(&resolved.file), returned);
+    }
+
+    #[test]
+    fn clip_edit_draft_autosave_preserves_hidden_subtitles_and_numeric_equality() {
+        let dir = tempfile::tempdir().unwrap();
+        let clip = dir.path().join("sample.mp4");
+        std::fs::write(&clip, b"video bytes").unwrap();
+
+        let (mut player, _tx) = headless_editor(&clip);
+        player.last_saved_edit = Some(edit::ClipEditDraft::default());
+
+        // An untouched draft never queues a redundant save/delete.
+        player.subtitles_enabled = false;
+        let empty_draft = r##"draft:{"dirty":false,"edit":{"duration":10,"start":0,"end":10,"volume":1,"fade_in":0,"fade_out":0,"speed":1,"height":0,"max_mb":0,"exact":false,"overlays":{"covers":[],"texts":[]},"subtitles":{"cues":[],"style":0,"accent":"#ffe135","color":"#ffffff","y":0.84,"scale":1,"all_caps":false,"hide_punctuation":false},"crop":null}}"##;
+        assert!(player.handle_state_msg(empty_draft, true));
+        assert!(player.pending_edit_save.is_none());
+
+        // With Labs disabled, editing text/blur overlays preserves previously saved subtitles.
+        let mut hidden = subtitles::SubtitleTrack::default();
+        hidden.cues.push(subtitles::SubtitleCue {
+            start: 0.2,
+            end: 1.0,
+            words: vec![subtitles::SubtitleWord {
+                text: "Kept".into(),
+                start: 0.2,
+                end: 1.0,
+            }],
+        });
+        player.hidden_saved_subtitles = Some(hidden.clone());
+        let cover_draft = r##"draft:{"dirty":false,"edit":{"overlays":{"covers":[{"rect":[0.1,0.1,0.3,0.3],"color":"#000000","blur":true,"from":0,"to":5}],"texts":[]},"subtitles":{"cues":[],"style":0,"accent":"#ffe135","color":"#ffffff","y":0.84,"scale":1,"all_caps":false,"hide_punctuation":false}}}"##;
+        assert!(player.handle_state_msg(cover_draft, true));
+        let queued = player.pending_edit_save.as_ref().unwrap().0.clone();
+        assert_eq!(queued.subtitles, hidden);
+        assert_eq!(queued.overlays.covers.len(), 1);
+
+        // Prevent Drop from touching the real app data dir in this unit test.
+        player.pending_edit_save = None;
+    }
+
+    #[test]
+    fn failed_edit_autosave_does_not_mark_draft_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let clip = dir.path().join("sample.mp4");
+        std::fs::write(&clip, b"video bytes").unwrap();
+
+        let (mut player, _tx) = headless_editor(&clip);
+        player.subtitles_enabled = true;
+
+        // Invalid subtitle color makes save_clip_edit return Err without touching disk.
+        let mut invalid = edit::ClipEditDraft::default();
+        invalid.subtitles.cues.push(subtitles::SubtitleCue {
+            start: 0.0,
+            end: 1.0,
+            words: vec![subtitles::SubtitleWord {
+                text: "Hello".into(),
+                start: 0.0,
+                end: 1.0,
+            }],
+        });
+        invalid.subtitles.color = "not-a-hex-color".into();
+
+        player.queue_edit_save(invalid.clone());
+        player.flush_pending_edit_save();
+
+        // Pending save was consumed (no retry loop), but last_saved_edit stays None
+        // so a future retry or edit can still persist it.
+        assert!(player.pending_edit_save.is_none());
+        assert!(player.last_saved_edit.is_none());
+        player.queue_edit_save(invalid);
+        assert!(player.pending_edit_save.is_some());
+        player.pending_edit_save = None;
     }
 }

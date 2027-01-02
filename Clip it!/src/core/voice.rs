@@ -2978,43 +2978,6 @@ mod tests {
         cancel_only_settings.hype_phrases = false;
         let cancel_only_cfg = VoiceSettings::from_settings(&cancel_only_settings);
 
-        let read_wav_48k = |name: &str| -> Vec<f32> {
-            let path = version::resource(&format!("tests/data/{}", name));
-            assert!(
-                path.is_file(),
-                "required voice test fixture missing: {}",
-                path.display()
-            );
-            let mut reader = hound::WavReader::open(&path)
-                .unwrap_or_else(|e| panic!("failed to open fixture {}: {e}", path.display()));
-            let spec = reader.spec();
-            let samples16: Vec<f32> = match spec.sample_format {
-                hound::SampleFormat::Int => {
-                    let scale = (1_i64 << (spec.bits_per_sample - 1)) as f32;
-                    reader
-                        .samples::<i32>()
-                        .map(|s| s.unwrap() as f32 / scale)
-                        .collect()
-                }
-                hound::SampleFormat::Float => reader.samples::<f32>().map(|s| s.unwrap()).collect(),
-            };
-            let mono16: Vec<f32> = if spec.channels > 1 {
-                samples16
-                    .chunks(spec.channels as usize)
-                    .map(|c| c.iter().sum::<f32>() / c.len() as f32)
-                    .collect()
-            } else {
-                samples16
-            };
-            let mut out48 = Vec::with_capacity(mono16.len() * 3);
-            for s in mono16 {
-                out48.push(s);
-                out48.push(s);
-                out48.push(s);
-            }
-            out48
-        };
-
         let feed_silence_cfg = |vc: &VoiceCommands, secs: f32, gated: bool, c: &VoiceSettings| {
             let chunks = (secs / 0.05).round() as usize;
             let zero = vec![0.0_f32; 2400];
@@ -3220,57 +3183,76 @@ mod tests {
         assert!(!vc.diagnostics().awake);
     }
 
+    fn read_wav_48k(name: &str) -> Vec<f32> {
+        let path = version::resource(&format!("tests/data/{name}"));
+        assert!(
+            path.is_file(),
+            "required voice test fixture missing: {}",
+            path.display()
+        );
+        let mut reader = hound::WavReader::open(&path)
+            .unwrap_or_else(|e| panic!("failed to open fixture {}: {e}", path.display()));
+        let spec = reader.spec();
+        assert_eq!(spec.sample_rate, 16_000);
+        let samples: Vec<f32> = match spec.sample_format {
+            hound::SampleFormat::Int => {
+                let scale = (1_i64 << (spec.bits_per_sample - 1)) as f32;
+                reader
+                    .samples::<i32>()
+                    .map(|s| s.unwrap() as f32 / scale)
+                    .collect()
+            }
+            hound::SampleFormat::Float => reader.samples::<f32>().map(|s| s.unwrap()).collect(),
+        };
+        samples
+            .chunks(spec.channels as usize)
+            .flat_map(|c| [c.iter().sum::<f32>() / c.len() as f32; 3])
+            .collect()
+    }
+
+    fn read_wav_48k_padded(name: &str, trailing_chunks: usize) -> Vec<f32> {
+        let mut audio = read_wav_48k(name);
+        audio.resize(
+            audio.len().next_multiple_of(2400) + trailing_chunks * 2400,
+            0.0,
+        );
+        audio
+    }
+
+    fn wait_voice_ready(vc: &VoiceCommands) -> &'static str {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while !vc.is_ready() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "voice model did not become ready"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        vc.diagnostics().backend
+    }
+
     #[test]
     fn light_voice_mode_loads_keyword_spotter_and_switches_back() {
         if asr_model_files(None).is_none() || model_files(None).is_none() {
             eprintln!("skipping light_voice_mode test: bundled voice models not present");
             return;
         }
-        let wait_ready = |vc: &Arc<VoiceCommands>| {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-            while !vc.is_ready() {
-                assert!(
-                    std::time::Instant::now() < deadline,
-                    "voice model did not become ready"
-                );
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
-            vc.diagnostics().backend
-        };
         let (tx, rx) = crossbeam_channel::unbounded();
         let vc = VoiceCommands::new(tx);
 
         vc.set_lite_mode(true);
         vc.load();
-        assert_eq!(wait_ready(&vc), "Clip it! light voice");
+        assert_eq!(wait_voice_ready(&vc), "Clip it! light voice");
 
         let mut settings = Settings::default();
         settings.hype_phrases = true;
         let cfg = VoiceSettings::from_settings(&settings);
-        let mut reader =
-            hound::WavReader::open(version::resource("tests/data/clip_that.wav")).unwrap();
-        let spec = reader.spec();
-        assert_eq!(spec.sample_rate, 16_000);
-        let scale = (1_i64 << (spec.bits_per_sample - 1)) as f32;
-        let samples: Vec<f32> = reader
-            .samples::<i32>()
-            .map(|s| s.unwrap() as f32 / scale)
-            .collect();
-        let audio48: Vec<f32> = samples
-            .chunks(spec.channels as usize)
-            .flat_map(|c| [c.iter().sum::<f32>() / c.len() as f32; 3])
-            .collect();
-        let zero = vec![0.0_f32; 2400];
+        let audio48 = read_wav_48k_padded("clip_that.wav", 50);
         for _ in 0..40 {
-            vc.feed_with_config(&zero, false, &cfg);
+            vc.feed_with_config(&[0.0; 2400], false, &cfg);
         }
-        for chunk in audio48.chunks(2400) {
-            let mut buf = chunk.to_vec();
-            buf.resize(2400, 0.0);
-            vc.feed_with_config(&buf, false, &cfg);
-        }
-        for _ in 0..50 {
-            vc.feed_with_config(&zero, false, &cfg);
+        for chunk in audio48.chunks_exact(2400) {
+            vc.feed_with_config(chunk, false, &cfg);
         }
         assert_eq!(
             rx.try_recv().expect("light mode heard \"clip that\"").kind,
@@ -3282,7 +3264,7 @@ mod tests {
         assert!(!vc.is_ready());
         assert_eq!(vc.diagnostics().backend, "unloaded");
         vc.load();
-        assert_eq!(wait_ready(&vc), "VoxNexus 24M");
+        assert_eq!(wait_voice_ready(&vc), "VoxNexus 24M");
 
         settings.voice_cancel = true;
         let cfg = VoiceSettings::from_settings(&settings);
@@ -3294,19 +3276,7 @@ mod tests {
             if kind == VoiceKind::Cancel {
                 vc.start();
             }
-            let mut wav =
-                hound::WavReader::open(version::resource(&format!("tests/data/{file}"))).unwrap();
-            assert_eq!(wav.spec(), spec);
-            let samples: Vec<_> = wav
-                .samples::<i32>()
-                .map(|s| s.unwrap() as f32 / scale)
-                .collect();
-            let mut audio: Vec<_> = samples
-                .chunks(spec.channels as usize)
-                .flat_map(|c| [c.iter().sum::<f32>() / c.len() as f32; 3])
-                .collect();
-            audio.resize(audio.len() + 144_000, 0.0);
-            for chunk in audio.chunks_exact(2400) {
+            for chunk in read_wav_48k_padded(file, 60).chunks_exact(2400) {
                 vc.feed_with_config(chunk, false, &cfg);
             }
             assert_eq!(rx.try_recv().expect(file).kind, kind);
@@ -3318,7 +3288,7 @@ mod tests {
         vc.load();
         vc.set_lite_mode(false);
         vc.load();
-        assert_eq!(wait_ready(&vc), "VoxNexus 24M");
+        assert_eq!(wait_voice_ready(&vc), "VoxNexus 24M");
         vc.unload();
     }
 
@@ -3330,40 +3300,19 @@ mod tests {
             let vc = VoiceCommands::new(tx);
             vc.set_lite_mode(lite);
             vc.load();
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-            while !vc.is_ready() {
-                assert!(
-                    std::time::Instant::now() < deadline,
-                    "voice model did not become ready"
-                );
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
+            wait_voice_ready(&vc);
             let settings = Settings {
                 hype_phrases: true,
                 ..Settings::default()
             };
             let cfg = VoiceSettings::from_settings(&settings);
             let say = |file: &str, pause: usize| {
-                let mut wav =
-                    hound::WavReader::open(version::resource(&format!("tests/data/{file}")))
-                        .unwrap();
-                let mut audio: Vec<f32> = wav
-                    .samples::<i16>()
-                    .flat_map(|s| [s.unwrap() as f32 / 32768.0; 3])
-                    .collect();
-                audio.resize(audio.len().next_multiple_of(2400) + pause * 2400, 0.0);
-                for chunk in audio.chunks_exact(2400) {
+                for chunk in read_wav_48k_padded(file, pause).chunks_exact(2400) {
                     vc.feed_with_config(chunk, false, &cfg);
                 }
             };
             // A popup opening between "don't" and "clip" must not turn it into a save.
-            let mut wav =
-                hound::WavReader::open(version::resource("tests/data/dont_clip.wav")).unwrap();
-            let mut audio: Vec<f32> = wav
-                .samples::<i16>()
-                .flat_map(|s| [s.unwrap() as f32 / 32768.0; 3])
-                .collect();
-            audio.resize(audio.len().next_multiple_of(2400) + 50 * 2400, 0.0);
+            let audio = read_wav_48k_padded("dont_clip.wav", 50);
             for split in 4..12 {
                 vc.reset_stream_and_preroll();
                 for (n, chunk) in audio.chunks_exact(2400).enumerate() {
@@ -3541,26 +3490,11 @@ mod tests {
         let vc = VoiceCommands::new(tx);
         vc.set_lite_mode(true);
         vc.load();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        while !vc.is_ready() {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "voice model did not become ready"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        let load = |file: &str| {
-            let mut wav =
-                hound::WavReader::open(version::resource(&format!("tests/data/{file}"))).unwrap();
-            assert_eq!((wav.spec().sample_rate, wav.spec().channels), (16_000, 1));
-            let mut audio: Vec<f32> = wav
-                .samples::<i16>()
-                .flat_map(|s| [s.unwrap() as f32 / 32768.0; 3])
-                .collect();
-            audio.resize(audio.len().next_multiple_of(2400) + 60 * 2400, 0.0);
-            audio
-        };
-        let (clip, shot) = (load("clip_that.wav"), load("nice_shot.wav"));
+        wait_voice_ready(&vc);
+        let (clip, shot) = (
+            read_wav_48k_padded("clip_that.wav", 60),
+            read_wav_48k_padded("nice_shot.wav", 60),
+        );
         let hear = |audio: &[f32], settings: &Settings| {
             let cfg = VoiceSettings::from_settings(settings);
             for chunk in audio.chunks_exact(2400) {

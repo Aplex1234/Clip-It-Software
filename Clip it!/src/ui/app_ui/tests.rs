@@ -662,6 +662,39 @@ fn library_search_keyboard_and_clear_control() {
 }
 
 #[test]
+fn library_search_clear_caches_keeps_query_and_rebuilds() {
+    let mut search = LibrarySearch::default();
+    search.query = "valorant".to_string();
+    search.subtitles_enabled = true;
+    let entry: HistoryEntry = serde_json::from_value(serde_json::json!({
+        "time": "",
+        "game": "VALORANT",
+        "title": "Ace clutch",
+        "status": "saved"
+    }))
+    .unwrap();
+    let history = vec![entry];
+    let today = chrono::Local::now().date_naive();
+
+    let mut matched = vec![0];
+    let _ = search.filter(&mut matched, &history, today);
+    assert_eq!(matched, vec![0]);
+    assert!(!search.index.is_empty());
+    assert!(search.draft_hashes.is_some());
+
+    search.clear_caches();
+    assert_eq!(search.query, "valorant");
+    assert!(search.index.is_empty());
+    assert!(search.sub_index.is_empty());
+    assert!(search.draft_hashes.is_none());
+
+    let mut rebuilt = vec![0];
+    let _ = search.filter(&mut rebuilt, &history, today);
+    assert_eq!(rebuilt, vec![0]);
+    assert!(!search.index.is_empty());
+}
+
+#[test]
 fn library_counts_kept_clips_by_frequency_then_name() {
     let entries: Vec<HistoryEntry> = [
         ("Roblox", "saved"),
@@ -1066,5 +1099,102 @@ mod format_ui_tests {
             ),
             "~10\u{00d7} bigger"
         );
+    }
+
+    #[test]
+    fn settings_search_ranks_v242_settings_and_handles_typos() {
+        let bitrate = search_settings_items("bitr");
+        assert_eq!(bitrate.first().map(|i| i.title), Some("Bitrate"));
+        assert_eq!(bitrate.first().map(|i| i.page), Some(NavPage::Video));
+
+        let typo_bitrate = search_settings_items("bitarte");
+        assert_eq!(typo_bitrate.first().map(|i| i.title), Some("Bitrate"));
+
+        let per_app = search_settings_items("per-app");
+        assert_eq!(
+            per_app.first().map(|i| i.title),
+            Some("Selected apps (per-app audio)")
+        );
+        assert_eq!(per_app.first().map(|i| i.page), Some(NavPage::Audio));
+
+        let spotify = search_settings_items("spotify");
+        assert_eq!(
+            spotify.first().map(|i| i.title),
+            Some("Selected apps (per-app audio)")
+        );
+
+        let subs = search_settings_items("subtitls");
+        assert_eq!(subs.first().map(|i| i.title), Some("Subtitles"));
+        assert_eq!(
+            subs.first().map(|i| i.page),
+            Some(NavPage::Settings(SettingsTab::General))
+        );
+
+        let cohere = search_settings_items("cohere");
+        assert_eq!(
+            cohere.first().map(|i| i.title),
+            Some("Cohere Transcribe 2 Nano")
+        );
+        assert_eq!(
+            cohere.first().map(|i| i.page),
+            Some(NavPage::Settings(SettingsTab::Labs))
+        );
+
+        let valorant = search_settings_items("valorant");
+        assert_eq!(
+            valorant.first().map(|i| i.title),
+            Some("Capture-block exceptions")
+        );
+    }
+
+    #[test]
+    fn settings_search_keyboard_nav_and_clear() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctrl = Arc::new(Mutex::new(Controller::new(Settings {
+            running: false,
+            setup_done: true,
+            audio_clips_folder: dir.path().display().to_string(),
+            ..Settings::default()
+        })));
+        let toast = crate::ui::toast::ToastOverlay::start(ctrl.lock().toast_action_tx.clone());
+        let bridge = AppBridge::new(ctrl, Arc::clone(&toast), crate::ui::tray::TrayController::preview(), false);
+        let mut app = ClipItApp::new(bridge, false, false);
+        app.page = NavPage::Audio;
+
+        let ctx = egui::Context::default();
+        let key = |key, modifiers| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        let mut run = |events: Vec<egui::Event>| -> (String, NavPage) {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1100.0, 760.0))),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                app.settings_dialog(ctx, false, |_, _| {});
+            });
+            (app.settings_search.clone(), app.page)
+        };
+
+        run(vec![]);
+        run(vec![key(egui::Key::F, egui::Modifiers::CTRL)]);
+        assert_eq!(run(vec![egui::Event::Text("bitarte".into())]).0, "bitarte");
+        let (query, page) = run(vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
+        assert_eq!(page, NavPage::Video);
+        assert!(query.is_empty());
+
+        // Escape clears an active search before closing Settings.
+        run(vec![key(egui::Key::F, egui::Modifiers::CTRL)]);
+        assert_eq!(run(vec![egui::Event::Text("spotify".into())]).0, "spotify");
+        let (query, page) = run(vec![key(egui::Key::Escape, egui::Modifiers::NONE)]);
+        assert!(query.is_empty());
+        assert_eq!(page, NavPage::Video);
+
+        toast.stop();
     }
 }

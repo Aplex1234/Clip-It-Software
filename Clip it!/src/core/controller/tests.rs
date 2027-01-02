@@ -1,4 +1,3 @@
-
 use super::*;
 use crate::core::clips::load_history;
 use crate::core::recorder::SR;
@@ -55,6 +54,57 @@ impl Drop for ScopedAppData {
     }
 }
 
+fn make_test_controller(settings: Settings) -> Controller {
+    let ctrl = Controller::new(settings);
+    ctrl.video_recorder.stop();
+    ctrl.engine.stop_all();
+    ctrl.hotkeys.stop();
+    ctrl.gamepad.stop();
+    ctrl
+}
+
+fn audio_test_settings(dir: &Path, length: u32, forward: u32) -> Settings {
+    Settings {
+        running: true,
+        clip_mode: "audio".into(),
+        audio_clip_length: length,
+        audio_clip_forward: forward,
+        audio_clips_folder: dir.to_string_lossy().into_owned(),
+        sound_cue: false,
+        ..Settings::default()
+    }
+}
+
+fn feed_mic_range(
+    ctrl: &Controller,
+    range: std::ops::RangeInclusive<usize>,
+    amp: f32,
+    max_secs: f64,
+) {
+    let mic = SourceKey::mic("");
+    let block = vec![amp; SR as usize / 20];
+    for i in range {
+        ctrl.engine
+            .recorder
+            .feed(&mic, &block, 1, max_secs, Some(i as f64 * 0.05));
+    }
+}
+
+fn feed_mic_recent(ctrl: &Controller, count: usize) {
+    let mic = SourceKey::mic("");
+    let block = vec![0.25_f32; SR as usize / 20];
+    let now = ctrl.engine.recorder.now_secs();
+    for i in 0..count {
+        ctrl.engine.recorder.feed(
+            &mic,
+            &block,
+            1,
+            30.0,
+            Some(now - (count - 1 - i) as f64 * 0.05),
+        );
+    }
+}
+
 #[test]
 fn library_folder_import_rename_and_persistence() {
     let _iso = ScopedAppData::new();
@@ -104,11 +154,7 @@ fn cleanup_only_recycles_due_original_recordings() {
     let tmp = tempdir().unwrap();
     let file = tmp.path().join("new.wav");
     std::fs::write(&file, b"audio").unwrap();
-    let mut ctrl = Controller::new(Settings::default());
-    ctrl.engine.stop_all();
-    ctrl.hotkeys.stop();
-    ctrl.gamepad.stop();
-    ctrl.video_recorder.stop();
+    let mut ctrl = make_test_controller(Settings::default());
     ctrl.history.clear();
     assert!(ctrl.record_history("saved", file.to_str().unwrap()));
     ctrl.poll_history(true);
@@ -248,11 +294,7 @@ fn favorites_block_file_deletion_and_survive_clear() {
     let tmp = tempdir().unwrap();
     let file = tmp.path().join("favorite.wav");
     std::fs::write(&file, b"test").unwrap();
-    let mut ctrl = Controller::new(Settings::default());
-    ctrl.engine.stop_all();
-    ctrl.hotkeys.stop();
-    ctrl.gamepad.stop();
-    ctrl.video_recorder.stop();
+    let mut ctrl = make_test_controller(Settings::default());
     ctrl.history.clear();
     ctrl.record_history("saved", file.to_str().unwrap());
     let id = ctrl.history.last().unwrap().runtime_id;
@@ -306,11 +348,7 @@ fn test_thumbs_down_raises_threshold_per_sound() {
         "gasp".into(),
     ];
 
-    let mut ctrl = Controller::new(settings);
-    ctrl.video_recorder.stop();
-    ctrl.engine.stop_all();
-    ctrl.hotkeys.stop();
-    ctrl.gamepad.stop();
+    let mut ctrl = make_test_controller(settings);
 
     for sound in ["laughter", "cheering", "shouting", "screaming", "gasp"] {
         let before = ctrl.snapshot_settings().defaults.sound_level(sound);
@@ -370,19 +408,16 @@ fn test_thumbs_down_raises_threshold_per_sound() {
 fn test_sound_and_phrase_detection_can_be_disabled_independently() {
     let _iso = ScopedAppData::new();
     let clips = tempdir().unwrap();
-    let mut settings = Settings::default();
-    settings.running = true;
-    settings.clip_mode = "audio".into();
-    settings.audio_clips_folder = clips.path().to_string_lossy().into_owned();
+    let mut settings = audio_test_settings(
+        clips.path(),
+        Settings::default().audio_clip_length,
+        Settings::default().audio_clip_forward,
+    );
     settings.defaults.cooldown = 0.0;
     settings.auto_clip = true;
     settings.clip_delay = 5.0;
-    settings.sound_cue = false;
 
-    let mut ctrl = Controller::new(settings);
-    ctrl.engine.stop_all();
-    ctrl.hotkeys.stop();
-    ctrl.gamepad.stop();
+    let mut ctrl = make_test_controller(settings);
     let mic = SourceKey::mic("");
 
     ctrl.on_laugh(Some(mic.clone()), "laughter", None, None);
@@ -407,13 +442,7 @@ fn test_sound_and_phrase_detection_can_be_disabled_independently() {
     assert!(ctrl.toast.is_none());
 
     assert!(ctrl.snapshot_settings().running);
-    let now = ctrl.engine.recorder.now_secs();
-    let block = vec![0.25; SR as usize / 20];
-    for i in 0..20 {
-        ctrl.engine
-            .recorder
-            .feed(&mic, &block, 1, 30.0, Some(now - (19 - i) as f64 * 0.05));
-    }
+    feed_mic_recent(&ctrl, 20);
     ctrl.mutate_settings(|s| s.audio_clip_forward = 0);
     ctrl.clip_now("Manual", "button", Some("Manual clip"), true);
     ctrl.drain_clip_queue();
@@ -426,31 +455,16 @@ fn test_sound_and_phrase_detection_can_be_disabled_independently() {
 fn test_forward_clip_records_back_plus_forward_window() {
     let _iso = ScopedAppData::new();
     let dir = tempdir().unwrap();
-    let mut settings = Settings::default();
-    settings.running = true;
-    settings.clip_mode = "audio".into();
-    settings.audio_clip_length = 4;
-    settings.audio_clip_forward = 2;
-    settings.audio_clips_folder = dir.path().to_string_lossy().into_owned();
+    let mut settings = audio_test_settings(dir.path(), 4, 2);
     settings.defaults.cooldown = 0.0;
-
-    let mut ctrl = Controller::new(settings);
-    ctrl.engine.stop_all();
-    ctrl.hotkeys.stop();
-    ctrl.gamepad.stop();
+    let mut ctrl = make_test_controller(settings);
 
     // Feed 6 seconds of audio spanning t = 0..6s (anchor at t = 4s -> window [0, 6])
-    let mic = SourceKey::mic("");
-    let block = vec![0.25_f32; SR as usize / 20]; // 50 ms
-    for i in 1..=120 {
-        ctrl.engine
-            .recorder
-            .feed(&mic, &block, 1, 10.0, Some(i as f64 * 0.05));
-    }
+    feed_mic_range(&ctrl, 1..=120, 0.25, 10.0);
 
     // Anchor at t = 4.0 -> [0.0, 6.0] = 6s clip (4s back + 2s forward)
     let moment = Moment {
-        key: Some(mic),
+        key: Some(SourceKey::mic("")),
         sound: "laughter".into(),
         source: "Your mic".into(),
         game: None,
@@ -475,28 +489,11 @@ fn test_forward_clip_records_back_plus_forward_window() {
 fn test_voice_clip_shows_compact_ack_and_saves_silently() {
     let _iso = ScopedAppData::new();
     let dir = tempdir().unwrap();
-    let mut settings = Settings::default();
-    settings.running = true;
-    settings.clip_mode = "audio".into();
-    settings.audio_clip_length = 2;
-    settings.audio_clip_forward = 2;
-    settings.audio_clips_folder = dir.path().to_string_lossy().into_owned();
-    settings.sound_cue = false;
-
-    let mut ctrl = Controller::new(settings);
-    ctrl.engine.stop_all();
-    ctrl.hotkeys.stop();
-    ctrl.gamepad.stop();
+    let mut ctrl = make_test_controller(audio_test_settings(dir.path(), 2, 2));
     ctrl.game = Some("Roblox".into());
 
     // Seed 2 seconds of audio before saying "save that"
-    let mic = SourceKey::mic("");
-    let block = vec![0.25_f32; SR as usize / 20];
-    for i in 1..=40 {
-        ctrl.engine
-            .recorder
-            .feed(&mic, &block, 1, 10.0, Some(i as f64 * 0.05));
-    }
+    feed_mic_range(&ctrl, 1..=40, 0.25, 10.0);
 
     ctrl.mutate_settings(|s| {
         s.hype_phrases = true;
@@ -524,11 +521,7 @@ fn test_voice_clip_shows_compact_ack_and_saves_silently() {
     ctrl.dismiss_toast();
 
     // Feed the remaining 2s of forward audio and complete the forward clip window
-    for i in 41..=80 {
-        ctrl.engine
-            .recorder
-            .feed(&mic, &block, 1, 10.0, Some(i as f64 * 0.05));
-    }
+    feed_mic_range(&ctrl, 41..=80, 0.25, 10.0);
     ctrl.finish_audio_clip_window(0.0, 4.0, &fc.sound_key, &fc.game_name, fc.moment, fc.silent);
 
     ctrl.drain_clip_queue();
@@ -551,23 +544,12 @@ fn test_voice_clip_shows_compact_ack_and_saves_silently() {
 fn dont_clip_after_the_popup_closes_still_cancels_and_says_so() {
     let _iso = ScopedAppData::new();
     let dir = tempdir().unwrap();
-    let mut settings = Settings::default();
-    settings.running = true;
-    settings.clip_mode = "audio".into();
-    settings.audio_clip_length = 2;
-    settings.audio_clip_forward = 2;
-    settings.audio_clips_folder = dir.path().to_string_lossy().into_owned();
-    settings.sound_cue = false;
+    let mut settings = audio_test_settings(dir.path(), 2, 2);
     settings.voice_cancel = true;
     let mut ctrl = make_test_controller(settings);
     ctrl.history.clear();
     let mic = SourceKey::mic("");
-    let block = vec![0.25_f32; SR as usize / 20];
-    for i in 1..=40 {
-        ctrl.engine
-            .recorder
-            .feed(&mic, &block, 1, 10.0, Some(i as f64 * 0.05));
-    }
+    feed_mic_range(&ctrl, 1..=40, 0.25, 10.0);
     let cancel = || VoiceHeard {
         kind: VoiceKind::Cancel,
         text: "don't clip".into(),
@@ -703,13 +685,10 @@ fn test_apply_update_rejects_unverified_path_and_surfaces_rollback_notice() {
     )
     .unwrap();
 
-    let mut settings = Settings::default();
-    settings.running = false;
-    let mut ctrl = Controller::new(settings);
-    ctrl.video_recorder.stop();
-    ctrl.engine.stop_all();
-    ctrl.hotkeys.stop();
-    ctrl.gamepad.stop();
+    let mut ctrl = make_test_controller(Settings {
+        running: false,
+        ..Settings::default()
+    });
 
     assert_eq!(
         ctrl.last_update_notice.as_deref(),
@@ -1000,15 +979,6 @@ fn clip_queue_drains_in_order() {
     }
     ctrl.drain_clip_queue();
     assert!(rx.try_iter().eq(0..8));
-}
-
-fn make_test_controller(settings: Settings) -> Controller {
-    let ctrl = Controller::new(settings);
-    ctrl.video_recorder.stop();
-    ctrl.engine.stop_all();
-    ctrl.hotkeys.stop();
-    ctrl.gamepad.stop();
-    ctrl
 }
 
 #[test]
@@ -1534,23 +1504,7 @@ fn live_voice_screenshot() {
 fn capture_boundary_finishes_accepted_clips_and_blocks_new_triggers() {
     let _iso = ScopedAppData::new();
     let dir = tempdir().unwrap();
-    let mut settings = Settings::default();
-    settings.running = true;
-    settings.clip_mode = "audio".into();
-    settings.audio_clip_length = 2;
-    settings.audio_clip_forward = 60;
-    settings.audio_clips_folder = dir.path().to_string_lossy().into_owned();
-    settings.sound_cue = false;
-
-    let mut ctrl = make_test_controller(settings);
-    let mic = SourceKey::mic("");
-    let block = vec![0.25_f32; SR as usize / 20];
-    let now = ctrl.engine.recorder.now_secs();
-    for i in 0..40 {
-        ctrl.engine
-            .recorder
-            .feed(&mic, &block, 1, 30.0, Some(now - (39 - i) as f64 * 0.05));
-    }
+    let mut ctrl = voice_clip_controller(60, dir.path());
 
     ctrl.clip_voice("Your mic", "hype");
     assert!(ctrl.has_unfinished_saves());
@@ -1571,23 +1525,7 @@ fn capture_boundary_finishes_accepted_clips_and_blocks_new_triggers() {
 fn test_forward_clips_queued_not_dropped_by_manual_or_voice_clips() {
     let _iso = ScopedAppData::new();
     let dir = tempdir().unwrap();
-    let mut settings = Settings::default();
-    settings.running = true;
-    settings.clip_mode = "audio".into();
-    settings.audio_clip_length = 2;
-    settings.audio_clip_forward = 10;
-    settings.audio_clips_folder = dir.path().to_string_lossy().into_owned();
-    settings.sound_cue = false;
-
-    let mut ctrl = make_test_controller(settings);
-    let mic = SourceKey::mic("");
-    let block = vec![0.25_f32; SR as usize / 20];
-    let now = ctrl.engine.recorder.now_secs();
-    for i in 0..40 {
-        ctrl.engine
-            .recorder
-            .feed(&mic, &block, 1, 30.0, Some(now - (39 - i) as f64 * 0.05));
-    }
+    let mut ctrl = voice_clip_controller(10, dir.path());
 
     // Queue first forward voice clip
     ctrl.clip_voice("Your mic", "hype");
@@ -1619,36 +1557,19 @@ fn test_forward_clips_queued_not_dropped_by_manual_or_voice_clips() {
 fn test_delayed_and_confirmed_clips_anchor_at_original_trigger_with_zero_forward() {
     let _iso = ScopedAppData::new();
     let dir = tempdir().unwrap();
-    let mut settings = Settings::default();
-    settings.running = true;
-    settings.clip_mode = "audio".into();
-    settings.audio_clip_length = 4;
-    settings.audio_clip_forward = 0;
+    let mut settings = audio_test_settings(dir.path(), 4, 0);
     settings.auto_clip = false;
     settings.popup_seconds = 15;
     settings.defaults.cooldown = 0.0;
-    settings.audio_clips_folder = dir.path().to_string_lossy().into_owned();
-    settings.sound_cue = false;
 
     let mut ctrl = make_test_controller(settings);
-    let mic = SourceKey::mic("");
 
     // Feed loud audio (0.6) in [0..4s] and quiet audio (0.05) in [4..12s]
-    let loud = vec![0.6_f32; SR as usize / 20];
-    let quiet = vec![0.05_f32; SR as usize / 20];
-    for i in 1..=80 {
-        ctrl.engine
-            .recorder
-            .feed(&mic, &loud, 1, 30.0, Some(i as f64 * 0.05));
-    }
-    for i in 81..=240 {
-        ctrl.engine
-            .recorder
-            .feed(&mic, &quiet, 1, 30.0, Some(i as f64 * 0.05));
-    }
+    feed_mic_range(&ctrl, 1..=80, 0.6, 30.0);
+    feed_mic_range(&ctrl, 81..=240, 0.05, 30.0);
 
     // Detected laugh at original trigger t = 4.0, confirmed later (e.g. after 6s delay)
-    ctrl.on_laugh(Some(mic), "laughter", None, None);
+    ctrl.on_laugh(Some(SourceKey::mic("")), "laughter", None, None);
     ctrl.moment.as_mut().unwrap().rec_trigger_ts = 4.0;
     ctrl.sync_buffer_retention();
 
@@ -1679,15 +1600,7 @@ fn test_toast_accuracy_quiet_failure_write_vs_buffer_and_no_stale_clobber() {
     let dir = tempdir().unwrap();
 
     // 1. Voice clip with zero forward and empty buffer must NOT say "Clipped"; must show Failed/NoBuffer
-    let mut settings = Settings::default();
-    settings.running = true;
-    settings.clip_mode = "audio".into();
-    settings.audio_clip_length = 2;
-    settings.audio_clip_forward = 0;
-    settings.audio_clips_folder = dir.path().to_string_lossy().into_owned();
-    settings.sound_cue = false;
-
-    let mut ctrl = make_test_controller(settings);
+    let mut ctrl = make_test_controller(audio_test_settings(dir.path(), 2, 0));
     ctrl.clip_voice("Your mic", "hype");
     ctrl.drain_clip_queue();
     let toast = ctrl.toast.as_ref().expect("failure toast must be visible");
@@ -1722,14 +1635,7 @@ fn test_toast_accuracy_quiet_failure_write_vs_buffer_and_no_stale_clobber() {
     ctrl.mutate_settings(|s| {
         s.audio_clips_folder = blocker.to_string_lossy().into_owned();
     });
-    let mic = SourceKey::mic("");
-    let block = vec![0.25_f32; SR as usize / 20];
-    let now = ctrl.engine.recorder.now_secs();
-    for i in 0..40 {
-        ctrl.engine
-            .recorder
-            .feed(&mic, &block, 1, 30.0, Some(now - (39 - i) as f64 * 0.05));
-    }
+    feed_mic_recent(&ctrl, 40);
     ctrl.clip_voice("Your mic", "hype");
     ctrl.drain_clip_queue();
     let toast = ctrl.toast.as_ref().expect("write failure toast");
@@ -1753,7 +1659,7 @@ fn test_toast_accuracy_quiet_failure_write_vs_buffer_and_no_stale_clobber() {
         s.clip_mode = "audio".into();
         s.defaults.cooldown = 0.0;
     });
-    ctrl.on_laugh(Some(mic), "laughter", None, None);
+    ctrl.on_laugh(Some(SourceKey::mic("")), "laughter", None, None);
     let prompt_id = ctrl.toast.as_ref().unwrap().id;
     assert_eq!(ctrl.toast.as_ref().unwrap().mode, ToastMode::Ask);
     assert_ne!(prompt_id, stale_id);
@@ -1784,26 +1690,9 @@ fn test_toast_accuracy_quiet_failure_write_vs_buffer_and_no_stale_clobber() {
 }
 
 fn voice_clip_controller(forward: u32, dir: &Path) -> Controller {
-    let mut ctrl = make_test_controller(Settings {
-        running: true,
-        clip_mode: "audio".into(),
-        audio_clip_length: 2,
-        audio_clip_forward: forward,
-        audio_clips_folder: dir.to_string_lossy().into_owned(),
-        sound_cue: false,
-        ..Settings::default()
-    });
+    let mut ctrl = make_test_controller(audio_test_settings(dir, 2, forward));
     ctrl.history.clear();
-    let now = ctrl.engine.recorder.now_secs();
-    for i in 0..40 {
-        ctrl.engine.recorder.feed(
-            &SourceKey::mic(""),
-            &vec![0.25_f32; SR as usize / 20],
-            1,
-            30.0,
-            Some(now - (39 - i) as f64 * 0.05),
-        );
-    }
+    feed_mic_recent(&ctrl, 40);
     ctrl
 }
 
@@ -2940,6 +2829,7 @@ fn manual_recording_confirmation_keeps_settings_until_worker_finishes() {
     ctrl.manual = Some(crate::core::video_recorder::manual::Session {
         video: ctrl.video_recorder.clone(),
         desktop: false,
+        desktop_engine: None,
         clock: Instant::now(),
         game: String::new(),
         time: String::new(),
@@ -3486,9 +3376,12 @@ fn a_blocking_app_is_named_without_spamming_and_the_clip_key_always_answers() {
                     hwnd: 0,
                     pid: 4242,
                     exe: "chrome.exe".into(),
+                    path: r"C:\Chrome\chrome.exe".into(),
                     title: "Netflix".into(),
                     monitor: 1,
                     reason: winutil::ProtectedReason::DxgiBlocked,
+                    affinity: 0,
+                    window_size: (1920, 1080),
                 }),
                 reason: "test".into(),
             },
@@ -3563,13 +3456,17 @@ fn protected_app_pauses_clipping_and_emits_yellow_health_warning() {
             hwnd: 0,
             pid: 4242,
             exe: "msedge.exe".into(),
+            path: r"C:\Edge\msedge.exe".into(),
             title: "Netflix - Microsoft Edge".into(),
             monitor: 1,
             reason: winutil::ProtectedReason::DrmService,
+            affinity: 0,
+            window_size: (1920, 1080),
         }),
         since: Instant::now(),
         last_seen: Instant::now(),
         foreground_at_block: None,
+        from_runtime: false,
     });
     ctrl.engine.set_gated(true);
     ctrl.sync_video_recorder();
@@ -3625,6 +3522,168 @@ fn protected_app_pauses_clipping_and_emits_yellow_health_warning() {
     ctrl.protected_block.as_mut().unwrap().last_seen = Instant::now() - Duration::from_secs(25);
     ctrl.check_game(false);
     assert_eq!(ctrl.status(), AppStatus::Listening);
+    ctrl.video_recorder.stop();
+    ctrl.engine.stop_all();
+}
+
+#[test]
+fn ignore_blocked_app_only_allows_display_affinity_and_clears_pause() {
+    let _iso = ScopedAppData::new();
+    let mut settings = Settings::default();
+    settings.running = true;
+    settings.clip_mode = "video".into();
+    let mut ctrl = make_test_controller(settings);
+
+    // DRM streaming services cannot be ignored via the DisplayAffinity exception list.
+    ctrl.protected_block = Some(ProtectedBlockState {
+        app: Some(winutil::ProtectedApp {
+            name: "Netflix".into(),
+            hwnd: 1,
+            pid: 100,
+            exe: "msedge.exe".into(),
+            path: r"C:\Edge\msedge.exe".into(),
+            title: "Netflix".into(),
+            monitor: 1,
+            reason: winutil::ProtectedReason::DrmService,
+            affinity: 0,
+            window_size: (1920, 1080),
+        }),
+        since: Instant::now(),
+        last_seen: Instant::now(),
+        foreground_at_block: None,
+        from_runtime: false,
+    });
+    assert!(ctrl.ignorable_blocked_app().is_none());
+
+    // Runtime DXGI denials are not ignorable, even if attributed to a DisplayAffinity app.
+    ctrl.protected_block = Some(ProtectedBlockState {
+        app: Some(winutil::ProtectedApp {
+            name: "Private Document Title".into(),
+            hwnd: 2,
+            pid: 200,
+            exe: "valorant-win64-shipping.exe".into(),
+            path: r"C:\Riot Games\VALORANT\live\ShooterGame\Binaries\Win64\VALORANT-Win64-Shipping.exe".into(),
+            title: "Private Document Title".into(),
+            monitor: 1,
+            reason: winutil::ProtectedReason::DisplayAffinity,
+            affinity: 1,
+            window_size: (1920, 1080),
+        }),
+        since: Instant::now(),
+        last_seen: Instant::now(),
+        foreground_at_block: None,
+        from_runtime: true,
+    });
+    assert!(ctrl.ignorable_blocked_app().is_none());
+
+    // Proactive DisplayAffinity blocks are ignorable, use a safe app label (never window title),
+    // persist to settings, and clear the pause.
+    ctrl.protected_block.as_mut().unwrap().from_runtime = false;
+    assert_eq!(
+        ctrl.ignorable_blocked_app(),
+        Some(("valorant-win64-shipping.exe".into(), "VALORANT".into()))
+    );
+
+    ctrl.ignore_blocked_app("valorant-win64-shipping.exe", "VALORANT");
+    assert!(ctrl.protected_block.is_none());
+    assert_eq!(
+        ctrl.snapshot_settings().ignored_block_exes(),
+        vec!["valorant-win64-shipping.exe"]
+    );
+    assert_eq!(
+        ctrl.video_recorder.live_ignored_block_exes(),
+        vec!["valorant-win64-shipping.exe"]
+    );
+
+    // Managing exceptions through mutate_settings also refreshes the live recorder immediately.
+    ctrl.mutate_settings(|s| s.ignore_block_app("helper.exe", "Helper"));
+    assert_eq!(
+        ctrl.video_recorder.live_ignored_block_exes(),
+        vec!["valorant-win64-shipping.exe", "helper.exe"]
+    );
+    ctrl.mutate_settings(|s| s.unignore_block_app("valorant-win64-shipping.exe"));
+    assert_eq!(
+        ctrl.video_recorder.live_ignored_block_exes(),
+        vec!["helper.exe"]
+    );
+
+    ctrl.video_recorder.stop();
+    ctrl.engine.stop_all();
+}
+
+#[test]
+fn recent_capture_blocks_records_reason_dedups_and_marks_ignorable() {
+    let _iso = ScopedAppData::new();
+    let mut ctrl = make_test_controller(Settings::default());
+
+    let val_state = ProtectedBlockState {
+        app: Some(winutil::ProtectedApp {
+            name: "Private Window Title".into(),
+            hwnd: 10,
+            pid: 100,
+            exe: "valorant-win64-shipping.exe".into(),
+            path: r"C:\Riot Games\VALORANT\live\ShooterGame\Binaries\Win64\VALORANT-Win64-Shipping.exe".into(),
+            title: "Private Window Title".into(),
+            monitor: 1,
+            reason: winutil::ProtectedReason::DisplayAffinity,
+            affinity: 1, // WDA_MONITOR
+            window_size: (1920, 1080),
+        }),
+        since: Instant::now(),
+        last_seen: Instant::now(),
+        foreground_at_block: None,
+        from_runtime: false,
+    };
+    ctrl.record_recent_block(&val_state, None);
+    // Duplicate consecutive block updates in place instead of adding a second row.
+    ctrl.record_recent_block(&val_state, None);
+
+    let drm_state = ProtectedBlockState {
+        app: Some(winutil::ProtectedApp {
+            name: "Netflix".into(),
+            hwnd: 11,
+            pid: 101,
+            exe: "msedge.exe".into(),
+            path: r"C:\Edge\msedge.exe".into(),
+            title: "Netflix - Microsoft Edge".into(),
+            monitor: 1,
+            reason: winutil::ProtectedReason::DrmService,
+            affinity: 0,
+            window_size: (1920, 1080),
+        }),
+        since: Instant::now(),
+        last_seen: Instant::now(),
+        foreground_at_block: None,
+        from_runtime: false,
+    };
+    ctrl.record_recent_block(&drm_state, None);
+
+    let dxgi_state = ProtectedBlockState {
+        app: None,
+        since: Instant::now(),
+        last_seen: Instant::now(),
+        foreground_at_block: None,
+        from_runtime: true,
+    };
+    ctrl.record_recent_block(&dxgi_state, Some("Display capture denied"));
+
+    let recent = ctrl.recent_capture_blocks();
+    assert_eq!(recent.len(), 3);
+    // Most recent first.
+    assert_eq!(recent[0].name, "Unknown app");
+    assert!(!recent[0].ignorable);
+    assert!(recent[0].reason.contains("Windows denied screen capture"));
+
+    assert_eq!(recent[1].name, "Netflix");
+    assert!(!recent[1].ignorable);
+    assert!(recent[1].reason.contains("Streaming protection"));
+
+    assert_eq!(recent[2].name, "VALORANT");
+    assert_eq!(recent[2].exe, "valorant-win64-shipping.exe");
+    assert!(recent[2].ignorable);
+    assert!(recent[2].reason.contains("black-out flag"));
+    assert!(recent[2].reason.contains("1920x1080"));
+
     ctrl.video_recorder.stop();
     ctrl.engine.stop_all();
 }

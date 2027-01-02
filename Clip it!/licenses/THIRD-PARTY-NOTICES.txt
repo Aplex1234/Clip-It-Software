@@ -53,6 +53,14 @@ AI MODELS (models folder)
                                parakeet-tdt-0.6b-v3 and post-trained by Moondream,
                                quantized for sherpa-onnx. CC BY 4.0.
                                https://creativecommons.org/licenses/by/4.0/
+  TinyASR & TinyLID            Optional on-demand offline Lite subtitle models (downloaded
+  (downloaded on demand)       only when requested by the user), with Silero VAD (MIT,
+                               shared across subtitle models for speech detection).
+                               Apache-2.0. https://github.com/dkaraush/tinyasr
+  Cohere Transcribe 2.0 Nano   Optional on-demand experimental Labs subtitle model
+  (downloaded on demand)       (downloaded only when enabled by the user). Quantized for
+                               sherpa-onnx. Apache-2.0.
+                               https://huggingface.co/Sporer/sherpa-onnx-cohere-transcribe-2.0-nano-int8
 
 FONT (setup guide)
   Manrope                      Copyright 2018 The Manrope Project Authors.

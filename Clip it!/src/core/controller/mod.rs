@@ -108,10 +108,12 @@ fn recycle_clip_file(
     match std::fs::metadata(p) {
         Ok(meta) if meta.is_file() => match recycle(p) {
             Ok(()) => {
+                crate::core::edit::delete_clip_edit(p);
                 log::info!("moved clip file to Recycle Bin: {}", file);
                 Ok(true)
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound && !p.exists() => {
+                crate::core::edit::delete_clip_edit(p);
                 log::info!(
                     "clip file was already missing before Recycle Bin move: {}",
                     file
@@ -126,7 +128,10 @@ fn recycle_clip_file(
         // Never delete directories or non-files; drop only the history entry.
         Ok(_) => Ok(false),
         // Missing file: drop only the Library entry.
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            crate::core::edit::delete_clip_edit(p);
+            Ok(false)
+        }
         Err(e) => {
             log::warn!(
                 "Couldn't inspect clip file {} before Recycle Bin move: {}",
@@ -190,13 +195,26 @@ const BLOCK_NOTICE_GAP: Duration = Duration::from_secs(600);
 /// An app that is only open for a moment gets no popup.
 const BLOCK_NOTICE_DELAY: Duration = Duration::from_secs(3);
 
+/// Maximum recent capture blocks kept in memory for the Manage exceptions dialog.
+const MAX_RECENT_BLOCKS: usize = 8;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecentCaptureBlock {
+    pub name: String,
+    pub exe: String,
+    pub reason: String,
+    pub ignorable: bool,
+    pub last_seen: Instant,
+}
+
 #[derive(Debug, Clone)]
-struct ProtectedBlockState {
-    app: Option<winutil::ProtectedApp>,
-    since: Instant,
+pub(super) struct ProtectedBlockState {
+    pub(super) app: Option<winutil::ProtectedApp>,
+    pub(super) since: Instant,
     /// Last check that still found the app, so a page change can't flap capture.
-    last_seen: Instant,
-    foreground_at_block: Option<(u32, String)>,
+    pub(super) last_seen: Instant,
+    pub(super) foreground_at_block: Option<(u32, String)>,
+    pub(super) from_runtime: bool,
 }
 
 pub(crate) fn protected_warning_message(app_name: Option<&str>) -> String {
@@ -417,13 +435,13 @@ fn playing_game(
     resolve_game(settings, foreground, target, open_windows, &mut None)
 }
 
-fn resolve_game(
+fn resolve_game_with_target(
     settings: &Settings,
     foreground: Option<&AppWindow>,
     target: impl FnOnce() -> Option<isize>,
     open_windows: impl FnOnce() -> Vec<AppWindow>,
     last_gate: &mut Option<(String, &'static str)>,
-) -> Option<GameEntry> {
+) -> Option<(GameEntry, config::ActiveGameAudio)> {
     if let Some(fg) = foreground {
         let (game, reason) = classify_window(settings, fg);
         let wrong_display = game.is_some()
@@ -443,8 +461,13 @@ fn resolve_game(
                 *last_gate = Some((fg.exe.clone(), reason));
             }
         }
-        if game.is_some() && !wrong_display {
-            return game;
+        if let Some(g) = game.filter(|_| !wrong_display) {
+            let active = config::ActiveGameAudio {
+                exe: fg.exe.clone(),
+                name: g.name.clone(),
+                pid: fg.pid,
+            };
+            return Some((g, active));
         }
     }
     // Background games never authorize foreground-only recording.
@@ -457,7 +480,26 @@ fn resolve_game(
         .iter()
         .filter(|w| !w.minimized)
         .chain(windows.iter().filter(|w| w.minimized))
-        .find_map(|w| detect_game_window(settings, w))
+        .find_map(|w| {
+            let g = detect_game_window(settings, w)?;
+            let active = config::ActiveGameAudio {
+                exe: w.exe.clone(),
+                name: g.name.clone(),
+                pid: w.pid,
+            };
+            Some((g, active))
+        })
+}
+
+#[cfg(test)]
+fn resolve_game(
+    settings: &Settings,
+    foreground: Option<&AppWindow>,
+    target: impl FnOnce() -> Option<isize>,
+    open_windows: impl FnOnce() -> Vec<AppWindow>,
+    last_gate: &mut Option<(String, &'static str)>,
+) -> Option<GameEntry> {
+    resolve_game_with_target(settings, foreground, target, open_windows, last_gate).map(|(g, _)| g)
 }
 
 #[cfg(test)]
@@ -659,6 +701,7 @@ pub struct Controller {
 
     pub game: Option<String>,
     protected_block: Option<ProtectedBlockState>,
+    recent_blocks: std::collections::VecDeque<RecentCaptureBlock>,
     /// App named by the last "Clipping paused" popup, to avoid repeating it on every tab switch.
     /// The last app a "Clipping paused" popup named, and when.
     block_notice: Option<(String, Instant)>,
@@ -718,6 +761,9 @@ impl RecordingChange {
             listen_mic,
             exclude_mic_from_clips,
             outputs,
+            audio_capture_mode,
+            capture_active_game_audio,
+            audio_apps,
             mic_device,
             exclude_sound_from_clips
         );
@@ -866,6 +912,7 @@ impl Controller {
             next_commit: 1,
             game: None,
             protected_block: None,
+            recent_blocks: std::collections::VecDeque::new(),
             block_notice: None,
             block_alert: None,
             manual_blocked_app: None,
@@ -1000,6 +1047,88 @@ impl Controller {
             .filter(|n| !n.is_empty())
     }
 
+    /// Returns `(exe, safe_display_name)` when recording is proactively paused for a window's
+    /// display-affinity flag (never for DRM streaming services or runtime DXGI access denials).
+    pub fn ignorable_blocked_app(&self) -> Option<(String, String)> {
+        let state = self.protected_block.as_ref()?;
+        if state.from_runtime {
+            return None;
+        }
+        let app = state.app.as_ref()?;
+        if app.reason != winutil::ProtectedReason::DisplayAffinity || app.exe.is_empty() {
+            return None;
+        }
+        let name = winutil::safe_app_label(&app.path, &app.exe);
+        Some((app.exe.clone(), name))
+    }
+
+    pub fn recent_capture_blocks(&self) -> Vec<RecentCaptureBlock> {
+        self.recent_blocks.iter().cloned().collect()
+    }
+
+    pub(super) fn record_recent_block(
+        &mut self,
+        state: &ProtectedBlockState,
+        runtime_reason: Option<&str>,
+    ) {
+        let now = Instant::now();
+        let (name, exe) = match state.app.as_ref() {
+            Some(app) if app.reason == winutil::ProtectedReason::DrmService => {
+                (app.name.clone(), app.exe.clone())
+            }
+            Some(app) => (winutil::safe_app_label(&app.path, &app.exe), app.exe.clone()),
+            None => ("Unknown app".to_string(), String::new()),
+        };
+        let ignorable = !state.from_runtime
+            && state
+                .app
+                .as_ref()
+                .is_some_and(|a| a.reason == winutil::ProtectedReason::DisplayAffinity && !a.exe.is_empty());
+        let reason = winutil::describe_capture_block(
+            state.app.as_ref(),
+            state.from_runtime,
+            runtime_reason,
+        );
+
+        if let Some(front) = self.recent_blocks.front_mut() {
+            if front.exe.eq_ignore_ascii_case(&exe)
+                && front.name == name
+                && front.reason == reason
+            {
+                front.last_seen = now;
+                front.ignorable = ignorable;
+                return;
+            }
+        }
+        self.recent_blocks.retain(|b| {
+            !(b.exe.eq_ignore_ascii_case(&exe) && b.name == name && b.reason == reason)
+        });
+        self.recent_blocks.push_front(RecentCaptureBlock {
+            name,
+            exe,
+            reason,
+            ignorable,
+            last_seen: now,
+        });
+        self.recent_blocks.truncate(MAX_RECENT_BLOCKS);
+    }
+
+    pub fn ignore_blocked_app(&mut self, exe: &str, name: &str) {
+        self.mutate_settings(|s| s.ignore_block_app(exe, name));
+        let matches = self
+            .protected_block
+            .as_ref()
+            .and_then(|b| b.app.as_ref())
+            .is_some_and(|a| a.exe.eq_ignore_ascii_case(exe));
+        if matches {
+            self.protected_block = None;
+            self.block_alert = None;
+            self.video_recorder.clear_block();
+            self.tray_dirty = true;
+            self.check_game(false);
+        }
+    }
+
     fn protected_app_for_manual(&self, s: &Settings) -> Option<String> {
         if let Some(name) = self.protected_app_name() {
             return Some(name.to_string());
@@ -1007,7 +1136,8 @@ impl Controller {
         if self.protected_block.is_some() {
             return Some("An open app".to_string());
         }
-        winutil::find_protected_app(capture_monitor(s)).map(|a| a.name)
+        let ignored = s.ignored_block_exes();
+        winutil::find_protected_app(capture_monitor(s), &ignored).map(|a| a.name)
     }
 
     fn manual_shortcut(&mut self) {
@@ -1059,10 +1189,28 @@ impl Controller {
         {
             return;
         }
-        match super::video_recorder::manual::Session::begin(
+        let mut manual_settings = s.clone();
+        if desktop && manual_settings.uses_app_audio_capture() && manual_settings.capture_active_game_audio {
+            let fg = winutil::foreground_window();
+            if let Some((_, target)) = resolve_game_with_target(
+                &manual_settings,
+                fg.as_ref(),
+                || capture_monitor(&manual_settings),
+                winutil::open_windows,
+                &mut self.last_gate_reason,
+            ) {
+                manual_settings.select_game_target(Some(target));
+            }
+        }
+        match super::video_recorder::manual::Session::begin_with_live_settings(
             self.video_recorder.clone(),
             self.engine.recorder.clone(),
-            &s,
+            &manual_settings,
+            if desktop {
+                None
+            } else {
+                Some(Arc::clone(&self.settings_snapshot))
+            },
             if desktop {
                 String::new()
             } else {
@@ -1438,9 +1586,10 @@ impl Controller {
         if s.use_video_mode() {
             self.video_recorder.buffered_range(window).is_some()
         } else {
+            let mix = super::recorder::AudioMixConfig::from_settings(&s);
             self.engine
                 .recorder
-                .buffered_range_for(window, !s.exclude_mic_from_clips)
+                .buffered_range_with_mix(window, &mix)
                 .is_some()
         }
     }
@@ -1550,10 +1699,19 @@ impl Controller {
                 .get_or_insert_with(|| before.clone())
                 .clone();
             self.queue_accepted_forwards();
+            let audio_app_exes_changed = before.audio_apps.len() != after.audio_apps.len()
+                || before
+                    .audio_apps
+                    .iter()
+                    .zip(after.audio_apps.iter())
+                    .any(|(a, b)| !a.exe.eq_ignore_ascii_case(&b.exe));
             let audio_changed = (before.running && !after.running)
                 || before.listen_mic != after.listen_mic
                 || before.mic_device != after.mic_device
                 || before.outputs != after.outputs
+                || before.audio_capture_mode != after.audio_capture_mode
+                || before.capture_active_game_audio != after.capture_active_game_audio
+                || audio_app_exes_changed
                 || (!before.game_only && after.game_only);
             let video_changed = (before.running && !after.running)
                 || before.clip_mode != after.clip_mode
@@ -1616,10 +1774,19 @@ impl Controller {
         {
             self.check_game(true);
         }
+        let audio_app_exes_changed = before.audio_apps.len() != after.audio_apps.len()
+            || before
+                .audio_apps
+                .iter()
+                .zip(after.audio_apps.iter())
+                .any(|(a, b)| !a.exe.eq_ignore_ascii_case(&b.exe));
         if before.running != after.running
             || before.listen_mic != after.listen_mic
             || before.mic_device != after.mic_device
             || before.outputs != after.outputs
+            || before.audio_capture_mode != after.audio_capture_mode
+            || before.capture_active_game_audio != after.capture_active_game_audio
+            || audio_app_exes_changed
         {
             self.engine.sync();
         }
@@ -1635,6 +1802,7 @@ impl Controller {
             || before.long_buffer_on_drive != after.long_buffer_on_drive
             || before.video_capture_cursor != after.video_capture_cursor
             || before.audio_clip_length != after.audio_clip_length
+            || before.ignored_block_apps != after.ignored_block_apps
         {
             self.sync_video_recorder();
         }
@@ -1663,6 +1831,7 @@ impl Controller {
             || before.clip_mode != after.clip_mode
             || before.games != after.games
             || before.ignored_games != after.ignored_games
+            || before.ignored_block_apps != after.ignored_block_apps
             || before.auto_add_games != after.auto_add_games
         {
             self.check_game(true);

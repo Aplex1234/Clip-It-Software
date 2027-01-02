@@ -308,10 +308,11 @@ impl Controller {
         }
         let game = self.clip_app().unwrap_or_default();
         let time = Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
+        let video = Arc::clone(&self.video_recorder);
         match std::thread::Builder::new()
             .name("screenshot".into())
             .spawn(move || {
-                let saved = crate::core::screenshot::save(&settings)?;
+                let saved = crate::core::screenshot::save(&settings, Some(&video))?;
                 let entry = HistoryEntry {
                     time,
                     game,

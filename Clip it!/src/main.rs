@@ -166,12 +166,9 @@ fn preview() {
             .and_then(|v| serde_json::from_slice(&v).ok())
             .unwrap_or(true),
         check_updates: false,
-        new_look: std::env::args_os().any(|a| a == "--new-look"),
-        look_card: std::env::args_os().any(|a| a == "--look-card"),
         audio_clips_folder: dir.join("clips").display().to_string(),
         ..Default::default()
     };
-    ui::theme::set_fresh(settings.new_look);
     let ctrl = Arc::new(Mutex::new(Controller::new(settings)));
     let toast = ToastOverlay::start(ctrl.lock().toast_action_tx.clone());
     let bridge = AppBridge::new(ctrl, toast, TrayController::preview(), false);
@@ -310,7 +307,6 @@ fn main() {
     log::info!("{} {} (Rust) starting", version::APP_NAME, version::VERSION);
     let (settings, loaded_existing) = config::load();
     let first_run = !loaded_existing;
-    ui::theme::set_fresh(true);
     if version::ALLOW_RELEASE_UPDATES && version::is_packaged() {
         winutil::migrate_startup();
     }

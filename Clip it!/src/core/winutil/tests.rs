@@ -691,6 +691,7 @@ fn only_windows_fully_hidden_by_the_foreground_are_ignored() {
 
 #[test]
 fn classifies_display_affinity_and_ignores_benign_overlays() {
+    let none: &[String] = &[];
     // WDA_MONITOR blocks on the recorded display only.
     let secret_player = |monitor| {
         classify_protected_window(
@@ -703,6 +704,7 @@ fn classifies_display_affinity_and_ignores_benign_overlays() {
             600,
             monitor,
             Some(1),
+            none,
         )
     };
     assert!(secret_player(2).is_none());
@@ -721,6 +723,7 @@ fn classifies_display_affinity_and_ignores_benign_overlays() {
         650,
         1,
         Some(1),
+        none,
     )
     .is_some());
     assert!(classify_protected_window(
@@ -733,6 +736,7 @@ fn classifies_display_affinity_and_ignores_benign_overlays() {
         650,
         2,
         Some(1),
+        none,
     )
     .is_none());
 
@@ -747,6 +751,7 @@ fn classifies_display_affinity_and_ignores_benign_overlays() {
         1080,
         1,
         Some(1),
+        none,
     )
     .is_none());
     assert!(classify_protected_window(
@@ -759,6 +764,163 @@ fn classifies_display_affinity_and_ignores_benign_overlays() {
         200,
         1,
         Some(1),
+        none,
     )
     .is_none());
+
+    // Small, tool, or no-activate secondary windows with WDA_MONITOR do not pause recording.
+    assert!(classify_protected_window(
+        "valorant-win64-shipping.exe",
+        r"C:\Riot Games\VALORANT\live\ShooterGame\Binaries\Win64\VALORANT-Win64-Shipping.exe",
+        "",
+        WDA_MONITOR.0,
+        0,
+        100,
+        100,
+        1,
+        Some(1),
+        none,
+    )
+    .is_none());
+    assert!(classify_protected_window(
+        "valorant-win64-shipping.exe",
+        r"C:\Riot Games\VALORANT\live\ShooterGame\Binaries\Win64\VALORANT-Win64-Shipping.exe",
+        "Helper",
+        WDA_MONITOR.0,
+        WS_EX_TOOLWINDOW.0,
+        800,
+        600,
+        1,
+        Some(1),
+        none,
+    )
+    .is_none());
+    assert!(classify_protected_window(
+        "valorant-win64-shipping.exe",
+        r"C:\Riot Games\VALORANT\live\ShooterGame\Binaries\Win64\VALORANT-Win64-Shipping.exe",
+        "Overlay",
+        WDA_MONITOR.0,
+        WS_EX_NOACTIVATE.0,
+        800,
+        600,
+        1,
+        Some(1),
+        none,
+    )
+    .is_none());
+    // Fullscreen click-through overlay surfaces (WS_EX_TRANSPARENT) do not pause recording.
+    for affinity in [WDA_MONITOR.0, WDA_EXCLUDEFROMCAPTURE.0] {
+        assert!(classify_protected_window(
+            "valorant-win64-shipping.exe",
+            r"C:\Riot Games\VALORANT\live\ShooterGame\Binaries\Win64\VALORANT-Win64-Shipping.exe",
+            "Overlay",
+            affinity,
+            WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0,
+            1920,
+            1080,
+            1,
+            Some(1),
+            none,
+        )
+        .is_none());
+    }
+
+    // User-ignored apps skip DisplayAffinity checks, but DRM streaming services still block.
+    let ignored = vec![
+        "valorant-win64-shipping.exe".to_string(),
+        "chrome.exe".to_string(),
+    ];
+    assert!(classify_protected_window(
+        "valorant-win64-shipping.exe",
+        r"C:\Riot Games\VALORANT\live\ShooterGame\Binaries\Win64\VALORANT-Win64-Shipping.exe",
+        "VALORANT",
+        WDA_MONITOR.0,
+        0,
+        1920,
+        1080,
+        1,
+        Some(1),
+        &ignored,
+    )
+    .is_none());
+    assert!(classify_protected_window(
+        "valorant-win64-shipping.exe",
+        r"C:\Riot Games\VALORANT\live\ShooterGame\Binaries\Win64\VALORANT-Win64-Shipping.exe",
+        "VALORANT",
+        WDA_EXCLUDEFROMCAPTURE.0,
+        0,
+        1920,
+        1080,
+        1,
+        Some(1),
+        &ignored,
+    )
+    .is_none());
+    assert_eq!(
+        classify_protected_window(
+            "chrome.exe",
+            r"C:\Chrome\chrome.exe",
+            "Stranger Things - Netflix - Google Chrome",
+            WDA_NONE.0,
+            0,
+            1920,
+            1080,
+            1,
+            Some(1),
+            &ignored,
+        ),
+        Some(("Netflix".to_string(), ProtectedReason::DrmService))
+    );
+}
+
+#[test]
+fn process_snapshot_resolves_roots_prefers_audio_and_keeps_java_pid() {
+    let snap = ProcessSnapshot::from_entries(&[
+        (10, 4, "explorer.exe"),
+        // Multi-process Electron app (Discord): root 100 -> renderer 101 -> audio utility 102
+        (100, 10, "Discord.exe"),
+        (101, 100, "Discord.exe"),
+        (102, 101, "Discord.exe"),
+        // Two independent Chrome roots: 200 (silent) and 300 (child 301 playing audio)
+        (200, 10, "chrome.exe"),
+        (201, 200, "chrome.exe"),
+        (300, 10, "chrome.exe"),
+        (301, 300, "chrome.exe"),
+        // Minecraft Java spawned by another Java launcher
+        (400, 10, "javaw.exe"),
+        (500, 400, "javaw.exe"),
+        // Same exe spawned across an intermediate helper wrapper
+        (600, 10, "game.exe"),
+        (601, 600, "helper.exe"),
+        (602, 601, "game.exe"),
+        // Synthetic parent cycle must never hang
+        (900, 901, "loop.exe"),
+        (901, 900, "loop.exe"),
+    ]);
+
+    assert_eq!(snap.root_pids_for_exe("discord.exe", 9999), vec![100]);
+    assert_eq!(snap.root_pids_for_exe("game.exe", 9999), vec![600]);
+    assert!(snap.is_descendant_of(102, 100));
+    assert!(!snap.is_descendant_of(100, 102));
+
+    let audio: std::collections::HashSet<u32> = [301].into_iter().collect();
+    assert_eq!(
+        snap.select_capture_pid("chrome.exe", None, &audio, 9999),
+        Some(300)
+    );
+    assert_eq!(
+        snap.select_capture_pid("discord.exe", Some(102), &audio, 9999),
+        Some(100)
+    );
+    assert_eq!(
+        snap.select_capture_pid("game.exe", Some(602), &audio, 9999),
+        Some(600)
+    );
+    // Shared Java runtime keeps the exact window PID rather than climbing to a launcher JVM.
+    assert_eq!(
+        snap.select_capture_pid("javaw.exe", Some(500), &audio, 9999),
+        Some(500)
+    );
+    assert!(!snap.is_descendant_of(900, 10));
+    assert!(snap.root_pids_for_exe("loop.exe", 9999).is_empty());
 }

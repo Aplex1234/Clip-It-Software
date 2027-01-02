@@ -39,7 +39,7 @@ impl ClipItApp {
                 "Only new clips go to the Recycle Bin. Manual recordings, favorites, screenshots and edited copies stay."
             }),
             false,
-            !theme::fresh(),
+            false,
             |ui| self.cleanup_picker(ui, settings),
         );
     }
@@ -59,10 +59,11 @@ impl ClipItApp {
         let count = self.library_cache.visible.len();
         let header = ui.available_rect_before_wrap();
         ui.allocate_space(Vec2::new(ui.available_width(), header_height()));
-        ui.add_space(theme::look(14., 16.));
+        ui.add_space(14.);
 
         ui.scope(|ui| {
             let today = Local::now().date_naive();
+            self.library_search.subtitles_enabled = settings.subtitles_lab;
             let has_clips = count != 0;
             if !has_clips {
                 self.library_search = LibrarySearch::default();
@@ -213,18 +214,16 @@ impl ClipItApp {
             self.library_game_popup_open = popup_is_open;
 
             // A toolbar click can change the filters after the dropdown was drawn.
-            let filtered = Arc::clone(
-                &self
-                    .library_cache
-                    .results(
-                        history,
-                        &self.library_files.sizes,
-                        &mut self.library_search,
-                        today,
-                        &mut self.library_filters,
-                    )
-                    .rows,
-            );
+            let (filtered, subtitle_hits) = {
+                let res = self.library_cache.results(
+                    history,
+                    &self.library_files.sizes,
+                    &mut self.library_search,
+                    today,
+                    &mut self.library_filters,
+                );
+                (Arc::clone(&res.rows), Arc::clone(&res.subtitle_hits))
+            };
 
             if filtered.is_empty() && !self.deleting_many() {
                 self.selecting = false;
@@ -288,26 +287,26 @@ impl ClipItApp {
                 } else {
                     "Your clips and screenshots will appear here."
                 };
-                if theme::fresh() {
-                    onboarding::empty_state(
-                        ui,
-                        if has_clips {
-                            "No matches."
-                        } else {
-                            "No clips yet."
-                        },
-                        note,
-                        true,
-                    );
-                } else {
-                    egui::Frame::new()
-                        .inner_margin(egui::Margin::same(20))
-                        .show(ui, |ui| {
-                            ui.label(RichText::new(note).size(13.0).color(col_t3()));
-                        });
-                }
+                onboarding::empty_state(
+                    ui,
+                    if has_clips {
+                        "No matches."
+                    } else {
+                        "No clips yet."
+                    },
+                    note,
+                    true,
+                );
             } else {
-                self.library_grid(ui, history, &filtered, wav_cache, thumb_cache, settings);
+                self.library_grid(
+                    ui,
+                    history,
+                    &filtered,
+                    &subtitle_hits,
+                    wav_cache,
+                    thumb_cache,
+                    settings,
+                );
                 if !self.selected.is_empty() {
                     ui.add_space(72.);
                 }
@@ -320,6 +319,7 @@ impl ClipItApp {
         ui: &mut egui::Ui,
         history: &[HistoryEntry],
         clips: &[usize],
+        subtitle_hits: &HashMap<u64, crate::core::edit::SubtitleSearchHit>,
         wav_cache: &clips::WavEnvelopeCache,
         thumb_cache: &clips::VideoThumbnailCache,
         settings: &Settings,
@@ -386,6 +386,7 @@ impl ClipItApp {
                                                         settings.cleanup_earliest,
                                                     )
                                                     .map(|due| due - Local::now().timestamp()),
+                                                subtitle_hits.get(&entry.runtime_id),
                                             );
 
                                             let meta = format!(

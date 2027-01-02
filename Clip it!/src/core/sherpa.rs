@@ -419,96 +419,105 @@ struct SherpaOnnxOfflineRecognizerConfig {
 // Dynamic library table
 // ============================================================================
 
-struct SherpaApi {
-    _ort_lib: Option<Library>,
-    _lib: Library,
+macro_rules! sherpa_api {
+    ($($field:ident : $sym:literal => $ty:ty;)*) => {
+        struct SherpaApi {
+            _ort_lib: Option<Library>,
+            _lib: Library,
+            $($field: $ty,)*
+        }
 
+        unsafe fn bind_symbols(ort_lib: Option<Library>, lib: Library) -> Result<SherpaApi> {
+            $(
+                let $field: $ty = *lib
+                    .get::<$ty>($sym)
+                    .with_context(|| format!("missing symbol {}", String::from_utf8_lossy($sym)))?;
+            )*
+            Ok(SherpaApi {
+                _ort_lib: ort_lib,
+                _lib: lib,
+                $($field,)*
+            })
+        }
+    };
+}
+
+sherpa_api! {
     // Audio tagging
-    create_audio_tagging:
-        unsafe extern "C" fn(*const SherpaOnnxAudioTaggingConfig) -> *const SherpaOnnxAudioTagging,
-    destroy_audio_tagging: unsafe extern "C" fn(*const SherpaOnnxAudioTagging),
-    audio_tagging_create_stream:
-        unsafe extern "C" fn(*const SherpaOnnxAudioTagging) -> *const SherpaOnnxOfflineStream,
-    accept_waveform_offline:
-        unsafe extern "C" fn(*const SherpaOnnxOfflineStream, i32, *const c_float, i32),
-    destroy_offline_stream: unsafe extern "C" fn(*const SherpaOnnxOfflineStream),
-    audio_tagging_compute: unsafe extern "C" fn(
-        *const SherpaOnnxAudioTagging,
-        *const SherpaOnnxOfflineStream,
-        i32,
-    ) -> *const *const SherpaOnnxAudioEvent,
-    audio_tagging_free_results: unsafe extern "C" fn(*const *const SherpaOnnxAudioEvent),
+    create_audio_tagging: b"SherpaOnnxCreateAudioTagging\0" =>
+        unsafe extern "C" fn(*const SherpaOnnxAudioTaggingConfig) -> *const SherpaOnnxAudioTagging;
+    destroy_audio_tagging: b"SherpaOnnxDestroyAudioTagging\0" =>
+        unsafe extern "C" fn(*const SherpaOnnxAudioTagging);
+    audio_tagging_create_stream: b"SherpaOnnxAudioTaggingCreateOfflineStream\0" =>
+        unsafe extern "C" fn(*const SherpaOnnxAudioTagging) -> *const SherpaOnnxOfflineStream;
+    accept_waveform_offline: b"SherpaOnnxAcceptWaveformOffline\0" =>
+        unsafe extern "C" fn(*const SherpaOnnxOfflineStream, i32, *const c_float, i32);
+    destroy_offline_stream: b"SherpaOnnxDestroyOfflineStream\0" =>
+        unsafe extern "C" fn(*const SherpaOnnxOfflineStream);
+    audio_tagging_compute: b"SherpaOnnxAudioTaggingCompute\0" =>
+        unsafe extern "C" fn(*const SherpaOnnxAudioTagging, *const SherpaOnnxOfflineStream, i32) -> *const *const SherpaOnnxAudioEvent;
+    audio_tagging_free_results: b"SherpaOnnxAudioTaggingFreeResults\0" =>
+        unsafe extern "C" fn(*const *const SherpaOnnxAudioEvent);
 
     // Keyword spotting
-    create_kws: unsafe extern "C" fn(
-        *const SherpaOnnxKeywordSpotterConfig,
-    ) -> *const SherpaOnnxKeywordSpotter,
-    destroy_kws: unsafe extern "C" fn(*const SherpaOnnxKeywordSpotter),
-    create_kws_stream_with_keywords: unsafe extern "C" fn(
-        *const SherpaOnnxKeywordSpotter,
-        *const c_char,
-    ) -> *const SherpaOnnxOnlineStream,
-    destroy_online_stream: unsafe extern "C" fn(*const SherpaOnnxOnlineStream),
-    online_stream_accept_waveform:
-        unsafe extern "C" fn(*const SherpaOnnxOnlineStream, i32, *const c_float, i32),
-    is_kws_stream_ready:
-        unsafe extern "C" fn(*const SherpaOnnxKeywordSpotter, *const SherpaOnnxOnlineStream) -> i32,
-    decode_kws_stream:
-        unsafe extern "C" fn(*const SherpaOnnxKeywordSpotter, *const SherpaOnnxOnlineStream),
-    reset_kws_stream:
-        unsafe extern "C" fn(*const SherpaOnnxKeywordSpotter, *const SherpaOnnxOnlineStream),
-    get_kws_result: unsafe extern "C" fn(
-        *const SherpaOnnxKeywordSpotter,
-        *const SherpaOnnxOnlineStream,
-    ) -> *const SherpaOnnxKeywordResult,
-    destroy_kws_result: unsafe extern "C" fn(*const SherpaOnnxKeywordResult),
+    create_kws: b"SherpaOnnxCreateKeywordSpotter\0" =>
+        unsafe extern "C" fn(*const SherpaOnnxKeywordSpotterConfig) -> *const SherpaOnnxKeywordSpotter;
+    destroy_kws: b"SherpaOnnxDestroyKeywordSpotter\0" =>
+        unsafe extern "C" fn(*const SherpaOnnxKeywordSpotter);
+    create_kws_stream_with_keywords: b"SherpaOnnxCreateKeywordStreamWithKeywords\0" =>
+        unsafe extern "C" fn(*const SherpaOnnxKeywordSpotter, *const c_char) -> *const SherpaOnnxOnlineStream;
+    destroy_online_stream: b"SherpaOnnxDestroyOnlineStream\0" =>
+        unsafe extern "C" fn(*const SherpaOnnxOnlineStream);
+    online_stream_accept_waveform: b"SherpaOnnxOnlineStreamAcceptWaveform\0" =>
+        unsafe extern "C" fn(*const SherpaOnnxOnlineStream, i32, *const c_float, i32);
+    is_kws_stream_ready: b"SherpaOnnxIsKeywordStreamReady\0" =>
+        unsafe extern "C" fn(*const SherpaOnnxKeywordSpotter, *const SherpaOnnxOnlineStream) -> i32;
+    decode_kws_stream: b"SherpaOnnxDecodeKeywordStream\0" =>
+        unsafe extern "C" fn(*const SherpaOnnxKeywordSpotter, *const SherpaOnnxOnlineStream);
+    reset_kws_stream: b"SherpaOnnxResetKeywordStream\0" =>
+        unsafe extern "C" fn(*const SherpaOnnxKeywordSpotter, *const SherpaOnnxOnlineStream);
+    get_kws_result: b"SherpaOnnxGetKeywordResult\0" =>
+        unsafe extern "C" fn(*const SherpaOnnxKeywordSpotter, *const SherpaOnnxOnlineStream) -> *const SherpaOnnxKeywordResult;
+    destroy_kws_result: b"SherpaOnnxDestroyKeywordResult\0" =>
+        unsafe extern "C" fn(*const SherpaOnnxKeywordResult);
 
     // Online streaming ASR recognizer
-    create_online_recognizer: unsafe extern "C" fn(
-        *const SherpaOnnxOnlineRecognizerConfig,
-    ) -> *const SherpaOnnxOnlineRecognizer,
-    destroy_online_recognizer: unsafe extern "C" fn(*const SherpaOnnxOnlineRecognizer),
-    create_online_stream:
-        unsafe extern "C" fn(*const SherpaOnnxOnlineRecognizer) -> *const SherpaOnnxOnlineStream,
-    create_online_stream_with_hotwords: unsafe extern "C" fn(
-        *const SherpaOnnxOnlineRecognizer,
-        *const c_char,
-    ) -> *const SherpaOnnxOnlineStream,
-    is_online_stream_ready: unsafe extern "C" fn(
-        *const SherpaOnnxOnlineRecognizer,
-        *const SherpaOnnxOnlineStream,
-    ) -> i32,
-    decode_online_stream:
-        unsafe extern "C" fn(*const SherpaOnnxOnlineRecognizer, *const SherpaOnnxOnlineStream),
-    get_online_stream_result: unsafe extern "C" fn(
-        *const SherpaOnnxOnlineRecognizer,
-        *const SherpaOnnxOnlineStream,
-    ) -> *const SherpaOnnxOnlineRecognizerResult,
-    destroy_online_recognizer_result: unsafe extern "C" fn(*const SherpaOnnxOnlineRecognizerResult),
-    reset_online_stream:
-        unsafe extern "C" fn(*const SherpaOnnxOnlineRecognizer, *const SherpaOnnxOnlineStream),
-    is_online_stream_endpoint: unsafe extern "C" fn(
-        *const SherpaOnnxOnlineRecognizer,
-        *const SherpaOnnxOnlineStream,
-    ) -> i32,
+    create_online_recognizer: b"SherpaOnnxCreateOnlineRecognizer\0" =>
+        unsafe extern "C" fn(*const SherpaOnnxOnlineRecognizerConfig) -> *const SherpaOnnxOnlineRecognizer;
+    destroy_online_recognizer: b"SherpaOnnxDestroyOnlineRecognizer\0" =>
+        unsafe extern "C" fn(*const SherpaOnnxOnlineRecognizer);
+    create_online_stream: b"SherpaOnnxCreateOnlineStream\0" =>
+        unsafe extern "C" fn(*const SherpaOnnxOnlineRecognizer) -> *const SherpaOnnxOnlineStream;
+    create_online_stream_with_hotwords: b"SherpaOnnxCreateOnlineStreamWithHotwords\0" =>
+        unsafe extern "C" fn(*const SherpaOnnxOnlineRecognizer, *const c_char) -> *const SherpaOnnxOnlineStream;
+    is_online_stream_ready: b"SherpaOnnxIsOnlineStreamReady\0" =>
+        unsafe extern "C" fn(*const SherpaOnnxOnlineRecognizer, *const SherpaOnnxOnlineStream) -> i32;
+    decode_online_stream: b"SherpaOnnxDecodeOnlineStream\0" =>
+        unsafe extern "C" fn(*const SherpaOnnxOnlineRecognizer, *const SherpaOnnxOnlineStream);
+    get_online_stream_result: b"SherpaOnnxGetOnlineStreamResult\0" =>
+        unsafe extern "C" fn(*const SherpaOnnxOnlineRecognizer, *const SherpaOnnxOnlineStream) -> *const SherpaOnnxOnlineRecognizerResult;
+    destroy_online_recognizer_result: b"SherpaOnnxDestroyOnlineRecognizerResult\0" =>
+        unsafe extern "C" fn(*const SherpaOnnxOnlineRecognizerResult);
+    reset_online_stream: b"SherpaOnnxOnlineStreamReset\0" =>
+        unsafe extern "C" fn(*const SherpaOnnxOnlineRecognizer, *const SherpaOnnxOnlineStream);
+    is_online_stream_endpoint: b"SherpaOnnxOnlineStreamIsEndpoint\0" =>
+        unsafe extern "C" fn(*const SherpaOnnxOnlineRecognizer, *const SherpaOnnxOnlineStream) -> i32;
 
     // Offline ASR recognizer (used for on-demand clip subtitles)
-    create_offline_recognizer: unsafe extern "C" fn(
-        *const SherpaOnnxOfflineRecognizerConfig,
-    ) -> *const SherpaOnnxOfflineRecognizer,
-    destroy_offline_recognizer: unsafe extern "C" fn(*const SherpaOnnxOfflineRecognizer),
-    create_offline_stream:
-        unsafe extern "C" fn(*const SherpaOnnxOfflineRecognizer) -> *const SherpaOnnxOfflineStream,
-    decode_offline_stream:
-        unsafe extern "C" fn(*const SherpaOnnxOfflineRecognizer, *const SherpaOnnxOfflineStream),
-    decode_multiple_offline_streams: unsafe extern "C" fn(
-        *const SherpaOnnxOfflineRecognizer,
-        *const *const SherpaOnnxOfflineStream,
-        i32,
-    ),
-    get_offline_stream_result_json:
-        unsafe extern "C" fn(*const SherpaOnnxOfflineStream) -> *const c_char,
-    destroy_offline_stream_result_json: unsafe extern "C" fn(*const c_char),
+    create_offline_recognizer: b"SherpaOnnxCreateOfflineRecognizer\0" =>
+        unsafe extern "C" fn(*const SherpaOnnxOfflineRecognizerConfig) -> *const SherpaOnnxOfflineRecognizer;
+    destroy_offline_recognizer: b"SherpaOnnxDestroyOfflineRecognizer\0" =>
+        unsafe extern "C" fn(*const SherpaOnnxOfflineRecognizer);
+    create_offline_stream: b"SherpaOnnxCreateOfflineStream\0" =>
+        unsafe extern "C" fn(*const SherpaOnnxOfflineRecognizer) -> *const SherpaOnnxOfflineStream;
+    decode_offline_stream: b"SherpaOnnxDecodeOfflineStream\0" =>
+        unsafe extern "C" fn(*const SherpaOnnxOfflineRecognizer, *const SherpaOnnxOfflineStream);
+    decode_multiple_offline_streams: b"SherpaOnnxDecodeMultipleOfflineStreams\0" =>
+        unsafe extern "C" fn(*const SherpaOnnxOfflineRecognizer, *const *const SherpaOnnxOfflineStream, i32);
+    get_offline_stream_result_json: b"SherpaOnnxGetOfflineStreamResultAsJson\0" =>
+        unsafe extern "C" fn(*const SherpaOnnxOfflineStream) -> *const c_char;
+    destroy_offline_stream_result_json: b"SherpaOnnxDestroyOfflineStreamResultJson\0" =>
+        unsafe extern "C" fn(*const c_char);
 }
 
 // Function pointers in the loaded DLL are process-global and thread-safe to share.
@@ -566,227 +575,6 @@ fn load_api() -> Result<&'static SherpaApi> {
         Ok(api) => Ok(api),
         Err(msg) => Err(anyhow!("{}", msg)),
     }
-}
-
-unsafe fn bind_symbols(ort_lib: Option<Library>, lib: Library) -> Result<SherpaApi> {
-    macro_rules! sym {
-        ($name:literal, $ty:ty) => {{
-            let s: libloading::Symbol<$ty> = lib
-                .get($name)
-                .with_context(|| format!("missing symbol {}", String::from_utf8_lossy($name)))?;
-            *s
-        }};
-    }
-    let create_audio_tagging = sym!(
-        b"SherpaOnnxCreateAudioTagging\0",
-        unsafe extern "C" fn(*const SherpaOnnxAudioTaggingConfig) -> *const SherpaOnnxAudioTagging
-    );
-    let destroy_audio_tagging = sym!(
-        b"SherpaOnnxDestroyAudioTagging\0",
-        unsafe extern "C" fn(*const SherpaOnnxAudioTagging)
-    );
-    let audio_tagging_create_stream = sym!(
-        b"SherpaOnnxAudioTaggingCreateOfflineStream\0",
-        unsafe extern "C" fn(*const SherpaOnnxAudioTagging) -> *const SherpaOnnxOfflineStream
-    );
-    let accept_waveform_offline = sym!(
-        b"SherpaOnnxAcceptWaveformOffline\0",
-        unsafe extern "C" fn(*const SherpaOnnxOfflineStream, i32, *const c_float, i32)
-    );
-    let destroy_offline_stream = sym!(
-        b"SherpaOnnxDestroyOfflineStream\0",
-        unsafe extern "C" fn(*const SherpaOnnxOfflineStream)
-    );
-    let audio_tagging_compute = sym!(
-        b"SherpaOnnxAudioTaggingCompute\0",
-        unsafe extern "C" fn(
-            *const SherpaOnnxAudioTagging,
-            *const SherpaOnnxOfflineStream,
-            i32,
-        ) -> *const *const SherpaOnnxAudioEvent
-    );
-    let audio_tagging_free_results = sym!(
-        b"SherpaOnnxAudioTaggingFreeResults\0",
-        unsafe extern "C" fn(*const *const SherpaOnnxAudioEvent)
-    );
-
-    let create_kws = sym!(
-        b"SherpaOnnxCreateKeywordSpotter\0",
-        unsafe extern "C" fn(
-            *const SherpaOnnxKeywordSpotterConfig,
-        ) -> *const SherpaOnnxKeywordSpotter
-    );
-    let destroy_kws = sym!(
-        b"SherpaOnnxDestroyKeywordSpotter\0",
-        unsafe extern "C" fn(*const SherpaOnnxKeywordSpotter)
-    );
-    let create_kws_stream_with_keywords = sym!(
-        b"SherpaOnnxCreateKeywordStreamWithKeywords\0",
-        unsafe extern "C" fn(
-            *const SherpaOnnxKeywordSpotter,
-            *const c_char,
-        ) -> *const SherpaOnnxOnlineStream
-    );
-    let destroy_online_stream = sym!(
-        b"SherpaOnnxDestroyOnlineStream\0",
-        unsafe extern "C" fn(*const SherpaOnnxOnlineStream)
-    );
-    let online_stream_accept_waveform = sym!(
-        b"SherpaOnnxOnlineStreamAcceptWaveform\0",
-        unsafe extern "C" fn(*const SherpaOnnxOnlineStream, i32, *const c_float, i32)
-    );
-    let is_kws_stream_ready = sym!(
-        b"SherpaOnnxIsKeywordStreamReady\0",
-        unsafe extern "C" fn(*const SherpaOnnxKeywordSpotter, *const SherpaOnnxOnlineStream) -> i32
-    );
-    let decode_kws_stream = sym!(
-        b"SherpaOnnxDecodeKeywordStream\0",
-        unsafe extern "C" fn(*const SherpaOnnxKeywordSpotter, *const SherpaOnnxOnlineStream)
-    );
-    let reset_kws_stream = sym!(
-        b"SherpaOnnxResetKeywordStream\0",
-        unsafe extern "C" fn(*const SherpaOnnxKeywordSpotter, *const SherpaOnnxOnlineStream)
-    );
-    let get_kws_result = sym!(
-        b"SherpaOnnxGetKeywordResult\0",
-        unsafe extern "C" fn(
-            *const SherpaOnnxKeywordSpotter,
-            *const SherpaOnnxOnlineStream,
-        ) -> *const SherpaOnnxKeywordResult
-    );
-    let destroy_kws_result = sym!(
-        b"SherpaOnnxDestroyKeywordResult\0",
-        unsafe extern "C" fn(*const SherpaOnnxKeywordResult)
-    );
-
-    let create_online_recognizer = sym!(
-        b"SherpaOnnxCreateOnlineRecognizer\0",
-        unsafe extern "C" fn(
-            *const SherpaOnnxOnlineRecognizerConfig,
-        ) -> *const SherpaOnnxOnlineRecognizer
-    );
-    let destroy_online_recognizer = sym!(
-        b"SherpaOnnxDestroyOnlineRecognizer\0",
-        unsafe extern "C" fn(*const SherpaOnnxOnlineRecognizer)
-    );
-    let create_online_stream = sym!(
-        b"SherpaOnnxCreateOnlineStream\0",
-        unsafe extern "C" fn(*const SherpaOnnxOnlineRecognizer) -> *const SherpaOnnxOnlineStream
-    );
-    let create_online_stream_with_hotwords = sym!(
-        b"SherpaOnnxCreateOnlineStreamWithHotwords\0",
-        unsafe extern "C" fn(
-            *const SherpaOnnxOnlineRecognizer,
-            *const c_char,
-        ) -> *const SherpaOnnxOnlineStream
-    );
-    let is_online_stream_ready = sym!(
-        b"SherpaOnnxIsOnlineStreamReady\0",
-        unsafe extern "C" fn(
-            *const SherpaOnnxOnlineRecognizer,
-            *const SherpaOnnxOnlineStream,
-        ) -> i32
-    );
-    let decode_online_stream = sym!(
-        b"SherpaOnnxDecodeOnlineStream\0",
-        unsafe extern "C" fn(*const SherpaOnnxOnlineRecognizer, *const SherpaOnnxOnlineStream)
-    );
-    let get_online_stream_result = sym!(
-        b"SherpaOnnxGetOnlineStreamResult\0",
-        unsafe extern "C" fn(
-            *const SherpaOnnxOnlineRecognizer,
-            *const SherpaOnnxOnlineStream,
-        ) -> *const SherpaOnnxOnlineRecognizerResult
-    );
-    let destroy_online_recognizer_result = sym!(
-        b"SherpaOnnxDestroyOnlineRecognizerResult\0",
-        unsafe extern "C" fn(*const SherpaOnnxOnlineRecognizerResult)
-    );
-    let reset_online_stream = sym!(
-        b"SherpaOnnxOnlineStreamReset\0",
-        unsafe extern "C" fn(*const SherpaOnnxOnlineRecognizer, *const SherpaOnnxOnlineStream)
-    );
-    let is_online_stream_endpoint = sym!(
-        b"SherpaOnnxOnlineStreamIsEndpoint\0",
-        unsafe extern "C" fn(
-            *const SherpaOnnxOnlineRecognizer,
-            *const SherpaOnnxOnlineStream,
-        ) -> i32
-    );
-
-    let create_offline_recognizer = sym!(
-        b"SherpaOnnxCreateOfflineRecognizer\0",
-        unsafe extern "C" fn(
-            *const SherpaOnnxOfflineRecognizerConfig,
-        ) -> *const SherpaOnnxOfflineRecognizer
-    );
-    let destroy_offline_recognizer = sym!(
-        b"SherpaOnnxDestroyOfflineRecognizer\0",
-        unsafe extern "C" fn(*const SherpaOnnxOfflineRecognizer)
-    );
-    let create_offline_stream = sym!(
-        b"SherpaOnnxCreateOfflineStream\0",
-        unsafe extern "C" fn(*const SherpaOnnxOfflineRecognizer) -> *const SherpaOnnxOfflineStream
-    );
-    let decode_offline_stream = sym!(
-        b"SherpaOnnxDecodeOfflineStream\0",
-        unsafe extern "C" fn(*const SherpaOnnxOfflineRecognizer, *const SherpaOnnxOfflineStream)
-    );
-    let decode_multiple_offline_streams = sym!(
-        b"SherpaOnnxDecodeMultipleOfflineStreams\0",
-        unsafe extern "C" fn(
-            *const SherpaOnnxOfflineRecognizer,
-            *const *const SherpaOnnxOfflineStream,
-            i32,
-        )
-    );
-    let get_offline_stream_result_json = sym!(
-        b"SherpaOnnxGetOfflineStreamResultAsJson\0",
-        unsafe extern "C" fn(*const SherpaOnnxOfflineStream) -> *const c_char
-    );
-    let destroy_offline_stream_result_json = sym!(
-        b"SherpaOnnxDestroyOfflineStreamResultJson\0",
-        unsafe extern "C" fn(*const c_char)
-    );
-
-    Ok(SherpaApi {
-        _ort_lib: ort_lib,
-        _lib: lib,
-        create_audio_tagging,
-        destroy_audio_tagging,
-        audio_tagging_create_stream,
-        accept_waveform_offline,
-        destroy_offline_stream,
-        audio_tagging_compute,
-        audio_tagging_free_results,
-        create_kws,
-        destroy_kws,
-        create_kws_stream_with_keywords,
-        destroy_online_stream,
-        online_stream_accept_waveform,
-        is_kws_stream_ready,
-        decode_kws_stream,
-        reset_kws_stream,
-        get_kws_result,
-        destroy_kws_result,
-        create_online_recognizer,
-        destroy_online_recognizer,
-        create_online_stream,
-        create_online_stream_with_hotwords,
-        is_online_stream_ready,
-        decode_online_stream,
-        get_online_stream_result,
-        destroy_online_recognizer_result,
-        reset_online_stream,
-        is_online_stream_endpoint,
-        create_offline_recognizer,
-        destroy_offline_recognizer,
-        create_offline_stream,
-        decode_offline_stream,
-        decode_multiple_offline_streams,
-        get_offline_stream_result_json,
-        destroy_offline_stream_result_json,
-    })
 }
 
 fn path_to_cstring(p: &Path) -> Result<CString> {
@@ -1343,6 +1131,47 @@ impl OfflineRecognizer {
         if ptr.is_null() {
             return Err(anyhow!(
                 "SherpaOnnxCreateOfflineRecognizer returned NULL for encoder {}",
+                encoder.display()
+            ));
+        }
+        Ok(Self { api, ptr })
+    }
+
+    pub fn new_cohere_transcribe(
+        tokens: &Path,
+        encoder: &Path,
+        decoder: &Path,
+        language: &str,
+        use_punct: bool,
+        use_itn: bool,
+        num_threads: i32,
+    ) -> Result<Self> {
+        let api = load_api()?;
+        let tokens_c = path_to_cstring(tokens)?;
+        let enc_c = path_to_cstring(encoder)?;
+        let dec_c = path_to_cstring(decoder)?;
+        let lang_c = CString::new(language).unwrap_or_else(|_| CString::new("en").unwrap());
+        let provider_c = CString::new("cpu").unwrap();
+        let decoding_c = CString::new("greedy_search").unwrap();
+
+        let mut cfg: SherpaOnnxOfflineRecognizerConfig = unsafe { std::mem::zeroed() };
+        cfg.feat_config.sample_rate = 16_000;
+        cfg.feat_config.feature_dim = 128;
+        cfg.model_config.cohere_transcribe.encoder = enc_c.as_ptr();
+        cfg.model_config.cohere_transcribe.decoder = dec_c.as_ptr();
+        cfg.model_config.cohere_transcribe.language = lang_c.as_ptr();
+        cfg.model_config.cohere_transcribe.use_punct = i32::from(use_punct);
+        cfg.model_config.cohere_transcribe.use_itn = i32::from(use_itn);
+        cfg.model_config.tokens = tokens_c.as_ptr();
+        cfg.model_config.num_threads = num_threads.max(1);
+        cfg.model_config.debug = 0;
+        cfg.model_config.provider = provider_c.as_ptr();
+        cfg.decoding_method = decoding_c.as_ptr();
+
+        let ptr = unsafe { (api.create_offline_recognizer)(&cfg) };
+        if ptr.is_null() {
+            return Err(anyhow!(
+                "SherpaOnnxCreateOfflineRecognizer returned NULL for Cohere encoder {}",
                 encoder.display()
             ));
         }

@@ -77,6 +77,7 @@ impl Drop for Desktop {
 
 pub(crate) struct Session {
     pub desktop: bool,
+    pub(crate) desktop_engine: Option<Arc<crate::core::engine::Engine>>,
     pub video: Arc<VideoRecorder>,
     pub clock: Instant,
     pub game: String,
@@ -87,6 +88,12 @@ pub(crate) struct Session {
 }
 
 impl Session {
+    pub fn update_active_game_target(&self, target: Option<config::ActiveGameAudio>) {
+        if let Some(engine) = &self.desktop_engine {
+            engine.update_active_game_target(target);
+        }
+    }
+
     /// Relay only frames captured after game detection. The desktop recorder
     /// owns the encoder, while ordinary highlights retain a separate timeline.
     pub fn share_game_video(&self, target: &VideoRecorder, enabled: bool, keep: f64) {
@@ -112,10 +119,22 @@ impl Session {
         });
     }
 
+    #[cfg(test)]
     pub fn begin(
         video: Arc<VideoRecorder>,
         audio: Arc<AudioRecorder>,
         settings: &Settings,
+        game: String,
+        desktop: bool,
+    ) -> Result<Self> {
+        Self::begin_with_live_settings(video, audio, settings, None, game, desktop)
+    }
+
+    pub fn begin_with_live_settings(
+        video: Arc<VideoRecorder>,
+        audio: Arc<AudioRecorder>,
+        settings: &Settings,
+        live_settings: Option<Arc<parking_lot::RwLock<Arc<Settings>>>>,
         game: String,
         desktop: bool,
     ) -> Result<Self> {
@@ -128,6 +147,7 @@ impl Session {
         } else {
             None
         };
+        let desktop_engine = owned.as_ref().map(|d| Arc::clone(&d.engine));
         let (video, audio) = match &owned {
             Some(d) => (d.video.clone(), d.engine.recorder.clone()),
             None => (video, audio),
@@ -151,6 +171,9 @@ impl Session {
         );
         let start = Arc::new(Mutex::new(None));
         let stop = Arc::new(Mutex::new(None));
+        let initial_mix = recorder::AudioMixConfig::from_settings(settings);
+        let mic = settings.listen_mic && initial_mix.include_mic;
+        let sound = (settings.has_pc_audio_sources() && initial_mix.pc_gain > 0.0) || mic;
         let mut feed = Feed {
             video: video.clone(),
             audio,
@@ -159,11 +182,11 @@ impl Session {
             seq,
             start: start.clone(),
             stop: stop.clone(),
-            mic: settings.listen_mic && !settings.exclude_mic_from_clips,
-            sound: settings.outputs.as_ref().is_some_and(|o| !o.is_empty())
-                || (settings.listen_mic && !settings.exclude_mic_from_clips),
+            fallback_mix: initial_mix,
+            live_settings,
+            sound,
         };
-        feed.audio.manual_mic.store(feed.mic, Ordering::Release);
+        feed.audio.manual_mic.store(mic, Ordering::Release);
         feed.protect_from(requested);
         let worker = std::thread::Builder::new()
             .name("manual-mp4".into())
@@ -204,6 +227,7 @@ impl Session {
             })?;
         Ok(Self {
             desktop,
+            desktop_engine,
             video,
             clock,
             game,
@@ -223,7 +247,8 @@ struct Feed {
     seq: u64,
     start: Arc<Mutex<Option<f64>>>,
     stop: Arc<Mutex<Option<f64>>>,
-    mic: bool,
+    fallback_mix: recorder::AudioMixConfig,
+    live_settings: Option<Arc<parking_lot::RwLock<Arc<Settings>>>>,
     sound: bool,
 }
 
@@ -354,11 +379,17 @@ impl Feed {
                 written_end = end - writer.origin;
                 if self.sound {
                     let target = (written_end * SR as f64).round() as u64;
+                    let live_mix = self.live_settings.as_ref().map(|ls| {
+                        let snap = ls.read();
+                        recorder::AudioMixConfig::from_settings(&snap)
+                    });
+                    let mix = live_mix.as_ref().unwrap_or(&self.fallback_mix);
                     while writer.audio_frames < target {
                         let count = (target - writer.audio_frames).min(4800) as usize;
                         let start = writer.origin + writer.audio_frames as f64 / SR as f64;
-                        writer
-                            .write_audio(&self.audio.mix_recording_block(start, count, self.mic))?;
+                        writer.write_audio(
+                            &self.audio.mix_recording_block_with_mix(start, count, mix),
+                        )?;
                     }
                 }
                 self.protect_from(end);

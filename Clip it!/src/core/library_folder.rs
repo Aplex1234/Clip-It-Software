@@ -624,32 +624,4 @@ mod tests {
         fs::rename(sub.join("old.wav"), sub.join("new.wav")).unwrap();
         assert_eq!(watch.changed(), Some(true));
     }
-
-    #[test]
-    #[ignore = "local performance measurement"]
-    fn folder_benchmark() {
-        let dir = tempdir().unwrap();
-        for i in 0..1000 {
-            fs::write(dir.path().join(format!("clip-{i}.wav")), b"audio").unwrap();
-        }
-        let start = Instant::now();
-        let entries = reconcile(dir.path(), &[]).unwrap();
-        let first = start.elapsed();
-        assert_eq!(entries.len(), 1000);
-        let start = Instant::now();
-        assert!(reconcile(dir.path(), &entries).is_none());
-        let unchanged = start.elapsed();
-        fs::rename(
-            dir.path().join("clip-42.wav"),
-            dir.path().join("renamed.wav"),
-        )
-        .unwrap();
-        let start = Instant::now();
-        let new = reconcile(dir.path(), &entries).unwrap();
-        println!(
-            "1000 files: first {first:?}, unchanged {unchanged:?}, one rename {:?}",
-            start.elapsed()
-        );
-        assert_eq!(new.len(), 1000);
-    }
 }

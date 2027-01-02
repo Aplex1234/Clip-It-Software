@@ -224,6 +224,114 @@ pub fn reveal(path: &str) {
         .spawn();
 }
 
+#[windows::core::implement(windows::Win32::System::Ole::IDropSource)]
+struct FileDropSource;
+
+impl windows::Win32::System::Ole::IDropSource_Impl for FileDropSource_Impl {
+    fn QueryContinueDrag(
+        &self,
+        fescapepressed: windows::core::BOOL,
+        grfkeystate: windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS,
+    ) -> windows::core::HRESULT {
+        use windows::Win32::Foundation::{DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, S_OK};
+        use windows::Win32::System::SystemServices::MK_LBUTTON;
+        if fescapepressed.as_bool() {
+            DRAGDROP_S_CANCEL
+        } else if (grfkeystate & MK_LBUTTON).0 == 0 {
+            DRAGDROP_S_DROP
+        } else {
+            S_OK
+        }
+    }
+
+    fn GiveFeedback(
+        &self,
+        _dweffect: windows::Win32::System::Ole::DROPEFFECT,
+    ) -> windows::core::HRESULT {
+        windows::Win32::Foundation::DRAGDROP_S_USEDEFAULTCURSORS
+    }
+}
+
+static OUTGOING_FILE_DRAG: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// True while Clip it! itself is running an outgoing native file drag-and-drop.
+pub fn is_outgoing_drag() -> bool {
+    OUTGOING_FILE_DRAG.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// Start a native Windows Explorer drag-and-drop operation for `path` (e.g. into Discord or a folder).
+pub fn drag_file_out(path: &Path) -> bool {
+    use std::sync::atomic::Ordering;
+    use windows::core::HSTRING;
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::System::Com::IDataObject;
+    use windows::Win32::System::Ole::{
+        DoDragDrop, IDropSource, OleInitialize, OleUninitialize, DROPEFFECT, DROPEFFECT_COPY,
+    };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+    use windows::Win32::UI::Shell::{BHID_DataObject, IShellItem, SHCreateItemFromParsingName};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowThreadProcessId, PostMessageW, WM_LBUTTONUP,
+    };
+
+    let Ok(abs) = std::path::absolute(path) else {
+        return false;
+    };
+    if !abs.is_file() {
+        return false;
+    }
+    // `SHCreateItemFromParsingName` rejects `\\?\` extended-length prefixes on standard paths.
+    let raw = abs.to_string_lossy();
+    let parse_str = raw
+        .strip_prefix(r"\\?\")
+        .filter(|s| s.len() < 260)
+        .unwrap_or(&raw);
+
+    struct DragGuard;
+    impl Drop for DragGuard {
+        fn drop(&mut self) {
+            OUTGOING_FILE_DRAG.store(false, Ordering::Release);
+        }
+    }
+    OUTGOING_FILE_DRAG.store(true, Ordering::Release);
+    let _guard = DragGuard;
+
+    unsafe {
+        let ole_init = OleInitialize(None).is_ok();
+        let item: windows::core::Result<IShellItem> =
+            SHCreateItemFromParsingName(&HSTRING::from(parse_str), None);
+        let ok = match item.and_then(|si| si.BindToHandler::<_, IDataObject>(None, &BHID_DataObject))
+        {
+            Ok(data_obj) => {
+                let drop_source: IDropSource = FileDropSource.into();
+                let mut effect = DROPEFFECT(0);
+                DoDragDrop(&data_obj, &drop_source, DROPEFFECT_COPY, &mut effect).is_ok()
+            }
+            Err(err) => {
+                log::warn!("Could not start file drag for {}: {err}", abs.display());
+                false
+            }
+        };
+        if ole_init {
+            OleUninitialize();
+        }
+        // `DoDragDrop` consumes WM_LBUTTONUP in its modal loop, so release winit/egui's
+        // held primary button if the user already let go of the mouse.
+        if (GetAsyncKeyState(i32::from(VK_LBUTTON.0)) as u16 & 0x8000) == 0 {
+            let fg = GetForegroundWindow();
+            if !fg.is_invalid() {
+                let mut pid = 0u32;
+                GetWindowThreadProcessId(fg, Some(&mut pid));
+                if pid == std::process::id() {
+                    let _ = PostMessageW(Some(fg), WM_LBUTTONUP, WPARAM(0), LPARAM(0));
+                }
+            }
+        }
+        ok
+    }
+}
+
 /// A file from the Windows folder, shared with other programs instead of copied into memory.
 /// It stays open until the app closes, so use this only for a few files that are always needed.
 pub fn map_system_file(path: &str) -> Option<&'static [u8]> {

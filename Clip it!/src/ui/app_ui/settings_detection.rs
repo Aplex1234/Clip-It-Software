@@ -93,11 +93,25 @@ impl ClipItApp {
         if settings.listen_mic {
             avail_sources.push(("mic".to_string(), "Your mic".to_string()));
         }
-        for out in settings.outputs.as_deref().unwrap_or(&[]) {
-            avail_sources.push((
-                format!("out:{}", out),
-                crate::core::recorder::short_name(out),
-            ));
+        if settings.uses_app_audio_capture() {
+            for app in &settings.audio_apps {
+                avail_sources.push((format!("app:{}", app.exe.to_lowercase()), app.name.clone()));
+            }
+            if settings.capture_active_game_audio {
+                if let Some(ref target) = settings.active_game_target {
+                    let id = format!("app:{}", target.exe.to_lowercase());
+                    if !avail_sources.iter().any(|(existing, _)| existing == &id) {
+                        avail_sources.push((id, target.name.clone()));
+                    }
+                }
+            }
+        } else {
+            for out in settings.outputs.as_deref().unwrap_or(&[]) {
+                avail_sources.push((
+                    format!("out:{}", out),
+                    crate::core::recorder::short_name(out),
+                ));
+            }
         }
 
         let default_sounds_on = settings.defaults.sound_detection_enabled;
@@ -270,57 +284,37 @@ impl ClipItApp {
             },
             |ui| {
                 if auto_on {
-                    let mut delay = settings.clip_delay;
-                    setting_row(
+                    let delay = settings.clip_delay;
+                    if let Some(v) = Self::slider_setting(
                         ui,
                         "Extra seconds after sound stops",
                         None,
-                        false,
                         true,
-                        |ui| {
-                            ui.label(
-                                RichText::new(format!("{:.1} s", delay))
-                                    .size(12.0)
-                                    .color(col_t1()),
-                            );
-                            if ui
-                                .add(
-                                    egui::Slider::new(&mut delay, 0.0..=30.0)
-                                        .step_by(0.5)
-                                        .show_value(false),
-                                )
-                                .changed()
-                            {
-                                self.ctrl.lock().mutate_settings(|s| s.clip_delay = delay);
-                            }
-                        },
-                    );
-                    let mut max_w_s = settings.max_wait;
-                    setting_row(
+                        delay,
+                        0.0..=30.0,
+                        Some(0.5),
+                        &format!("{delay:.1} s"),
+                    ) {
+                        self.ctrl.lock().mutate_settings(|s| s.clip_delay = v);
+                    }
+                    let max_w_s = settings.max_wait;
+                    let lbl = if max_w_s <= 0.01 {
+                        "None".to_string()
+                    } else {
+                        format!("{max_w_s:.0} s")
+                    };
+                    if let Some(v) = Self::slider_setting(
                         ui,
                         "Max wait before saving",
                         Some("0 = wait until the sound stops"),
                         false,
-                        false,
-                        |ui| {
-                            let lbl = if max_w_s <= 0.01 {
-                                "None".to_string()
-                            } else {
-                                format!("{:.0} s", max_w_s)
-                            };
-                            ui.label(RichText::new(lbl).size(12.0).color(col_t1()));
-                            if ui
-                                .add(
-                                    egui::Slider::new(&mut max_w_s, 0.0..=120.0)
-                                        .step_by(1.0)
-                                        .show_value(false),
-                                )
-                                .changed()
-                            {
-                                self.ctrl.lock().mutate_settings(|s| s.max_wait = max_w_s);
-                            }
-                        },
-                    );
+                        max_w_s,
+                        0.0..=120.0,
+                        Some(1.0),
+                        &lbl,
+                    ) {
+                        self.ctrl.lock().mutate_settings(|s| s.max_wait = v);
+                    }
                 }
             },
         );
@@ -338,94 +332,62 @@ impl ClipItApp {
                     ui.spacing_mut().item_spacing.y = 5.0;
                     self.ui_call_calibration(ui, settings, key);
                 });
-                let mut thr = profile.threshold;
-                setting_row(
+                let thr = profile.threshold;
+                if let Some(v) = Self::slider_setting(
                     ui,
                     "Default trigger threshold",
                     Some("Applies unless a sound has its own threshold."),
-                    false,
                     true,
-                    |ui| {
-                        ui.label(
-                            RichText::new(format!("{:.0}%", thr * 100.0))
-                                .size(12.0)
-                                .color(col_t1()),
-                        );
-                        if ui
-                            .add(
-                                egui::Slider::new(&mut thr, 0.05..=0.90)
-                                    .step_by(0.01)
-                                    .show_value(false),
-                            )
-                            .changed()
-                        {
-                            self.ctrl.lock().mutate_profile(key, |s| {
-                                s.threshold = (thr * 100.0).round() / 100.0
-                            });
-                        }
-                    },
-                );
-
-                let mut min_l = profile.min_laugh;
-                setting_row(ui, "Min laugh duration", None, false, true, |ui| {
-                    ui.label(
-                        RichText::new(format!("{:.2} s", min_l))
-                            .size(12.0)
-                            .color(col_t1()),
-                    );
-                    if ui
-                        .add(
-                            egui::Slider::new(&mut min_l, 0.25..=5.0)
-                                .step_by(0.25)
-                                .show_value(false),
-                        )
-                        .changed()
-                    {
-                        self.ctrl
-                            .lock()
-                            .mutate_profile(key, |s| s.min_laugh = min_l);
-                    }
-                });
-
-                let mut ptol = profile.pause_tolerance;
-                setting_row(ui, "Pause tolerance", None, false, true, |ui| {
-                    ui.label(
-                        RichText::new(format!("{:.2} s", ptol))
-                            .size(12.0)
-                            .color(col_t1()),
-                    );
-                    if ui
-                        .add(
-                            egui::Slider::new(&mut ptol, 0.25..=5.0)
-                                .step_by(0.25)
-                                .show_value(false),
-                        )
-                        .changed()
-                    {
-                        self.ctrl
-                            .lock()
-                            .mutate_profile(key, |s| s.pause_tolerance = ptol);
-                    }
-                });
-
-                let mut cd = profile.cooldown;
-                setting_row(ui, "Cooldown between popups", None, false, true, |ui| {
-                    ui.label(
-                        RichText::new(format!("{:.0} s", cd))
-                            .size(12.0)
-                            .color(col_t1()),
-                    );
-                    if ui
-                        .add(
-                            egui::Slider::new(&mut cd, 0.0..=120.0)
-                                .step_by(1.0)
-                                .show_value(false),
-                        )
-                        .changed()
-                    {
-                        self.ctrl.lock().mutate_profile(key, |s| s.cooldown = cd);
-                    }
-                });
+                    thr,
+                    0.05..=0.90,
+                    Some(0.01),
+                    &format!("{:.0}%", thr * 100.0),
+                ) {
+                    self.ctrl
+                        .lock()
+                        .mutate_profile(key, |s| s.threshold = (v * 100.0).round() / 100.0);
+                }
+                let min_l = profile.min_laugh;
+                if let Some(v) = Self::slider_setting(
+                    ui,
+                    "Min laugh duration",
+                    None,
+                    true,
+                    min_l,
+                    0.25..=5.0,
+                    Some(0.25),
+                    &format!("{min_l:.2} s"),
+                ) {
+                    self.ctrl.lock().mutate_profile(key, |s| s.min_laugh = v);
+                }
+                let ptol = profile.pause_tolerance;
+                if let Some(v) = Self::slider_setting(
+                    ui,
+                    "Pause tolerance",
+                    None,
+                    true,
+                    ptol,
+                    0.25..=5.0,
+                    Some(0.25),
+                    &format!("{ptol:.2} s"),
+                ) {
+                    self.ctrl
+                        .lock()
+                        .mutate_profile(key, |s| s.pause_tolerance = v);
+                }
+                let cd = profile.cooldown;
+                if let Some(v) = Self::slider_setting(
+                    ui,
+                    "Cooldown between popups",
+                    None,
+                    true,
+                    cd,
+                    0.0..=120.0,
+                    Some(1.0),
+                    &format!("{cd:.0} s"),
+                ) {
+                    self.ctrl.lock().mutate_profile(key, |s| s.cooldown = v);
+                }
 
                 let mut grp = profile.group_laughs;
                 setting_row(
@@ -483,18 +445,14 @@ impl ClipItApp {
                 }
             },
             |ui| {
-                let mut vc = settings.voice_cancel;
-                setting_row(
+                toggle_setting(
+                    &self.ctrl,
                     ui,
                     "Say \"don't clip\" to cancel",
                     Some("While a popup is up."),
-                    false,
                     true,
-                    |ui| {
-                        if toggle_switch(ui, &mut vc).changed() {
-                            self.ctrl.lock().mutate_settings(|s| s.voice_cancel = vc);
-                        }
-                    },
+                    settings.voice_cancel,
+                    |s, v| s.voice_cancel = v,
                 );
 
                 for (target, title, mut listen, phrases) in [

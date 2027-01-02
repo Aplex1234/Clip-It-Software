@@ -547,7 +547,11 @@ impl ClipItApp {
         }
     }
 
-    pub(super) fn start_subtitles_lab_download(&mut self, ctx: &egui::Context) {
+    pub(super) fn start_subtitles_lab_download(
+        &mut self,
+        ctx: &egui::Context,
+        engine: crate::core::subtitles::SubtitleEngine,
+    ) {
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let cancel_bg = Arc::clone(&cancel);
         let (tx, rx) = crossbeam_channel::unbounded();
@@ -560,7 +564,7 @@ impl ClipItApp {
                 });
                 ctx_bg.request_repaint();
             };
-            let res = crate::core::subtitles::ensure_model(&cancel_bg, &mut on_prog);
+            let res = crate::core::subtitles::ensure_engine(engine, &cancel_bg, &mut on_prog);
             match res {
                 Ok(_) => {
                     let _ = tx.send(SubLabMsg::Done);
@@ -576,9 +580,11 @@ impl ClipItApp {
             ctx_bg.request_repaint();
         });
         self.subtitles_lab_modal = Some(SubtitlesLabModal::Downloading {
+            engine,
             message: format!(
-                "Downloading offline speech model (0 / {} MB)...",
-                crate::core::subtitles::PARAKEET_DOWNLOAD_MB
+                "Downloading {} subtitle model (0 / {} MB)...",
+                engine.label(),
+                engine.download_mb()
             ),
             fraction: 0.02,
             cancel,
@@ -587,21 +593,24 @@ impl ClipItApp {
     }
 
     pub(super) fn ui_subtitles_lab_modal(&mut self, ctx: &egui::Context) {
+        use crate::core::subtitles::{self, SubtitleEngine};
         let Some(modal_state) = self.subtitles_lab_modal.as_mut() else {
             return;
         };
 
-        let mut finish_ok = false;
+        let mut finish_ok: Option<SubtitleEngine> = None;
         let mut finish_cancel = false;
-        let mut failed_err: Option<String> = None;
+        let mut failed_err: Option<(SubtitleEngine, String)> = None;
 
         if let SubtitlesLabModal::Downloading {
+            engine,
             message,
             fraction,
             rx,
             ..
         } = modal_state
         {
+            let engine = *engine;
             while let Ok(msg) = rx.try_recv() {
                 match msg {
                     SubLabMsg::Progress {
@@ -612,13 +621,13 @@ impl ClipItApp {
                         *fraction = f;
                     }
                     SubLabMsg::Done => {
-                        finish_ok = true;
+                        finish_ok = Some(engine);
                     }
                     SubLabMsg::Failed { cancelled, error } => {
                         if cancelled {
                             finish_cancel = true;
                         } else {
-                            failed_err = Some(error);
+                            failed_err = Some((engine, error));
                         }
                     }
                 }
@@ -626,22 +635,32 @@ impl ClipItApp {
             ctx.request_repaint_after(Duration::from_millis(80));
         }
 
-        if finish_ok {
+        if let Some(engine) = finish_ok {
             self.subtitles_lab_modal = None;
-            self.ctrl.lock().mutate_settings(|s| s.subtitles_lab = true);
-            self.flash("Subtitles are ready in the clip editor.");
+            self.ctrl.lock().mutate_settings(|s| {
+                s.subtitles_lab = true;
+                s.subtitles_lite_model = engine == SubtitleEngine::TinyAsr;
+                s.subtitles_cohere_model = engine == SubtitleEngine::CohereNano;
+                if engine == SubtitleEngine::CohereNano {
+                    s.subtitles_cohere_lab = true;
+                }
+            });
+            self.flash(format!(
+                "{} subtitles are ready in the clip editor.",
+                engine.label()
+            ));
             return;
         }
         if finish_cancel {
             self.subtitles_lab_modal = None;
             return;
         }
-        if let Some(err) = failed_err {
-            self.subtitles_lab_modal = Some(SubtitlesLabModal::Error(err));
+        if let Some((engine, error)) = failed_err {
+            self.subtitles_lab_modal = Some(SubtitlesLabModal::Error { engine, error });
         }
 
-        let mut start_download = false;
-        let mut confirm_delete = false;
+        let mut start_download: Option<SubtitleEngine> = None;
+        let mut confirm_delete: Option<SubtitleEngine> = None;
         let mut close_modal = false;
         let mut cancel_download = false;
 
@@ -650,14 +669,21 @@ impl ClipItApp {
             .show(ctx, |ui| {
                 ui.set_width(396.);
                 match self.subtitles_lab_modal.as_ref().unwrap() {
-                    SubtitlesLabModal::Confirm => {
-                        ui.label(theme::title(ui.ctx(), "Turn on Subtitles?", 20., 20.));
+                    SubtitlesLabModal::Confirm { engine } => {
+                        let engine = *engine;
+                        let heading = match engine {
+                            SubtitleEngine::TinyAsr => "Turn on TinyASR subtitles?",
+                            SubtitleEngine::CohereNano => "Turn on Cohere 2 Nano subtitles?",
+                            SubtitleEngine::Parakeet => "Turn on Parakeet subtitles?",
+                        };
+                        ui.label(theme::title(ui.ctx(), heading, 20., 20.));
                         ui.add_space(8.);
                         ui.add(
                             egui::Label::new(
                                 RichText::new(format!(
-                                    "Subtitles runs 100% offline on your PC. Turning it on downloads a one-time {} MB speech model so you can generate word-by-word captions in the clip editor.",
-                                    crate::core::subtitles::PARAKEET_DOWNLOAD_MB
+                                    "Subtitles runs 100% offline on your PC. Turning this on downloads the one-time {} MB {} speech model. Any other subtitle model you already downloaded stays on disk so you can switch between them.",
+                                    engine.download_mb(),
+                                    engine.label()
                                 ))
                                 .color(col_t2()),
                             )
@@ -666,7 +692,7 @@ impl ClipItApp {
                         ui.add_space(18.);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if primary_button(ui, Some(Icon::Download), "Download & turn on", 34.).clicked() {
-                                start_download = true;
+                                start_download = Some(engine);
                             }
                             ui.add_space(6.);
                             if secondary_button(ui, None, "Cancel", 34.).clicked() {
@@ -675,9 +701,17 @@ impl ClipItApp {
                         });
                     }
                     SubtitlesLabModal::Downloading {
-                        message, fraction, ..
+                        engine,
+                        message,
+                        fraction,
+                        ..
                     } => {
-                        ui.label(theme::title(ui.ctx(), "Setting up Subtitles", 20., 20.));
+                        ui.label(theme::title(
+                            ui.ctx(),
+                            &format!("Setting up {} subtitles", engine.label()),
+                            20.,
+                            20.,
+                        ));
                         ui.add_space(8.);
                         ui.add(egui::Label::new(RichText::new(message).color(col_t2())).wrap());
                         ui.add_space(12.);
@@ -696,14 +730,15 @@ impl ClipItApp {
                             }
                         });
                     }
-                    SubtitlesLabModal::Error(err) => {
+                    SubtitlesLabModal::Error { engine, error } => {
+                        let engine = *engine;
                         ui.label(theme::title(ui.ctx(), "Couldn't download model", 20., 20.));
                         ui.add_space(8.);
-                        ui.add(egui::Label::new(RichText::new(err).color(col_danger())).wrap());
+                        ui.add(egui::Label::new(RichText::new(error).color(col_danger())).wrap());
                         ui.add_space(18.);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if primary_button(ui, Some(Icon::Refresh), "Try again", 34.).clicked() {
-                                start_download = true;
+                                start_download = Some(engine);
                             }
                             ui.add_space(6.);
                             if secondary_button(ui, None, "Cancel", 34.).clicked() {
@@ -711,16 +746,26 @@ impl ClipItApp {
                             }
                         });
                     }
-                    SubtitlesLabModal::ConfirmDelete { size_mb } => {
-                        ui.label(theme::title(ui.ctx(), "Delete subtitle model?", 20., 20.));
+                    SubtitlesLabModal::ConfirmDelete { engine, size_mb } => {
+                        let engine = *engine;
+                        ui.label(theme::title(
+                            ui.ctx(),
+                            &format!("Delete {} model?", engine.label()),
+                            20.,
+                            20.,
+                        ));
                         ui.add_space(8.);
                         let body = if *size_mb > 0 {
                             format!(
-                                "Deletes the downloaded offline speech model (frees about {} MB) and turns off Subtitles. You can download it again anytime.",
+                                "Deletes the downloaded {} offline speech model (frees about {} MB). Any other subtitle model stays untouched, and you can download it again anytime.",
+                                engine.label(),
                                 size_mb
                             )
                         } else {
-                            "Deletes the downloaded offline speech model and turns off Subtitles. You can download it again anytime.".to_string()
+                            format!(
+                                "Deletes the downloaded {} offline speech model. You can download it again anytime.",
+                                engine.label()
+                            )
                         };
                         ui.add(egui::Label::new(RichText::new(body).color(col_t2())).wrap());
                         ui.add_space(18.);
@@ -728,7 +773,7 @@ impl ClipItApp {
                             if theme::danger_button(ui, Some(Icon::Trash), "Delete model", 34.)
                                 .clicked()
                             {
-                                confirm_delete = true;
+                                confirm_delete = Some(engine);
                             }
                             ui.add_space(6.);
                             if secondary_button(ui, None, "Cancel", 34.).clicked() {
@@ -758,14 +803,26 @@ impl ClipItApp {
                 cancel.store(true, std::sync::atomic::Ordering::Relaxed);
                 *message = "Cancelling...".into();
             }
-        } else if start_download {
-            self.start_subtitles_lab_download(ctx);
-        } else if confirm_delete {
-            match crate::core::subtitles::delete_model() {
+        } else if let Some(engine) = start_download {
+            self.start_subtitles_lab_download(ctx, engine);
+        } else if let Some(engine) = confirm_delete {
+            match subtitles::delete_engine(engine) {
                 Ok(()) => {
                     self.subtitles_lab_modal = None;
-                    self.ctrl.lock().mutate_settings(|s| s.subtitles_lab = false);
-                    self.flash("Subtitle model deleted.");
+                    self.ctrl.lock().mutate_settings(|s| {
+                        if engine == SubtitleEngine::CohereNano {
+                            s.subtitles_cohere_model = false;
+                        } else if engine == SubtitleEngine::TinyAsr && s.subtitles_lite_model {
+                            if subtitles::is_engine_installed(SubtitleEngine::Parakeet) {
+                                s.subtitles_lite_model = false;
+                            }
+                        } else if engine == SubtitleEngine::Parakeet && !s.subtitles_lite_model {
+                            if subtitles::is_engine_installed(SubtitleEngine::TinyAsr) {
+                                s.subtitles_lite_model = true;
+                            }
+                        }
+                    });
+                    self.flash(format!("{} subtitle model deleted.", engine.label()));
                 }
                 Err(err) => {
                     self.subtitles_lab_modal =
@@ -1207,10 +1264,14 @@ impl ClipItApp {
     ) -> (Option<u8>, bool) {
         let hint = meter_hint(self.ctrl.lock().status());
         let mut audio_sources_available = settings.listen_mic
-            || connected_outputs(
-                settings.outputs.as_deref().unwrap_or_default(),
-                &devices.speakers,
-            ) > 0;
+            || if settings.uses_app_audio_capture() {
+                settings.has_pc_audio_sources()
+            } else {
+                connected_outputs(
+                    settings.outputs.as_deref().unwrap_or_default(),
+                    &devices.speakers,
+                ) > 0
+            };
         let startup_enabled = winutil::startup_enabled();
         let mut edit_step = None;
         match modal.step {
@@ -1398,7 +1459,8 @@ impl ClipItApp {
                                             selected_outputs.push(name.clone());
                                         }
                                         self.ctrl.lock().mutate_settings(|s| {
-                                            s.outputs = Some(selected_outputs.clone())
+                                            s.audio_capture_mode = "all".to_string();
+                                            s.outputs = Some(selected_outputs.clone());
                                         });
                                     }
                                 }
@@ -1425,8 +1487,12 @@ impl ClipItApp {
                         mini_level_meter(ui, level, 130.)
                     });
                 }
-                audio_sources_available =
-                    mic_enabled || connected_outputs(&selected_outputs, &devices.speakers) > 0;
+                audio_sources_available = mic_enabled
+                    || if settings.uses_app_audio_capture() {
+                        settings.has_pc_audio_sources()
+                    } else {
+                        connected_outputs(&selected_outputs, &devices.speakers) > 0
+                    };
                 if !audio_sources_available {
                     ui.add_space(4.0);
                     ui.label(
@@ -1684,17 +1750,32 @@ impl ClipItApp {
                 } else {
                     "Microphone off".to_string()
                 };
-                let output_count = connected_outputs(
-                    settings.outputs.as_deref().unwrap_or_default(),
-                    &devices.speakers,
-                );
-
-                let audio_summary = format!(
-                    "{} · {} PC output{}",
-                    mic_summary,
-                    output_count,
-                    if output_count == 1 { "" } else { "s" }
-                );
+                let audio_summary = if settings.uses_app_audio_capture() {
+                    let mut parts = Vec::new();
+                    if settings.capture_active_game_audio {
+                        parts.push("active game".to_string());
+                    }
+                    if !settings.audio_apps.is_empty() {
+                        let n = settings.audio_apps.len();
+                        parts.push(format!("{n} app{}", if n == 1 { "" } else { "s" }));
+                    }
+                    if parts.is_empty() {
+                        format!("{mic_summary} · no PC apps")
+                    } else {
+                        format!("{mic_summary} · {}", parts.join(" + "))
+                    }
+                } else {
+                    let output_count = connected_outputs(
+                        settings.outputs.as_deref().unwrap_or_default(),
+                        &devices.speakers,
+                    );
+                    format!(
+                        "{} · {} PC output{}",
+                        mic_summary,
+                        output_count,
+                        if output_count == 1 { "" } else { "s" }
+                    )
+                };
                 setting_row(ui, "Audio", Some(&audio_summary), false, true, |ui| {
                     if secondary_button(ui, None, "Edit", 28.0).clicked() {
                         edit_step = Some(1);
@@ -1943,5 +2024,683 @@ impl ClipItApp {
         });
         ui.add_space(6.0);
         paint_hairline(ui, col_line());
+    }
+
+    pub(super) fn ui_block_exceptions_modal(&mut self, ctx: &egui::Context, settings: &Settings) {
+        if !self.block_exceptions_open {
+            return;
+        }
+        let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let mut remove_exe: Option<String> = None;
+        let recent_blocks = self.ctrl.lock().recent_capture_blocks();
+        let mut add_app: Option<(String, String)> = None;
+        let mut browse = false;
+
+        let modal = egui::Modal::new(egui::Id::new("block_exceptions_modal"))
+            .frame(theme::dialog_frame(20))
+            .show(ctx, |ui| {
+                ui.set_width(470.);
+                ui.spacing_mut().item_spacing.y = 0.;
+
+                ui.label(theme::title(ui.ctx(), "Capture-block exceptions", 18., 18.));
+                ui.add_space(6.);
+                ui.label(
+                    RichText::new(
+                        "Ignored apps keep recording even if they hide a window from capture. Streaming services like Netflix still pause Clip it!.",
+                    )
+                    .size(12.5)
+                    .color(col_t2()),
+                );
+                ui.add_space(14.);
+
+                let ignored_label = if settings.ignored_block_apps.is_empty() {
+                    "Ignored".to_string()
+                } else {
+                    format!("Ignored ({})", settings.ignored_block_apps.len())
+                };
+                let recent_label = if recent_blocks.is_empty() {
+                    "Recent blocks".to_string()
+                } else {
+                    format!("Recent blocks ({})", recent_blocks.len())
+                };
+                let prev_tab = self.block_exceptions_tab;
+                theme::segmented(
+                    ui,
+                    &mut self.block_exceptions_tab,
+                    &[
+                        (BlockExceptionsTab::Ignored, ignored_label.as_str()),
+                        (BlockExceptionsTab::Recent, recent_label.as_str()),
+                        (BlockExceptionsTab::Running, "Running apps"),
+                    ],
+                );
+                if self.block_exceptions_tab == BlockExceptionsTab::Running
+                    && prev_tab != BlockExceptionsTab::Running
+                {
+                    self.block_exceptions_apps = winutil::running_apps();
+                }
+
+                ui.add_space(12.);
+
+                let compact_row = |ui: &mut egui::Ui,
+                                   divider: bool,
+                                   left: &mut dyn FnMut(&mut egui::Ui),
+                                   right: &mut dyn FnMut(&mut egui::Ui)| {
+                    egui::Frame::new()
+                        .inner_margin(egui::Margin::symmetric(10, 8))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            let max_left_w = (ui.available_width() - 96.).max(200.);
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.set_max_width(max_left_w);
+                                    ui.spacing_mut().item_spacing.y = 2.;
+                                    left(ui);
+                                });
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        right(ui);
+                                    },
+                                );
+                            });
+                        });
+                    if divider {
+                        let rect = ui.available_rect_before_wrap();
+                        let y = rect.top();
+                        ui.painter().line_segment(
+                            [
+                                Pos2::new(rect.left() + 10., y),
+                                Pos2::new(rect.right() - 10., y),
+                            ],
+                            Stroke::new(1.0_f32, col_line()),
+                        );
+                    }
+                };
+
+                // Single clean recessed list container for whichever tab is active.
+                egui::Frame::new()
+                    .fill(col_sub_bg())
+                    .stroke(Stroke::new(1.0_f32, col_line()))
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(egui::Margin::same(4))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        egui::ScrollArea::vertical()
+                            .id_salt(("block_exceptions_scroll", self.block_exceptions_tab as u8))
+                            .max_height(230.)
+                            .auto_shrink([false, true])
+                            .scroll_bar_visibility(
+                                egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded,
+                            )
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.spacing_mut().item_spacing.y = 0.;
+                                match self.block_exceptions_tab {
+                                    BlockExceptionsTab::Ignored => {
+                                        if settings.ignored_block_apps.is_empty() {
+                                            egui::Frame::new()
+                                                .inner_margin(egui::Margin::symmetric(12, 18))
+                                                .show(ui, |ui| {
+                                                    ui.label(
+                                                        RichText::new("No apps ignored yet.")
+                                                            .size(12.5)
+                                                            .color(col_t3()),
+                                                    );
+                                                });
+                                        } else {
+                                            let total = settings.ignored_block_apps.len();
+                                            for (idx, app) in
+                                                settings.ignored_block_apps.iter().enumerate()
+                                            {
+                                                compact_row(
+                                                    ui,
+                                                    idx + 1 < total,
+                                                    &mut |ui| {
+                                                        ui.label(
+                                                            RichText::new(&app.name)
+                                                                .size(13.0)
+                                                                .strong()
+                                                                .color(col_t1()),
+                                                        );
+                                                        ui.label(
+                                                            RichText::new(&app.exe)
+                                                                .size(11.5)
+                                                                .color(col_t3()),
+                                                        );
+                                                    },
+                                                    &mut |ui| {
+                                                        if ghost_button(
+                                                            ui, None, "Remove", 26.0, false,
+                                                        )
+                                                        .clicked()
+                                                        {
+                                                            remove_exe = Some(app.exe.clone());
+                                                        }
+                                                    },
+                                                );
+                                            }
+                                        }
+                                    }
+                                    BlockExceptionsTab::Recent => {
+                                        if recent_blocks.is_empty() {
+                                            egui::Frame::new()
+                                                .inner_margin(egui::Margin::symmetric(12, 18))
+                                                .show(ui, |ui| {
+                                                    ui.label(
+                                                        RichText::new(
+                                                            "No apps have blocked recording since Clip it! started.",
+                                                        )
+                                                        .size(12.5)
+                                                        .color(col_t3()),
+                                                    );
+                                                });
+                                        } else {
+                                            let total = recent_blocks.len();
+                                            for (idx, entry) in recent_blocks.iter().enumerate() {
+                                                let secs = entry.last_seen.elapsed().as_secs();
+                                                let ago = if secs < 60 {
+                                                    "Just now".to_string()
+                                                } else if secs < 3600 {
+                                                    format!("{}m ago", secs / 60)
+                                                } else {
+                                                    format!("{}h ago", secs / 3600)
+                                                };
+                                                let already_ignored = !entry.exe.is_empty()
+                                                    && settings.ignored_block_apps.iter().any(
+                                                        |ig| ig.exe.eq_ignore_ascii_case(&entry.exe),
+                                                    );
+                                                let max_text_w = if entry.ignorable {
+                                                    (ui.available_width() - 96.).max(220.)
+                                                } else {
+                                                    (ui.available_width() - 24.).max(260.)
+                                                };
+                                                compact_row(
+                                                    ui,
+                                                    idx + 1 < total,
+                                                    &mut |ui| {
+                                                        ui.set_max_width(max_text_w);
+                                                        ui.horizontal_wrapped(|ui| {
+                                                            ui.spacing_mut().item_spacing.x = 6.;
+                                                            ui.label(
+                                                                RichText::new(&entry.name)
+                                                                    .size(13.0)
+                                                                    .strong()
+                                                                    .color(col_t1()),
+                                                            );
+                                                            ui.label(
+                                                                RichText::new(format!("· {ago}"))
+                                                                    .size(11.5)
+                                                                    .color(col_t3()),
+                                                            );
+                                                        });
+                                                        ui.label(
+                                                            RichText::new(&entry.reason)
+                                                                .size(12.0)
+                                                                .color(col_t2()),
+                                                        );
+                                                        if !entry.exe.is_empty() {
+                                                            ui.label(
+                                                                RichText::new(&entry.exe)
+                                                                    .size(11.0)
+                                                                    .color(col_t3()),
+                                                            );
+                                                        }
+                                                    },
+                                                    &mut |ui| {
+                                                        if entry.ignorable {
+                                                            if already_ignored {
+                                                                ui.label(
+                                                                    RichText::new("Ignored")
+                                                                        .size(12.0)
+                                                                        .color(col_t3()),
+                                                                );
+                                                            } else if secondary_button(
+                                                                ui, None, "Ignore", 26.0,
+                                                            )
+                                                            .clicked()
+                                                            {
+                                                                add_app = Some((
+                                                                    entry.exe.clone(),
+                                                                    entry.name.clone(),
+                                                                ));
+                                                            }
+                                                        }
+                                                    },
+                                                );
+                                            }
+                                        }
+                                    }
+                                    BlockExceptionsTab::Running => {
+                                        let available: Vec<&winutil::AppWindow> = self
+                                            .block_exceptions_apps
+                                            .iter()
+                                            .filter(|a| {
+                                                let lower = a.exe.to_lowercase();
+                                                lower != "clip-it.exe"
+                                                    && !lower.starts_with("clip-it-dev")
+                                                    && !lower.starts_with("clip-it-preview")
+                                                    && !settings.ignored_block_apps.iter().any(|ig| {
+                                                        ig.exe.eq_ignore_ascii_case(&a.exe)
+                                                    })
+                                            })
+                                            .collect();
+                                        if available.is_empty() {
+                                            egui::Frame::new()
+                                                .inner_margin(egui::Margin::symmetric(12, 18))
+                                                .show(ui, |ui| {
+                                                    ui.label(
+                                                        RichText::new("No other open apps to add.")
+                                                            .size(12.5)
+                                                            .color(col_t3()),
+                                                    );
+                                                });
+                                        } else {
+                                            let total = available.len();
+                                            for (idx, app) in available.iter().enumerate() {
+                                                let name = app.game_name();
+                                                compact_row(
+                                                    ui,
+                                                    idx + 1 < total,
+                                                    &mut |ui| {
+                                                        ui.add(
+                                                            egui::Label::new(
+                                                                RichText::new(&name)
+                                                                    .size(13.0)
+                                                                    .strong()
+                                                                    .color(col_t1()),
+                                                            )
+                                                            .truncate(),
+                                                        );
+                                                        ui.add(
+                                                            egui::Label::new(
+                                                                RichText::new(&app.exe)
+                                                                    .size(11.5)
+                                                                    .color(col_t3()),
+                                                            )
+                                                            .truncate(),
+                                                        );
+                                                    },
+                                                    &mut |ui| {
+                                                        if secondary_button(
+                                                            ui,
+                                                            Some(Icon::Plus),
+                                                            "Add",
+                                                            26.0,
+                                                        )
+                                                        .clicked()
+                                                        {
+                                                            add_app =
+                                                                Some((app.exe.clone(), name.clone()));
+                                                        }
+                                                    },
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+                            });
+                    });
+
+                ui.add_space(14.);
+
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.;
+                    if secondary_button(ui, Some(Icon::Folder), "Browse…", 30.0).clicked() {
+                        browse = true;
+                    }
+                    if self.block_exceptions_tab == BlockExceptionsTab::Running
+                        && ghost_button(ui, None, "Refresh", 30.0, false).clicked()
+                    {
+                        self.block_exceptions_apps = winutil::running_apps();
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if primary_button(ui, None, "Done", 30.0).clicked() {
+                            close = true;
+                        }
+                    });
+                });
+            });
+
+        if browse {
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter("Executables", &["exe"])
+                .pick_file()
+            {
+                if let Some(file) = path.file_name() {
+                    let exe = file.to_string_lossy().to_lowercase();
+                    let is_self = exe == "clip-it.exe"
+                        || exe.starts_with("clip-it-dev")
+                        || exe.starts_with("clip-it-preview")
+                        || std::env::current_exe()
+                            .ok()
+                            .and_then(|p| p.file_name().map(|f| f.to_string_lossy().to_lowercase()))
+                            .is_some_and(|me| me == exe);
+                    if winutil::SYSTEM_EXES.contains(&exe.as_str()) || is_self {
+                        self.flash("Choose an app instead of a Windows system app or Clip it!.");
+                    } else {
+                        let name = winutil::game_display_name(&path.to_string_lossy());
+                        add_app = Some((exe, name));
+                    }
+                }
+            }
+        }
+        if let Some((exe, name)) = add_app {
+            self.ctrl.lock().ignore_blocked_app(&exe, &name);
+            if self.block_exceptions_tab == BlockExceptionsTab::Running {
+                self.block_exceptions_tab = BlockExceptionsTab::Ignored;
+            }
+        }
+        if let Some(exe) = remove_exe {
+            self.ctrl
+                .lock()
+                .mutate_settings(|s| s.unignore_block_app(&exe));
+        }
+        if close || modal.should_close() {
+            self.block_exceptions_open = false;
+            self.block_exceptions_tab = BlockExceptionsTab::Ignored;
+        }
+    }
+
+    pub(super) fn ui_audio_app_picker_modal(&mut self, ctx: &egui::Context, settings: &Settings) {
+        if !self.audio_app_picker_open {
+            return;
+        }
+        let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let mut add_app: Option<(String, String)> = None;
+        let mut browse = false;
+
+        let modal = egui::Modal::new(egui::Id::new("audio_app_picker_modal"))
+            .frame(theme::dialog_frame(20))
+            .show(ctx, |ui| {
+                ui.set_width(460.);
+                ui.spacing_mut().item_spacing.y = 0.;
+
+                ui.label(theme::title(ui.ctx(), "Add app to record", 18., 18.));
+                ui.add_space(6.);
+                ui.label(
+                    RichText::new(
+                        "Pick apps whose audio should be included in saved clips. Other apps like Spotify or browsers stay out.",
+                    )
+                    .size(12.5)
+                    .color(col_t2()),
+                );
+                ui.add_space(14.);
+
+                let prev_tab = self.audio_app_picker_tab;
+                theme::segmented(
+                    ui,
+                    &mut self.audio_app_picker_tab,
+                    &[
+                        (AudioAppPickerTab::MakingAudio, "Making audio"),
+                        (AudioAppPickerTab::Running, "Running apps"),
+                    ],
+                );
+                if self.audio_app_picker_tab != prev_tab {
+                    match self.audio_app_picker_tab {
+                        AudioAppPickerTab::MakingAudio => {
+                            self.audio_app_picker_sessions =
+                                crate::core::wasapi::list_audio_session_apps();
+                        }
+                        AudioAppPickerTab::Running => {
+                            self.audio_app_picker_running = winutil::running_apps();
+                        }
+                    }
+                }
+
+                ui.add_space(12.);
+
+                let compact_row = |ui: &mut egui::Ui,
+                                   divider: bool,
+                                   left: &mut dyn FnMut(&mut egui::Ui),
+                                   right: &mut dyn FnMut(&mut egui::Ui)| {
+                    egui::Frame::new()
+                        .inner_margin(egui::Margin::symmetric(10, 8))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            let max_left_w = (ui.available_width() - 96.).max(200.);
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.set_max_width(max_left_w);
+                                    ui.spacing_mut().item_spacing.y = 2.;
+                                    left(ui);
+                                });
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        right(ui);
+                                    },
+                                );
+                            });
+                        });
+                    if divider {
+                        let rect = ui.available_rect_before_wrap();
+                        let y = rect.top();
+                        ui.painter().line_segment(
+                            [
+                                Pos2::new(rect.left() + 10., y),
+                                Pos2::new(rect.right() - 10., y),
+                            ],
+                            Stroke::new(1.0_f32, col_line()),
+                        );
+                    }
+                };
+
+                egui::Frame::new()
+                    .fill(col_sub_bg())
+                    .stroke(Stroke::new(1.0_f32, col_line()))
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(egui::Margin::same(4))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        egui::ScrollArea::vertical()
+                            .id_salt(("audio_app_picker_scroll", self.audio_app_picker_tab as u8))
+                            .max_height(240.)
+                            .auto_shrink([false, true])
+                            .scroll_bar_visibility(
+                                egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded,
+                            )
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.spacing_mut().item_spacing.y = 0.;
+                                match self.audio_app_picker_tab {
+                                    AudioAppPickerTab::MakingAudio => {
+                                        let available: Vec<&crate::core::wasapi::AudioSessionApp> =
+                                            self.audio_app_picker_sessions
+                                                .iter()
+                                                .filter(|a| {
+                                                    !settings.audio_apps.iter().any(|sel| {
+                                                        sel.exe.eq_ignore_ascii_case(&a.exe)
+                                                    })
+                                                })
+                                                .collect();
+                                        if available.is_empty() {
+                                            egui::Frame::new()
+                                                .inner_margin(egui::Margin::symmetric(12, 18))
+                                                .show(ui, |ui| {
+                                                    ui.label(
+                                                        RichText::new(
+                                                            "No other apps have an active audio session right now. Try Running apps or Browse.",
+                                                        )
+                                                        .size(12.5)
+                                                        .color(col_t3()),
+                                                    );
+                                                });
+                                        } else {
+                                            let total = available.len();
+                                            for (idx, app) in available.iter().enumerate() {
+                                                let sub = if app.active {
+                                                    format!("Playing audio · {}", app.exe)
+                                                } else {
+                                                    app.exe.clone()
+                                                };
+                                                compact_row(
+                                                    ui,
+                                                    idx + 1 < total,
+                                                    &mut |ui| {
+                                                        ui.add(
+                                                            egui::Label::new(
+                                                                RichText::new(&app.name)
+                                                                    .size(13.0)
+                                                                    .strong()
+                                                                    .color(col_t1()),
+                                                            )
+                                                            .truncate(),
+                                                        );
+                                                        ui.add(
+                                                            egui::Label::new(
+                                                                RichText::new(&sub).size(11.5).color(
+                                                                    if app.active {
+                                                                        col_acc()
+                                                                    } else {
+                                                                        col_t3()
+                                                                    },
+                                                                ),
+                                                            )
+                                                            .truncate(),
+                                                        );
+                                                    },
+                                                    &mut |ui| {
+                                                        if secondary_button(
+                                                            ui,
+                                                            Some(Icon::Plus),
+                                                            "Add",
+                                                            26.0,
+                                                        )
+                                                        .clicked()
+                                                        {
+                                                            add_app = Some((
+                                                                app.exe.clone(),
+                                                                app.name.clone(),
+                                                            ));
+                                                        }
+                                                    },
+                                                );
+                                            }
+                                        }
+                                    }
+                                    AudioAppPickerTab::Running => {
+                                        let available: Vec<&winutil::AppWindow> = self
+                                            .audio_app_picker_running
+                                            .iter()
+                                            .filter(|a| {
+                                                let lower = a.exe.to_lowercase();
+                                                lower != "clip-it.exe"
+                                                    && !lower.starts_with("clip-it-dev")
+                                                    && !lower.starts_with("clip-it-preview")
+                                                    && !settings.audio_apps.iter().any(|sel| {
+                                                        sel.exe.eq_ignore_ascii_case(&a.exe)
+                                                    })
+                                            })
+                                            .collect();
+                                        if available.is_empty() {
+                                            egui::Frame::new()
+                                                .inner_margin(egui::Margin::symmetric(12, 18))
+                                                .show(ui, |ui| {
+                                                    ui.label(
+                                                        RichText::new("No other open apps to add.")
+                                                            .size(12.5)
+                                                            .color(col_t3()),
+                                                    );
+                                                });
+                                        } else {
+                                            let total = available.len();
+                                            for (idx, app) in available.iter().enumerate() {
+                                                let name = app.game_name();
+                                                compact_row(
+                                                    ui,
+                                                    idx + 1 < total,
+                                                    &mut |ui| {
+                                                        ui.add(
+                                                            egui::Label::new(
+                                                                RichText::new(&name)
+                                                                    .size(13.0)
+                                                                    .strong()
+                                                                    .color(col_t1()),
+                                                            )
+                                                            .truncate(),
+                                                        );
+                                                        ui.add(
+                                                            egui::Label::new(
+                                                                RichText::new(&app.exe)
+                                                                    .size(11.5)
+                                                                    .color(col_t3()),
+                                                            )
+                                                            .truncate(),
+                                                        );
+                                                    },
+                                                    &mut |ui| {
+                                                        if secondary_button(
+                                                            ui,
+                                                            Some(Icon::Plus),
+                                                            "Add",
+                                                            26.0,
+                                                        )
+                                                        .clicked()
+                                                        {
+                                                            add_app = Some((
+                                                                app.exe.clone(),
+                                                                name.clone(),
+                                                            ));
+                                                        }
+                                                    },
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+                            });
+                    });
+
+                ui.add_space(14.);
+
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.;
+                    if secondary_button(ui, Some(Icon::Folder), "Browse…", 30.0).clicked() {
+                        browse = true;
+                    }
+                    if ghost_button(ui, None, "Refresh", 30.0, false).clicked() {
+                        self.audio_app_picker_sessions =
+                            crate::core::wasapi::list_audio_session_apps();
+                        self.audio_app_picker_running = winutil::running_apps();
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if primary_button(ui, None, "Done", 30.0).clicked() {
+                            close = true;
+                        }
+                    });
+                });
+            });
+
+        if browse {
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter("Executables", &["exe"])
+                .pick_file()
+            {
+                if let Some(file) = path.file_name() {
+                    let exe = file.to_string_lossy().to_lowercase();
+                    let is_self = exe == "clip-it.exe"
+                        || exe.starts_with("clip-it-dev")
+                        || exe.starts_with("clip-it-preview")
+                        || std::env::current_exe()
+                            .ok()
+                            .and_then(|p| p.file_name().map(|f| f.to_string_lossy().to_lowercase()))
+                            .is_some_and(|me| me == exe);
+                    if winutil::SYSTEM_EXES.contains(&exe.as_str()) || is_self {
+                        self.flash("Choose an app instead of a Windows system app or Clip it!.");
+                    } else {
+                        let name = winutil::game_display_name(&path.to_string_lossy());
+                        add_app = Some((exe, name));
+                    }
+                }
+            }
+        }
+        if let Some((exe, name)) = add_app {
+            self.ctrl
+                .lock()
+                .mutate_settings(|s| s.add_audio_app(&exe, &name));
+        }
+        if close || modal.should_close() {
+            self.audio_app_picker_open = false;
+        }
     }
 }

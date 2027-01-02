@@ -7,18 +7,16 @@
   <style>
     * { box-sizing:border-box }
     [hidden] { display:none !important }
-    /* Parts only the new look has. player.rs adds the class and player_new.css. */
-    :root:not(.new) [data-new] { display:none !important }
     @font-face {font-family:Brand;font-weight:600;src:url(/brand-600.ttf)}
     @font-face {font-family:Brand;font-weight:800;src:url(/brand-800.ttf)}
     :root {
-      color-scheme:dark; --bg:#0d0d10; --rail:#131016; --card:#16151b; --fg:#f3f3f5; --dim:#a3a3ad; --muted:#7f7c87; --line:#2c2d35; --line2:#383642;
-      --surface:#1c1c22; --hover:#292931; --accent:#f2b48e; --accent2:#ffc79f; --ink:#25160e;
-      --tint:#38251c; --tint-line:#6b4530; --danger:#ff9898; --danger-bg:#bd474726; --handle:#edaa83;
+      color-scheme:dark; --bg:#0e0c11; --rail:#131016; --card:#17141b; --fg:#fffaf3; --dim:#bdb4b4; --muted:#847b80; --line:#393139; --line2:#463c48;
+      --surface:#201c24; --hover:#2b252e; --accent:#fbb584; --accent2:#ffc79f; --ink:#25160e;
+      --tint:#36231a; --tint-line:#6b4530; --danger:#ff9898; --danger-bg:#bd474726; --handle:#fbb584;
     }
     :root.light {
-      color-scheme:light; --bg:#fafafa; --rail:#f2ece7; --card:#ffffff; --fg:#1e2026; --dim:#555b66; --muted:#7a726d; --line:#d9dbe1; --line2:#cfc5bc;
-      --surface:white; --hover:#e8e9ee; --accent:#a7411b; --accent2:#a7411b; --ink:white; --tint:#fbe7da; --tint-line:#e3ad8c; --danger:#b52c31; --danger-bg:#b52c311a;
+      color-scheme:light; --bg:#fcf8f4; --rail:#f5eee8; --card:#fff; --fg:#241c1b; --dim:#564b48; --muted:#7f736d; --line:#dbcec3; --line2:#cbbcb0;
+      --surface:white; --hover:#f0e6de; --accent:#a7411b; --accent2:#a7411b; --ink:white; --tint:#fbe7da; --tint-line:#e3ad8c; --danger:#b52c31; --danger-bg:#b52c311a;
     }
     body {margin:0; background:var(--bg);color:var(--fg);font:14px "Segoe UI",sans-serif;user-select:none;scrollbar-width:thin;overflow-x:hidden}
     main {max-width:1480px;margin:auto}
@@ -34,13 +32,14 @@
     #reveal:hover {background:var(--surface);border-color:var(--line);color:var(--fg)}
     .hdrSep {width:1px;height:22px;background:var(--line);margin:0 4px;flex:none}
     b,h2 {font-weight:600}
-    header b {font-size:20px}
+    header b,h2 {font-family:Brand,"Segoe UI",sans-serif;font-weight:800;letter-spacing:-.02em}
+    header b {font-size:21px}
     small,.muted,aside label {color:var(--dim);font-size:12px}
     small {display:block;margin-top:4px;line-height:1.4}
     button,input,select {font:inherit;color:inherit;min-width:0;accent-color:var(--accent)}
-    button,select,input:not([type=range]) {background:var(--surface);border:1px solid var(--line);border-radius:8px;height:34px;padding:0 10px;font-size:13px}
+    button,select,input:not([type=range]) {background:var(--surface);border:1px solid var(--line);border-radius:10px;height:34px;padding:0 10px;font-size:13px}
     button,select {cursor:pointer}
-    button {justify-content:center;gap:7px;font-weight:500;white-space:nowrap}
+    button {justify-content:center;gap:7px;font-family:Brand,"Segoe UI",sans-serif;font-weight:600;white-space:nowrap}
     button:hover:not(:disabled),select:hover {background:var(--hover)}
     :focus-visible {outline:2px solid var(--accent);outline-offset:2px}
     button:disabled {opacity:.45;cursor:default}
@@ -49,7 +48,7 @@
     .quiet {color:var(--dim);padding:0 9px}
     .quiet:hover:not(:disabled) {color:var(--fg)}
     .icon {width:34px;padding:0;flex:none}
-    .primary {background:var(--accent);color:var(--ink);border:none;padding:0 18px;height:38px;font-weight:600}
+    .primary {background:var(--accent);color:var(--ink);border:none;padding:0 18px;height:38px;font-weight:800;box-shadow:0 6px 22px #f0683840}
     button.primary:hover:not(:disabled) {background:var(--accent);filter:brightness(1.09)}
     #heart[aria-pressed=true] svg {fill:currentColor}
     svg.play {fill:currentColor;stroke:none}
@@ -58,7 +57,7 @@
     #notice {background:var(--tint);color:var(--accent);border-radius:8px;padding:8px 12px;overflow-wrap:anywhere;max-height:70px;overflow:auto}
     #stage {display:flex;gap:24px;min-height:0;flex:1}
     #viewer {min-width:0;flex:1;display:flex;flex-direction:column}
-    #surface {position:relative;flex:1;min-height:0;background:#070709;border-radius:10px;overflow:hidden;display:grid;place-items:center}
+    #surface {position:relative;flex:1;min-height:0;background:#070709;border-radius:16px;overflow:hidden;display:grid;place-items:center}
     #screen {position:absolute;width:100%;height:100%;object-fit:contain;cursor:pointer}
     #audioArt {position:absolute;width:91%;height:58%;pointer-events:none}
     #captionLive {font:bold 18px "Segoe UI";position:absolute;transform:translate(-50%,-50%);left:50%;white-space:nowrap;line-height:1.15;touch-action:none;cursor:grab;user-select:none}
@@ -134,9 +133,14 @@
     .subPosSeg {display:grid;grid-template-columns:repeat(3,1fr);gap:2px;padding:2px;background:var(--surface);border:1px solid var(--line);border-radius:8px}
     .subPosSeg button {height:24px;padding:0 3px;border:0;border-radius:6px;background:none;color:var(--dim);font-size:11px;font-weight:600}
     .subPosSeg button.active {background:var(--tint);color:var(--accent2)}
+    .subModelBar {display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;padding:7px 9px;background:var(--surface);border:1px solid var(--line);border-radius:11px;box-sizing:border-box;width:100%}
+    .subModelBar > span {font-size:11.5px;font-weight:600;color:var(--dim);flex:0 0 auto}
+    .subModelSeg {display:flex;flex:1;min-width:0;gap:2px;padding:2px;background:var(--bg);border:1px solid var(--line);border-radius:8px}
+    .subModelSeg button {flex:1;min-width:0;height:26px;padding:0 6px;border:0;border-radius:6px;background:none;color:var(--dim);font-size:11.5px;font-weight:600;white-space:nowrap}
+    .subModelSeg button.active {background:var(--tint);color:var(--accent2)}
     .subTranscriptHead {margin-top:12px}
     .subList {display:flex;flex-direction:column;gap:5px;padding-bottom:4px}
-    .subCue {padding:7px 9px 8px 10px;background:transparent;border:1px solid var(--line);border-radius:10px;transition:border-color .14s,background .14s}
+    .subCue {padding:7px 9px 8px 10px;background:transparent;border:1px solid var(--line);border-radius:12px;transition:border-color .14s,background .14s}
     .subCue:hover {background:color-mix(in srgb,var(--surface),transparent 45%);border-color:var(--line2)}
     .subCue.active {border-color:var(--tint-line);background:color-mix(in srgb,var(--surface),var(--accent) 7%);box-shadow:inset 3px 0 0 var(--accent)}
     .subCueTop {display:flex;align-items:center;justify-content:space-between;gap:4px;margin-bottom:3px}
@@ -159,7 +163,11 @@
     .subLaneSeg {position:absolute;top:0;bottom:0;height:auto;min-width:3px;border-radius:3px;background:color-mix(in srgb,var(--accent) 30%,transparent);border:0;padding:0;cursor:pointer;display:block;transition:background .12s}
     .subLaneSeg:hover {background:color-mix(in srgb,var(--accent) 62%,transparent)}
     .subLaneSeg.active {background:var(--accent)}
-    .controls {height:44px;flex:none;font-variant-numeric:tabular-nums;gap:6px}
+    .controls {height:54px;flex:none;font-variant-numeric:tabular-nums;gap:6px}
+    #play {width:40px;height:40px;margin-right:8px;border-radius:50%;background:var(--accent);color:var(--ink)}
+    #play:hover {background:var(--accent);filter:brightness(1.09)}
+    #play svg {width:18px;height:18px}
+    #clock {font-family:Brand,"Segoe UI",sans-serif;font-weight:800;font-size:16px}
     input[type=range] {height:4px;cursor:pointer;margin:0}
     #seek {width:100%;margin:12px 0 4px}
     #volume {width:clamp(52px,8vw,110px)}
@@ -169,12 +177,12 @@
     #left-side {flex:1;min-width:0;display:flex;flex-direction:column;gap:10px}
     #editBar {display:flex;align-items:center;gap:6px;flex:none}
     #saveGroup {display:flex;gap:1px;margin-left:6px}
-    #saveGroup #save {border-radius:8px 0 0 8px}
-    #saveSize {position:relative;width:30px;height:38px;background:var(--accent);color:var(--ink);border-radius:0 8px 8px 0;justify-content:center}
+    #saveGroup #save {border-radius:10px 0 0 10px}
+    #saveSize {position:relative;width:30px;height:38px;background:var(--accent);color:var(--ink);border-radius:0 10px 10px 0;justify-content:center}
     #saveSize:hover {filter:brightness(1.09)}
     #saveSize:focus-within {outline:2px solid var(--accent);outline-offset:2px}
     #saveSize select {position:absolute;inset:0;width:100%;height:100%;opacity:0;background:var(--surface);color:var(--fg)}
-    #saveGroup.whole #save {border-radius:8px}
+    #saveGroup.whole #save {border-radius:10px}
     #saveGroup.whole #saveSize {display:none}
     /* Draw dropdown menus in the app's own style instead of the plain Windows list. */
     select,select::picker(select) {appearance:base-select}
@@ -188,7 +196,7 @@
     option:checked {background:var(--tint);color:var(--accent)}
     option:disabled {background:none;color:var(--dim);opacity:.5;cursor:default}
     option::checkmark {order:1;margin-left:auto;content:"✓"}
-    aside {width:clamp(356px,30vw,412px);flex:none;display:flex;min-height:0;overflow:hidden;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:0}
+    aside {width:clamp(356px,30vw,412px);flex:none;display:flex;min-height:0;overflow:hidden;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:0}
     #toolPane {flex:1;min-width:0;display:flex;flex-direction:column;min-height:0;position:relative}
     #toolHeader {padding:13px 13px 11px 14px;border-bottom:1px solid var(--line);background:radial-gradient(120% 130% at 0% 0%,color-mix(in srgb,var(--accent) 12%,transparent) 0%,transparent 68%);display:flex;align-items:center;gap:10px;flex:none}
     #toolBadge {width:34px;height:34px;border-radius:10px;background:var(--tint);border:1px solid var(--tint-line);color:var(--accent2);display:grid;place-items:center;flex:none}
@@ -198,8 +206,8 @@
     #subMoreBtn {width:30px;height:30px;padding:0;border-radius:8px;border:1px solid transparent;background:none;color:var(--dim);flex:none}
     #subMoreBtn:hover,#subMoreBtn.open {background:var(--surface);border-color:var(--line);color:var(--fg)}
     #subMoreBtn svg {stroke-width:2.6}
-    #subMoreMenu {position:absolute;top:52px;right:12px;width:180px;background:var(--surface);border:1px solid var(--line2);border-radius:12px;padding:5px;box-shadow:0 14px 36px #0008;z-index:30;display:flex;flex-direction:column;gap:2px}
-    #subMoreMenu button {justify-content:flex-start;height:32px;padding:0 9px;gap:9px;border:0;border-radius:8px;background:none;color:var(--fg);font-size:12px;font-weight:600}
+    #subMoreMenu {position:absolute;top:52px;right:12px;min-width:196px;width:max-content;max-width:240px;background:var(--surface);border:1px solid var(--line2);border-radius:12px;padding:5px;box-shadow:0 14px 36px #0008;z-index:30;display:flex;flex-direction:column;gap:2px}
+    #subMoreMenu button {justify-content:flex-start;height:32px;padding:0 9px;gap:9px;border:0;border-radius:8px;background:none;color:var(--fg);font-size:12px;font-weight:600;white-space:nowrap}
     #subMoreMenu button svg {width:14px;height:14px;color:var(--dim)}
     #subMoreMenu button:hover {background:var(--hover)}
     #subMoreMenu button.danger {color:var(--danger)}
@@ -218,14 +226,19 @@
     aside input[type=range] {width:100%;margin:8px 0}
     aside small {margin-top:10px}
     .pair {display:grid;grid-template-columns:1fr 1fr;gap:10px}
+    .pair + .pair {margin-top:10px}
     .pair > div {min-width:0}
+    .pair > button {padding:0 4px;font-size:12px}
+    #result {display:flex;flex-direction:column;gap:2px;margin-top:14px;padding:14px;border-radius:12px;background:var(--tint);border:1px solid var(--tint-line)}
+    #result b {font-family:Brand,"Segoe UI",sans-serif;font-weight:800;font-size:28px;line-height:1.15;letter-spacing:-.03em;color:var(--accent);font-variant-numeric:tabular-nums}
+    #result small {margin:0;color:var(--fg)}
     .wide {width:100%;margin-top:14px}
     .add {display:flex;gap:8px}
     .add button:first-child {flex:1}
     .add .danger {width:36px;padding:0}
-    .seg {display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:2px;padding:3px;background:var(--surface);border:1px solid var(--line);border-radius:8px}
+    .seg {display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:2px;padding:3px;background:var(--surface);border:1px solid var(--line);border-radius:10px}
     .seg.rows {grid-auto-flow:row;grid-template-columns:repeat(3,1fr)}
-    .seg button {height:27px;padding:0 4px;border:0;border-radius:6px;background:none;color:var(--dim)}
+    .seg button {height:32px;padding:0 4px;border:0;border-radius:6px;background:none;color:var(--dim)}
     .seg button.active {background:var(--tint);color:var(--accent)}
     #cut.active {color:var(--danger);background:#bd474721}
     details {margin-top:14px}
@@ -248,9 +261,14 @@
     #picker input[type=range]::-webkit-slider-thumb {appearance:none;width:15px;height:15px;border:2px solid white;border-radius:50%;box-shadow:0 0 0 1px black;background:none}
     #rgb {display:grid;grid-template-columns:repeat(3,auto 1fr);align-items:center;gap:5px;margin-top:12px;font-size:12px}
     #rgb input {padding:0 5px;height:28px}
-    #tools {font-variant-numeric:tabular-nums}
+    #tools {font-variant-numeric:tabular-nums;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:8px 10px 12px}
+    #ruler {position:absolute;left:0;right:0;top:-24px;height:24px;color:var(--dim);font-size:11px}
+    #ruler span {position:absolute;top:3px;transform:translateX(-50%)}
+    #ruler span:first-child {transform:none}
+    #ruler span::after {content:"";position:absolute;left:50%;bottom:-5px;width:1px;height:4px;background:var(--dim)}
+    #ruler span:first-child::after {left:0}
     #range {font-size:12px;margin-left:8px}
-    #track {position:relative;background:#22232b;height:clamp(58px,10vh,112px);margin:4px 8px 0;cursor:crosshair;touch-action:none;border-radius:5px}
+    #track {position:relative;background:#262029;height:clamp(58px,10vh,112px);margin:22px 8px 0;cursor:crosshair;touch-action:none;border-radius:6px}
     #strip {display:block;width:100%;height:100%;border-radius:5px}
     .shade,#selection,#needle,.grip {position:absolute;top:0;bottom:0}
     .shade {background:#08080cc9}
@@ -280,7 +298,7 @@
     .segment i:last-child {left:100%;margin-left:-3px}
     .lane.cover .segment {background:color-mix(in srgb,var(--surface),#52caba 16%);color:#79d8c6}
     .light .lane.cover .segment {color:#146255}
-    dialog {width:min(380px,90vw);color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:22px}
+    dialog {width:min(380px,90vw);color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:20px;padding:24px;box-shadow:0 18px 60px #0009}
     dialog::backdrop {background:#050509b8}
     dialog h2 {margin:0;font-size:18px}
     dialog p {margin:8px 0 22px;color:var(--dim);line-height:1.5}
@@ -312,9 +330,12 @@
       .subSwitches {gap:4px;padding-top:6px}
       .subCtrlRow {padding-top:6px}
       .subTranscriptHead {margin-top:9px}
+      #tools {padding-bottom:8px}
+      #result {margin-top:10px;padding:10px 12px}
       aside label {margin-top:9px}
       details {margin-top:8px}
-      .controls {height:38px}
+      .controls {height:44px}
+      #play {width:36px;height:36px}
     }
     @media(max-width:880px){
       header b {font-size:17px}
@@ -349,9 +370,9 @@
           <button class="icon" id="redo" title="Redo" aria-label="Redo" data-i="redo" disabled></button>
           <button class="quiet" id="reset" title="Clear every edit">Reset</button>
           <span class="hdrSep" aria-hidden="true"></span>
-          <button class="quiet" id="replace" title="Save over the original. The old version goes to the Recycle Bin.">Replace original</button>
+          <button class="quiet" id="replace" title="Save video changes over the original (old version goes to the Recycle Bin). Subtitles, text, and blur stay editable.">Replace original</button>
           <div id="saveGroup">
-            <button class="primary" id="save">Save copy</button>
+            <button class="primary" id="save" title="Save a new copy in your Library. Subtitles, text, and blur stay editable.">Save copy</button>
             <label id="saveSize" title="Size of the saved copy">
               <select aria-label="Size of the saved copy" id="resolution">
                 <option value="original">Original</option>
@@ -393,7 +414,7 @@
           <section id="tools">
             <div id="track">
               <canvas width="1320" height="140" id="strip"></canvas>
-              <div id="ruler" data-new aria-hidden="true"></div>
+              <div id="ruler" aria-hidden="true"></div>
               <div class="shade" id="left"></div>
               <div class="shade" id="right"></div>
               <div id="gap" hidden></div>
@@ -420,12 +441,23 @@
               <button id="subMoreBtn" title="Subtitle options" aria-label="Subtitle options" data-i="more" hidden></button>
               <div id="subMoreMenu" hidden>
                 <button id="subRegenMenu" data-i="refresh">Regenerate subtitles</button>
+                <button id="subRegenRegular" data-i="refresh" data-regen-model="regular" hidden>Regenerate with Regular</button>
+                <button id="subRegenLite" data-i="refresh" data-regen-model="lite" hidden>Regenerate with Lite</button>
+                <button id="subRegenCohere" data-i="refresh" data-regen-model="cohere" hidden>Regenerate with Cohere</button>
                 <button id="subSrt" data-i="download">Save .srt file</button>
                 <button id="subClear" class="danger" data-i="trash">Remove subtitles</button>
               </div>
             </div>
             <div id="toolBody">
               <div id="subtitlesPanel" class="panel" hidden>
+                <div id="subModelBar" class="subModelBar">
+                  <span>Model</span>
+                  <div id="subModelSeg" class="subModelSeg">
+                    <button type="button" data-sub-model="regular">Regular</button>
+                    <button type="button" data-sub-model="lite">Lite</button>
+                    <button type="button" data-sub-model="cohere" hidden>Cohere</button>
+                  </div>
+                </div>
                 <div id="subEmpty" class="subEmptyCard">
                   <div class="subEmptyIcon" data-i="subs"></div>
                   <h3>Add subtitles in one click</h3>
@@ -434,7 +466,7 @@
                   <div id="subEmptyNote" class="subEmptyNote">One-time 488 MB speech model · Runs 100% offline</div>
                 </div>
                 <div id="subDownloadPrompt" class="subCard" hidden>
-                  <p>Download offline speech model (<b id="subModelSize">488 MB</b>, one-time)? Runs 100% locally on your PC.</p>
+                  <p>Download <b id="subModelName">Regular</b> speech model (<b id="subModelSize">488 MB</b>, one-time)? Runs 100% locally on your PC.</p>
                   <div class="subCardRow">
                     <button id="subConfirmDl" class="primary">Download &amp; generate</button>
                     <button id="subCancelDl">Cancel</button>
@@ -525,7 +557,7 @@
                   <div><label for="startTime" id="startLabel">Start</label><input id="startTime" type="text" inputmode="decimal"></div>
                   <div><label for="endTime" id="endLabel">End</label><input id="endTime" type="text" inputmode="decimal"></div>
                 </div>
-                <div class="pair" data-new>
+                <div class="pair">
                   <button id="startHere"></button><button id="endHere"></button>
                 </div>
                 <button class="danger wide" id="undoCut" data-i="trash" hidden>Remove cut</button>
@@ -628,7 +660,7 @@
             </select>
             <small>Changes the whole clip. Voices keep their normal pitch.</small>
           </div>
-          <div id="result" data-new><small>Your saved copy</small><b id="resultLength"></b><small id="resultNote"></small></div>
+          <div id="result"><small>Your saved copy</small><b id="resultLength"></b><small id="resultNote"></small></div>
             </div>
           </div>
           <div id="tabs" role="tablist" aria-label="Editing tools">
@@ -643,7 +675,8 @@
         </aside>
       </div>
       <div class="row" id="actions">
-        <button id="lib" data-i="folder">Show in folder</button
+        <button id="copyClip" data-i="copy" title="Copy clip with edits baked in, ready to paste">Copy clip</button
+        ><button id="lib" data-i="folder">Show in folder</button
         ><button id="open" data-i="external">Open file</button>
         <div class="grow"></div>
         <button id="delete" data-i="trash">Delete</button>
@@ -667,7 +700,6 @@
     </dialog>
   </main>
   <script>
-    const newLook = document.documentElement.classList.contains("new");
     const $ = (id) => document.getElementById(id),
       icons = {
         cover: "M3 5h18v14H3zM3 13l8-8M5 19L19 5M13 19l8-8",
@@ -697,6 +729,7 @@
         drag: "M8 9l4-4 4 4M8 15l4 4 4-4",
         more: "M6 12h.01M12 12h.01M18 12h.01",
         crop: "M6 2v14a2 2 0 0 0 2 2h14M18 22V8a2 2 0 0 0-2-2H2",
+        copy: "M9 9H20V20H9ZM5 15H4V4H15V5",
       };
     const TOOL_META = {
       trim: { title: "Trim", icon: "trim", note: "Keep the best part, or cut out a pause." },
@@ -948,11 +981,15 @@
     function hasCrop() {
       return Array.isArray(cropRect) && (cropRect[0] > 0.001 || cropRect[1] > 0.001 || cropRect[2] < 0.999 || cropRect[3] < 0.999);
     }
+    function hasVideoEdits() {
+      const e = editState();
+      return a > 0 || b < duration || has || !!e.height || !!e.max_mb || e.speed !== 1 || e.volume !== 1 ||
+        !!e.fade_in || !!e.fade_out || hasCrop();
+    }
     function untouched() {
       const e = editState();
-      return a <= 0 && b >= duration && !has && !e.height && !e.max_mb && e.speed === 1 && e.volume === 1 &&
-        !e.fade_in && !e.fade_out && !e.overlays.covers.length && !e.overlays.texts.some(t => t.text.trim()) &&
-        !e.subtitles.cues.length && !hasCrop();
+      return !hasVideoEdits() && !e.overlays.covers.length && !e.overlays.texts.some(t => t.text.trim()) &&
+        !e.subtitles.cues.length;
     }
     // Long clips with only a trim or a cut are copied, so a kept part starts on the nearest keyframe.
     function canMoveCut() {
@@ -964,24 +1001,35 @@
     }
     const dialog = $("discardDialog");
     function editState() {
+      const overlays = collectLayers();
+      const outDims = cropOutputDims();
+      const layoutDims = { w: outDims.w || v.videoWidth || 1920, h: outDims.h || v.videoHeight || 1080 };
+      const textsWithInk = overlays.texts.map(c => {
+        const str = c.text.trim();
+        if (!str) return c;
+        const p = layoutText(str, layoutDims, c);
+        return { ...c, ink: p.ink, export_center: [p.x, p.y], export_scale: p.scale };
+      });
       return {
+        duration,
         start: a, end: b, cut: has ? [l, r] : null,
         volume: +$("level").value / 100,
         fade_in: fade("fadein"), fade_out: fade("fadeout"),
         height: [0, 1080, 720, 480, 0][$("resolution").selectedIndex],
         max_mb: $("resolution").value === "discord" ? 20 : 0,
         exact,
-        speed:speed(), overlays:collectLayers(),
+        speed:speed(), overlays:{ covers: overlays.covers, texts: textsWithInk },
         subtitles: structuredClone(subtitles),
         crop: !info.audio && hasCrop() ? cropRect.map(n => +n.toFixed(6)) : null,
+        crop_ratio: hasCrop() ? cropRatio : null,
       };
     }
     function restoreEdit(state) {
-      a = Math.max(0, Math.min(duration, Number(state.start) || 0));
-      b = Math.max(
-        a,
-        Math.min(duration, Number.isFinite(state.end) ? state.end : duration),
-      );
+      const rawStart = Number(state.start) || 0;
+      const rawEnd = Number(state.end);
+      const hasExplicitRange = Number.isFinite(rawEnd) && rawEnd > rawStart;
+      a = hasExplicitRange ? Math.max(0, Math.min(duration, rawStart)) : 0;
+      b = hasExplicitRange ? Math.max(a, Math.min(duration, rawEnd)) : duration;
       exact = !!state.exact;
       cut = false;
       has = Array.isArray(state.cut) && state.cut.length === 2;
@@ -1021,30 +1069,38 @@
       $("resolution").selectedIndex =
         resIdx >= 0 && !$("resolution").options[resIdx].disabled ? resIdx : 0;
       $("speed").value = String(state.speed || 1);
-      texts = state.overlays?.texts?.slice() ?? (state.text ? [{...state,fades:state.overlays?.fades}] : []);
-      covers = state.overlays?.covers?.slice() ?? (state.overlays?.cover ? [state.overlays.cover] : []);
+      texts = structuredClone(state.overlays?.texts ?? (state.text ? [{...state,fades:state.overlays?.fades}] : []));
+      covers = structuredClone(state.overlays?.covers ?? (state.overlays?.cover ? [state.overlays.cover] : []));
       textIndex = Math.max(0,Math.min(textIndex,texts.length-1));
       coverIndex = Math.max(0,Math.min(coverIndex,covers.length-1));
       cover = covers[coverIndex] || null;
       loadText(texts[textIndex]);
-      if (state.subtitles && Array.isArray(state.subtitles.cues)) {
+      if (info.subtitlesEnabled && state.subtitles && Array.isArray(state.subtitles.cues)) {
         subtitles = { ...defaultSubtitles(), ...structuredClone(state.subtitles) };
       } else {
         subtitles = defaultSubtitles();
       }
       subEditTarget = null;
       cropRect = Array.isArray(state.crop) && state.crop.length === 4 ? state.crop.slice() : null;
+      if (typeof state.crop_ratio === "string" && state.crop_ratio in CROP_RATIOS) cropRatio = state.crop_ratio;
       if (!hasCrop()) cropRatio = "free";
       syncCropControls();
       syncSubtitleControlsFromState();
       renderSubtitleList();
       renderSubtitleLane();
     }
+    function withoutOverlays(state) {
+      if (!state || typeof state !== "object") return state;
+      const { subtitles: _subs, overlays: _ov, ...rest } = state;
+      return rest;
+    }
     function isDirty() {
+      // Subtitles, text, and blur auto-save automatically; only unsaved video changes prompt on leave.
       return (
         editor &&
         !!savedEdit &&
-        JSON.stringify(editState()) !== JSON.stringify(exporting || savedEdit)
+        JSON.stringify(withoutOverlays(editState())) !==
+          JSON.stringify(withoutOverlays(exporting || savedEdit))
       );
     }
     let draftTimer = 0,
@@ -1157,6 +1213,18 @@
     }
     $("undo").onclick = () => stepEdit(false);
     $("redo").onclick = () => stepEdit(true);
+    function flushAllActiveInputs() {
+      if (!inline.hidden) {
+        $("caption").value = inline.value;
+        inline.hidden = true;
+        captionLive.classList.remove("editing");
+      }
+      flushActiveSubInput();
+      if (document.activeElement && document.activeElement.matches("input,textarea")) {
+        document.activeElement.blur();
+      }
+      flushDraft(true);
+    }
     function requestLeave(closePlayer) {
       if (dialog.open) {
         if (closePlayer) send("stay");
@@ -1164,6 +1232,7 @@
       }
       $("replaceDialog").close();
       leavePlayer = closePlayer;
+      if (editor) flushAllActiveInputs();
       if (isDirty()) {
         v.pause();
         dialog.showModal();
@@ -1185,7 +1254,19 @@
       dialog.close();
       if (leavePlayer) send("close");
       else {
+        const keepSubs = structuredClone(subtitles);
+        const keepOverlays = structuredClone(collectLayers());
         restoreEdit(exporting || savedEdit);
+        subtitles = keepSubs;
+        texts = keepOverlays.texts;
+        covers = keepOverlays.covers;
+        textIndex = Math.max(0, Math.min(textIndex, texts.length - 1));
+        coverIndex = Math.max(0, Math.min(coverIndex, covers.length - 1));
+        cover = covers[coverIndex] || null;
+        loadText(texts[textIndex]);
+        syncSubtitleControlsFromState();
+        renderSubtitleList();
+        renderSubtitleLane();
         resetHistory();
         mode(false);
       }
@@ -1194,7 +1275,11 @@
       const size = $("resolution");
       $("save").disabled = size.disabled = busy;
       $("replace").disabled = busy || untouched();
-      $("replace").textContent = replacing ? "Replacing…" : "Replace original";
+      $("replace").textContent = replacing
+        ? "Replacing…"
+        : hasVideoEdits()
+          ? "Replace original"
+          : "Save overlays";
       $("save").textContent = busy && !replacing ? "Saving…" : "Save copy" + (size.selectedIndex ?
         ` (${size.value === "discord" ? "Discord" : size.value})` : "");
     }
@@ -1239,6 +1324,7 @@
       v.src = "/media";
     }
     function mode(on) {
+      if (!on && editor && !restoring) flushAllActiveInputs();
       if (editor !== on && !restoring) send(on ? "editing" : "viewing");
       editor = on;
       v.pause();
@@ -1278,6 +1364,7 @@
       }
       if (!busy) message("");
       render();
+      requestAnimationFrame(() => live());
       if (on && loaded && !restoring) {
         syncPos(true);
         syncDraft(true);
@@ -1290,6 +1377,7 @@
       document.body.classList.toggle("full", on);
       $("seek").hidden = editor && !on;
       render();
+      requestAnimationFrame(() => paintSubtitleLive(v.currentTime));
     }
     let openTab = "trim";
     function updateToolHeader() {
@@ -1311,7 +1399,7 @@
       if (name !== "trim") cut = false;
       closePicker();
       closeSubMoreMenu();
-      $("result").hidden = !newLook || name !== "trim" && name !== "speed";
+      $("result").hidden = name !== "trim" && name !== "speed";
       for (const button of document.querySelectorAll("#tabs button")) {
         const on = button.dataset.tab === name;
         button.classList.toggle("active", on);
@@ -1331,7 +1419,7 @@
         return;
       }
       duration = b = v.duration;
-      if (newLook) drawRuler();
+      drawRuler();
       renderSubtitleLane();
       $("seek").max = duration;
       $("edit").disabled = !!info.editingError;
@@ -1401,6 +1489,30 @@
         syncDraft(true);
         send("loaded");
       } else {
+        if (info.savedEdit && typeof info.savedEdit === "object") {
+          // Restore saved editable overlays (subtitles, text, blur/color covers) onto the clean clip.
+          const ov = info.savedEdit.overlays;
+          texts = structuredClone(ov?.texts ?? []);
+          covers = structuredClone(ov?.covers ?? []);
+          textIndex = Math.max(0, Math.min(textIndex, texts.length - 1));
+          coverIndex = Math.max(0, Math.min(coverIndex, covers.length - 1));
+          cover = covers[coverIndex] || null;
+          loadText(texts[textIndex]);
+          if (
+            info.subtitlesEnabled &&
+            info.savedEdit.subtitles &&
+            Array.isArray(info.savedEdit.subtitles.cues) &&
+            info.savedEdit.subtitles.cues.length > 0
+          ) {
+            subtitles = {
+              ...defaultSubtitles(),
+              ...structuredClone(info.savedEdit.subtitles),
+            };
+          }
+          syncSubtitleControlsFromState();
+          renderSubtitleList();
+          renderSubtitleLane();
+        }
         savedEdit = editState();
         resetHistory();
         const enterEditor = info.startEditing && !info.editingError;
@@ -1423,6 +1535,7 @@
         }
         restoring = false;
         loaded = true;
+        render();
         if (editor) {
           syncPos(true);
           syncDraft(true);
@@ -1834,9 +1947,9 @@
       Object.assign(label.style,{width:width+"px",height:height+"px",zIndex:20+index,
         transform:"translate(-50%,-50%)",
         left:rect.x+x+"px",top:rect.y+y+"px",fontSize:bound(font,16,28)+"px"});
-      label.classList.toggle("selected",label === captionLive && v.paused && !$("textPanel").hidden);
+      label.classList.toggle("selected",editor && label === captionLive && v.paused && !$("textPanel").hidden);
       const alpha = fadeAt(layer,t);
-      pen.canvas.style.opacity = v.paused && !preview && label === captionLive ? 1 : alpha;
+      pen.canvas.style.opacity = editor && v.paused && !preview && label === captionLive ? 1 : alpha;
       const key = JSON.stringify([str,w,h,style,font,layer.color,devicePixelRatio]);
       if (label.paintKey === key) return;
       label.paintKey = key;
@@ -1906,7 +2019,7 @@
     };
     function paintCover(layer, {x,y,w,h}, node, index) {
       const [x0,y0,x1,y1] = layer.rect;
-      node.classList.toggle("selected",node === shape && v.paused && !$("coverPanel").hidden);
+      node.classList.toggle("selected",editor && node === shape && v.paused && !$("coverPanel").hidden);
       Object.assign(node.style,{left:x+w*x0+"px",top:y+h*y0+"px",zIndex:1+index,
         width:w*(x1-x0)+"px",height:h*(y1-y0)+"px",background:layer.blur ? "transparent" : layer.color,
         backdropFilter:layer.blur ? `blur(${h*.027}px)` : "none"});
@@ -1915,16 +2028,20 @@
     function paintLayers(t) {
       let showCover = false, showText = false;
       const visible = new Set();
-      if (editor && v.videoWidth && v.clientHeight && (full || openTab !== "crop")) {
+      shape.style.pointerEvents = editor ? "" : "none";
+      captionLive.style.pointerEvents = editor ? "" : "none";
+      if (v.videoWidth && v.clientHeight && (!editor || full || openTab !== "crop")) {
         const rect = imageRect(), text = currentText();
-        const {scale,max} = layoutText(text.text.trim(),rect,text);
-        $("size").disabled = !text.text.trim();
-        $("size").value = 1000*Math.sqrt(Math.max(0,(scale-.4)/Math.max(.001,max-.4)));
-        $("sizeValue").textContent = Math.round(scale*100)+"%";
+        if (editor) {
+          const {scale,max} = layoutText(text.text.trim(),rect,text);
+          $("size").disabled = !text.text.trim();
+          $("size").value = 1000*Math.sqrt(Math.max(0,(scale-.4)/Math.max(.001,max-.4)));
+          $("sizeValue").textContent = Math.round(scale*100)+"%";
+        }
         function draw(layer,index,isCover) {
           if (!layer || t < layer.from || t >= layer.to) return;
           const active = index === (isCover ? coverIndex : textIndex);
-          if (!isCover && !layer.text.trim() && !(active && !inline.hidden)) return;
+          if (!isCover && !layer.text.trim() && !(editor && active && !inline.hidden)) return;
           let node = isCover ? shape : captionLive;
           if (!active) {
             const key = `${isCover}:${index}`;
@@ -1933,21 +2050,21 @@
               const extra = document.createElement("div");
               extra.className = "extraLayer";
               if (!isCover) extra.append(document.createElement("canvas"));
-              extra.onclick = () => selectLayer(isCover,index);
+              extra.onclick = () => { if (editor) selectLayer(isCover,index); };
               $("surface").append(extra);
               extraNodes.set(key,extra);
             }
             node = extraNodes.get(key);
-            node.style.pointerEvents = !isCover && !$("coverPanel").hidden ? "none" : "";
+            node.style.pointerEvents = !editor ? "none" : (!isCover && !$("coverPanel").hidden ? "none" : "");
           }
           if (node === shape) showCover = true;
           if (node === captionLive) showText = true;
           if (isCover) paintCover(layer,rect,node,index);
           else paintText(layer,rect,t,node,index);
         }
-        covers.forEach((c,i) => draw(i === coverIndex ? cover : c,i,true));
-        texts.forEach((c,i) => draw(i === textIndex ? text : c,i,false));
-        if (!texts.length) draw(text,0,false);
+        covers.forEach((c,i) => draw(i === coverIndex && editor ? cover : c,i,true));
+        texts.forEach((c,i) => draw(i === textIndex && editor ? text : c,i,false));
+        if (editor && !texts.length) draw(text,0,false);
       }
       shape.hidden = !showCover;
       captionLive.hidden = !showText;
@@ -2050,8 +2167,11 @@
     }
     function live() {
       const t = v.currentTime;
-      $("clock").textContent = stamp(t);
+      $("seek").min = 0;
+      $("seek").max = duration;
       $("seek").value = t;
+      $("clock").textContent = stamp(t);
+      $("total").textContent = "/ " + stamp(duration);
       $("needle").style.left = pct(t);
       updateTrimHereLabels(t);
       updateCropViewport();
@@ -2062,7 +2182,7 @@
       sound();
     }
     function render() {
-      collectLayers();
+      if (editor) collectLayers();
       renderLayers();
       const rate = editor ? speed() : 1;
       if (v.playbackRate !== rate) v.playbackRate = rate;
@@ -2160,6 +2280,7 @@
         if (v.currentTime >= b) {
           v.pause();
           v.currentTime = b;
+          live();
           return;
         }
         if (has && v.currentTime >= l && v.currentTime < r) v.currentTime = r;
@@ -2168,6 +2289,7 @@
       syncPos(false);
       raf = requestAnimationFrame(tick);
     }
+    v.onloadeddata = () => live();
     v.onplay = () => {
       cancelAnimationFrame(raf);
       render();
@@ -2278,6 +2400,7 @@
     $("back").onclick = () => (requestLeave(!editor));
     $("edit").onclick = () => mode(true);
     $("delete").onclick = () => send("delete");
+    $("copyClip").onclick = () => send("copy_clip");
     $("lib").onclick = $("reveal").onclick = () => send("folder");
     $("open").onclick = () => {
       v.pause();
@@ -2666,7 +2789,16 @@
       }
     };
     $("save").onclick = () => save(false);
-    $("replace").onclick = () => info.confirmReplace ? $("replaceDialog").showModal() : save(true);
+    $("replace").onclick = () => {
+      if (!hasVideoEdits()) {
+        flushAllActiveInputs();
+        send("flush_edits");
+        mode(false);
+        message("Saved. You can edit subtitles, text, and blur anytime.");
+        return;
+      }
+      info.confirmReplace ? $("replaceDialog").showModal() : save(true);
+    };
     $("replaceCancel").onclick = () => $("replaceDialog").close();
     $("replaceConfirm").onclick = () => {
       $("replaceDialog").close();
@@ -2695,7 +2827,7 @@
       job.overlays.texts = job.overlays.texts.filter(c=>c.text.trim()).map(c => {
         const text = c.text.trim();
         const p = layoutText(text, layoutDims, c);
-        return {...c,text,center:[p.x,p.y],caption_scale:p.scale,ink:p.ink};
+        return {...c,text,center:[p.x,p.y],caption_scale:p.scale,export_center:[p.x,p.y],export_scale:p.scale,ink:p.ink};
       });
       send("save:" + JSON.stringify(job));
       syncDraft(true);
@@ -2708,14 +2840,16 @@
     frameLabel("Save frame");
     $("frame").onclick = () => {
       if (!v.videoWidth || v.readyState < 2) return;
-      const out = editor && hasCrop() ? cropOutputDims() : { cx: 0, cy: 0, w: v.videoWidth, h: v.videoHeight };
+      const showCrop = editor && !info.audio && hasCrop() && (full || openTab !== "crop");
+      const showOverlays = !info.audio && (!editor || full || openTab !== "crop");
+      const out = showCrop ? cropOutputDims() : { cx: 0, cy: 0, w: v.videoWidth, h: v.videoHeight };
       const w = out.w, h = out.h, t = v.currentTime;
       const canvas = document.createElement("canvas"), art = canvas.getContext("2d");
       canvas.width = w;
       canvas.height = h;
       art.drawImage(v, out.cx, out.cy, w, h, 0, 0, w, h);
-      if (editor) {
-        collectLayers();
+      if (showOverlays) {
+        if (editor) collectLayers();
         const showing = layer => t >= layer.from && t < layer.to;
         for (const {rect:[x0,y0,x1,y1],blur,color} of covers.filter(showing)) {
           art.save();
@@ -2747,7 +2881,7 @@
           art.drawImage(ink,p.x*w-p.w/2,p.y*h-p.h/2);
           art.globalAlpha = 1;
         }
-        drawSubtitleOnCanvas(art, w, h, t, false);
+        if (info.subtitlesEnabled) drawSubtitleOnCanvas(art, w, h, t, false);
       }
       $("frame").disabled = true;
       frameLabel("Saving…");
@@ -2871,21 +3005,65 @@
       return [[a, b]];
     }
 
+    function activeSubModelMeta() {
+      const key = info.subEngine || "regular";
+      const models = info.subModels || {};
+      const m = models[key] || { ready: !!info.subModelReady, mb: info.subModelMb || 488 };
+      const label = key === "lite" ? "Lite" : key === "cohere" ? "Cohere" : "Regular";
+      const detail = key === "lite"
+        ? "Faster & smaller (11 languages)"
+        : key === "cohere"
+          ? "Labs English model"
+          : "Best accuracy (25 languages)";
+      return { key, label, detail, ready: !!m.ready, mb: m.mb || 488 };
+    }
+
     function syncSubtitleControlsFromState() {
       const hasCues = subtitles.cues.length > 0;
+      const meta = activeSubModelMeta();
+      info.subModelReady = meta.ready;
+      info.subModelMb = meta.mb;
+      $("subModelName").textContent = meta.label;
+      $("subModelSize").textContent = meta.mb + " MB";
+      const cohereBtn = document.querySelector("#subModelSeg [data-sub-model=cohere]");
+      if (cohereBtn) cohereBtn.hidden = !(info.subCohereLab || meta.key === "cohere");
+      for (const btn of document.querySelectorAll("#subModelSeg [data-sub-model]")) {
+        const on = btn.dataset.subModel === meta.key;
+        btn.classList.toggle("active", on);
+        btn.setAttribute("aria-pressed", on);
+        btn.disabled = subBusy;
+      }
       $("subEmpty").hidden = hasCues || subBusy || !$("subDownloadPrompt").hidden;
       $("subControls").hidden = !hasCues;
       $("subVideoControls").hidden = !!info.audio;
-      $("subEmptyNote").textContent = info.subModelReady
-        ? "Speech model ready · Runs 100% offline on your PC"
-        : `One-time ${info.subModelMb || 488} MB speech model · Runs 100% offline`;
+      $("subEmptyNote").textContent = meta.ready
+        ? `${meta.label} ready · ${meta.detail}`
+        : `One-time ${meta.mb} MB download · ${meta.detail}`;
       $("subHint").textContent = info.audio
         ? "Click any word to fix, export in ..."
         : "Click any word to fix";
       $("subClear").disabled = !hasCues || subBusy;
       $("subSrt").hidden = !hasCues;
-      $("subGen").disabled = subBusy;
+      const subGen = $("subGen");
+      subGen.disabled = subBusy;
+      subGen.innerHTML = meta.ready
+        ? icon("sparkle") + "Generate subtitles"
+        : icon("download") + "Download &amp; generate";
+      $("subRegenMenu").disabled = subBusy;
+      const models = info.subModels || {};
+      const otherModels = [
+        ["subRegenRegular", "regular", !!(models.regular && models.regular.ready)],
+        ["subRegenLite", "lite", !!(models.lite && models.lite.ready)],
+        ["subRegenCohere", "cohere", !!(info.subCohereLab && models.cohere && models.cohere.ready)],
+      ];
+      for (const [id, key, allowed] of otherModels) {
+        const el = $(id);
+        if (!el) continue;
+        el.hidden = !hasCues || key === meta.key || !allowed;
+        el.disabled = subBusy;
+      }
       $("subStyle").value = String(subtitles.style || 0);
+
       for (const btn of document.querySelectorAll("#subStyleGrid [data-sub-style]")) {
         const on = +btn.dataset.subStyle === (subtitles.style || 0);
         btn.classList.toggle("active", on);
@@ -2917,6 +3095,18 @@
       updateToolHeader();
       updateRailDots();
       saveLabel();
+    }
+
+    for (const btn of document.querySelectorAll("#subModelSeg [data-sub-model]")) {
+      btn.onclick = () => {
+        if (subBusy) return;
+        const choice = btn.dataset.subModel;
+        if (!choice || choice === (info.subEngine || "regular")) return;
+        info.subEngine = choice;
+        $("subDownloadPrompt").hidden = true;
+        send("sub_model:" + choice);
+        syncSubtitleControlsFromState();
+      };
     }
 
     for (const btn of document.querySelectorAll("#subStyleGrid [data-sub-style]")) {
@@ -2976,16 +3166,21 @@
       }
     });
 
-    function startSubGenNow() {
+    function startSubGenNow(overrideEngine) {
       $("subDownloadPrompt").hidden = true;
       closeSubMoreMenu();
       subBusy = true;
       subEditTarget = null;
+      const targetKey = overrideEngine || info.subEngine || "regular";
+      const targetReady = !!(info.subModels && info.subModels[targetKey] && info.subModels[targetKey].ready)
+        || (!overrideEngine && !!info.subModelReady);
       $("subProgressBox").hidden = false;
-      $("subProgressText").textContent = info.subModelReady ? "Preparing clip audio..." : "Starting download...";
+      $("subProgressText").textContent = targetReady ? "Preparing clip audio..." : "Starting download...";
       $("subProgressBar").style.width = "3%";
       syncSubtitleControlsFromState();
-      send("sub_gen:" + JSON.stringify({ ranges: subRangesForCurrentEdit() }));
+      const payload = { ranges: subRangesForCurrentEdit() };
+      if (overrideEngine) payload.engine = overrideEngine;
+      send("sub_gen:" + JSON.stringify(payload));
     }
 
     function requestSubGen() {
@@ -2998,8 +3193,19 @@
       }
       startSubGenNow();
     }
-    $("subGen").onclick = requestSubGen;
+    $("subGen").onclick = () => {
+      if (subBusy) return;
+      startSubGenNow();
+    };
     $("subRegenMenu").onclick = requestSubGen;
+    for (const btn of document.querySelectorAll("#subMoreMenu [data-regen-model]")) {
+      btn.onclick = () => {
+        if (subBusy) return;
+        const key = btn.dataset.regenModel;
+        if (!key) return;
+        startSubGenNow(key);
+      };
+    }
     $("subConfirmDl").onclick = () => startSubGenNow();
     $("subCancelDl").onclick = () => {
       $("subDownloadPrompt").hidden = true;
@@ -3043,7 +3249,11 @@
     function subDone(res) {
       subBusy = false;
       $("subProgressBox").hidden = true;
-      if (typeof res.modelReady === "boolean") info.subModelReady = res.modelReady;
+      if (typeof res.modelReady === "boolean") {
+        const eng = res.engine || info.subEngine || "regular";
+        if (info.subModels && info.subModels[eng]) info.subModels[eng].ready = res.modelReady;
+        info.subModelReady = activeSubModelMeta().ready;
+      }
       if (!editor) {
         syncSubtitleControlsFromState();
         return;
@@ -3109,7 +3319,7 @@
       const scale = subtitles.scale || 1;
       let fontPx = Math.max(12, Math.min(220, h * 0.062 * scale));
       const maxW = Math.max(60, w * 0.84);
-      const spaceFactor = style <= 1 ? 1.24 : 1.05;
+      const spaceFactor = style === 1 ? 1.75 : style === 0 ? 1.65 : style === 2 ? 1.45 : 1.25;
       const setFont = (px) => { ctx.font = `800 ${px}px "Brand", "Segoe UI", sans-serif`; };
 
       setFont(fontPx);
@@ -3193,7 +3403,7 @@
       if (style === 1) {
         const ab = boxes.find(b => b.idx === activeIdx);
         if (ab) {
-          const px = fontPx * 0.24, py = fontPx * 0.11;
+          const px = fontPx * 0.20, py = fontPx * 0.11;
           ctx.save();
           ctx.shadowColor = "rgba(0,0,0,0.52)";
           ctx.shadowBlur = Math.max(6, fontPx * 0.22);
@@ -3227,7 +3437,7 @@
           if (isAct !== passActive) continue;
           const txt = words[b.idx].text;
           if (style === 0 && isAct) {
-            const popPx = fontPx * 1.16;
+            const popPx = fontPx * 1.14;
             setFont(popPx);
             const pw = ctx.measureText(txt).width;
             drawOutlineWord(txt, popPx, b.x + (b.width - pw) / 2, b.cy - fontPx * 0.04, accent, true);
@@ -3246,7 +3456,7 @@
 
     function paintSubtitleLive(t) {
       const wrap = $("subtitleLive");
-      if (!editor || info.audio || !v.videoWidth || !subtitles.cues.length || (!full && openTab === "crop")) {
+      if (info.audio || !info.subtitlesEnabled || !v.videoWidth || !subtitles.cues.length || (editor && !full && openTab === "crop")) {
         wrap.hidden = true;
         subHitBoxes = [];
         subBounds = null;
@@ -3266,7 +3476,7 @@
       const ctx = canvas.getContext("2d");
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, rect.w, rect.h);
-      const shown = drawSubtitleOnCanvas(ctx, rect.w, rect.h, t, true);
+      const shown = drawSubtitleOnCanvas(ctx, rect.w, rect.h, t, editor);
       wrap.hidden = !shown;
       if (shown) {
         Object.assign(wrap.style, {
@@ -3275,9 +3485,11 @@
           width: rect.w + "px",
           height: rect.h + "px",
         });
-        if (subBounds) {
+        if (editor && subBounds) {
           const hintTop = subBounds.y1 + 6 < rect.h - 26 ? rect.y + subBounds.y1 + 6 : Math.max(8, rect.y + subBounds.y0 - 28);
           $("subDragHint").style.top = hintTop + "px";
+        } else {
+          $("subDragHint").classList.remove("show");
         }
       } else {
         $("subDragHint").classList.remove("show");
@@ -3842,7 +4054,7 @@
     };
 
     if (document.fonts && document.fonts.ready) {
-      document.fonts.ready.then(() => { if (editor) paintSubtitleLive(v.currentTime); });
+      document.fonts.ready.then(() => { paintSubtitleLive(v.currentTime); });
     }
     syncSubtitleControlsFromState();
     renderSubtitleLane();

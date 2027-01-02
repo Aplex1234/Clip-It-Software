@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use once_cell::sync::Lazy;
@@ -26,6 +26,186 @@ use super::winutil;
 pub const PARAKEET_ULTRA_URL: &str =
     "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8.tar.bz2";
 pub const PARAKEET_DOWNLOAD_MB: u32 = 488;
+pub const TINYASR_DOWNLOAD_MB: u32 = 207;
+pub const COHERE_NANO_DOWNLOAD_MB: u32 = 494;
+
+/// Hugging Face URLs, exact byte sizes, SHA-256 checksums, and filenames for
+/// Cohere Transcribe 2.0 Nano (int8, sherpa-onnx two-graph layout, Apache 2.0).
+const COHERE_NANO_FILES: &[(&str, &str, u64, &str)] = &[
+    (
+        "https://huggingface.co/Sporer/sherpa-onnx-cohere-transcribe-2.0-nano-int8/resolve/main/encoder.onnx",
+        "encoder.onnx",
+        2_434_985,
+        "c4ef6ee9a3f15c99b3ee709de848e1336fc1cc4d64480ab2edae7abecf9bf76c",
+    ),
+    (
+        "https://huggingface.co/Sporer/sherpa-onnx-cohere-transcribe-2.0-nano-int8/resolve/main/encoder.onnx.data",
+        "encoder.onnx.data",
+        371_791_872,
+        "3598ea22525ec29c7a4f59b13833fd98c68efb9df9cb84702de1c848307ddece",
+    ),
+    (
+        "https://huggingface.co/Sporer/sherpa-onnx-cohere-transcribe-2.0-nano-int8/resolve/main/decoder.onnx",
+        "decoder.onnx",
+        452_998,
+        "0550d6079c2e8e8dcf459efc915d31592a711d627bf4e480d1ae7bb74d160a4f",
+    ),
+    (
+        "https://huggingface.co/Sporer/sherpa-onnx-cohere-transcribe-2.0-nano-int8/resolve/main/decoder.onnx.data",
+        "decoder.onnx.data",
+        143_052_800,
+        "edcf36a57a2e885e1c1b0af3748481a068bc768226ec23b06d9307e14482a866",
+    ),
+    (
+        "https://huggingface.co/Sporer/sherpa-onnx-cohere-transcribe-2.0-nano-int8/resolve/main/tokens.txt",
+        "tokens.txt",
+        207_432,
+        "21ab6cd6f8e45f78021764f2e904e66434ff3a82508463a7f0a218eada320899",
+    ),
+];
+const COHERE_NANO_VERIFIED_STAMP: &str = "verified-v1.txt";
+
+const TINYASR_VAD_FILE: &str = "silero_vad.onnx";
+const TINYASR_LID_FILE: &str = "tinylid.bin";
+const TINYASR_PACK_WESTERN: &str = "en-es-it-pt.tzf";
+const TINYASR_PACK_SLAVIC: &str = "en-ru-uk.tzf";
+const TINYASR_PACK_FR_DE: &str = "fr-de.tzf";
+const TINYASR_PACK_ZH: &str = "zh.tzf";
+const TINYASR_PACK_JA: &str = "ja.tzf";
+const TINYASR_PACK_KO: &str = "ko.tzf";
+
+/// Languages supported across the 6 bundled TinyASR packs (auto-detected per speech segment via TinyLID).
+const TINYASR_CANDIDATES: &[&str] = &[
+    "en", "es", "it", "pt", "ru", "uk", "fr", "de", "zh", "ja", "ko",
+];
+
+/// Hugging Face URLs, compressed byte sizes, SHA-256 checksums, and extracted names for TinyASR
+/// (6 regional packs covering 11 languages + Silero VAD + TinyLID auto language detector).
+const TINYASR_FILES: &[(&str, &str, u64, &str)] = &[
+    (
+        "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/en-es-it-pt.tzf.gz",
+        TINYASR_PACK_WESTERN,
+        32_201_841,
+        "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20",
+    ),
+    (
+        "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/en-ru-uk.tzf.gz",
+        TINYASR_PACK_SLAVIC,
+        33_400_935,
+        "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53",
+    ),
+    (
+        "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/fr-de.tzf.gz",
+        TINYASR_PACK_FR_DE,
+        32_274_593,
+        "bad824503ae2250abab9004e36e863746e540209e01200a2294314e185a6b226",
+    ),
+    (
+        "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/zh.tzf.gz",
+        TINYASR_PACK_ZH,
+        37_248_428,
+        "533cd1ccf30fc6f4e0308dfa81f80f0323bacc51a927c1850a24e7a8e176bb59",
+    ),
+    (
+        "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/ja.tzf.gz",
+        TINYASR_PACK_JA,
+        38_764_152,
+        "a45ae9ceefd835f445129186d305162ee40a2c7603b2c8bd762e4a51cbb303d7",
+    ),
+    (
+        "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/ko.tzf.gz",
+        TINYASR_PACK_KO,
+        37_771_646,
+        "90628502ceb88b0d06f7d47a0d01f2a2c5be7ff5df940050c8a58837396a24f0",
+    ),
+    (
+        "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/silero_vad.onnx.gz",
+        TINYASR_VAD_FILE,
+        1_936_861,
+        "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+    ),
+    (
+        "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/tinylid.bin.gz",
+        TINYASR_LID_FILE,
+        3_877_996,
+        "40237963d6012b31ac8a62a3efe887f0a1a1a07ed6dd99bf0b3e48b739029876",
+    ),
+];
+const TINYASR_VERIFIED_STAMP: &str = "verified-v2.txt";
+
+fn tinyasr_pack_for_lang(lang: &str, prefer_slavic_en: bool) -> (&'static str, &'static str) {
+    match lang {
+        "ru" => (TINYASR_PACK_SLAVIC, "ru"),
+        "uk" => (TINYASR_PACK_SLAVIC, "uk"),
+        "es" => (TINYASR_PACK_WESTERN, "es"),
+        "it" => (TINYASR_PACK_WESTERN, "it"),
+        "pt" => (TINYASR_PACK_WESTERN, "pt"),
+        "fr" => (TINYASR_PACK_FR_DE, "fr"),
+        "de" => (TINYASR_PACK_FR_DE, "de"),
+        "zh" => (TINYASR_PACK_ZH, "zh"),
+        "ja" => (TINYASR_PACK_JA, "ja"),
+        "ko" => (TINYASR_PACK_KO, "ko"),
+        _ => (
+            if prefer_slavic_en {
+                TINYASR_PACK_SLAVIC
+            } else {
+                TINYASR_PACK_WESTERN
+            },
+            "en",
+        ),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubtitleEngine {
+    Parakeet,
+    TinyAsr,
+    CohereNano,
+}
+
+impl SubtitleEngine {
+    pub fn from_settings(s: &super::config::Settings) -> Self {
+        if s.subtitles_cohere_model {
+            Self::CohereNano
+        } else if s.subtitles_lite_model {
+            Self::TinyAsr
+        } else {
+            Self::Parakeet
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Parakeet => "regular",
+            Self::TinyAsr => "lite",
+            Self::CohereNano => "cohere",
+        }
+    }
+
+    pub fn from_lite(lite: bool) -> Self {
+        if lite {
+            Self::TinyAsr
+        } else {
+            Self::Parakeet
+        }
+    }
+
+    pub fn download_mb(self) -> u32 {
+        match self {
+            Self::Parakeet => PARAKEET_DOWNLOAD_MB,
+            Self::TinyAsr => TINYASR_DOWNLOAD_MB,
+            Self::CohereNano => COHERE_NANO_DOWNLOAD_MB,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Parakeet => "Parakeet",
+            Self::TinyAsr => "TinyASR",
+            Self::CohereNano => "Cohere Transcribe 2 Nano",
+        }
+    }
+}
 
 const MODEL_SR: i32 = 16_000;
 const SINGLE_PASS_LIMIT_S: f64 = 50.0;
@@ -65,6 +245,105 @@ const MODEL_FILES: &[(&str, u64, &str)] = &[
 ];
 
 static DOWNLOAD_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SavedSubtitleDraft {
+    size: u64,
+    modified_nanos: u128,
+    track: SubtitleTrack,
+}
+
+fn subtitle_drafts_dir() -> PathBuf {
+    version::data_dir().join("subtitle_drafts")
+}
+
+fn subtitle_draft_path_in(dir: &Path, clip_path: &Path) -> PathBuf {
+    let norm = clip_path
+        .to_string_lossy()
+        .replace('/', "\\")
+        .to_lowercase();
+    let hash = Sha256::digest(norm.as_bytes());
+    let mut hex = String::with_capacity(hash.len() * 2);
+    for b in hash {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    dir.join(format!("{hex}.json"))
+}
+
+fn clip_file_stamp(clip_path: &Path) -> Option<(u64, u128)> {
+    let meta = fs::metadata(clip_path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let nanos = meta
+        .modified()
+        .ok()?
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    Some((meta.len(), nanos))
+}
+
+fn load_clip_subtitles_in(dir: &Path, clip_path: &Path) -> Option<SubtitleTrack> {
+    let (size, modified_nanos) = clip_file_stamp(clip_path)?;
+    let raw = fs::read_to_string(subtitle_draft_path_in(dir, clip_path)).ok()?;
+    let draft: SavedSubtitleDraft = serde_json::from_str(&raw).ok()?;
+    if draft.size != size || draft.modified_nanos != modified_nanos {
+        return None;
+    }
+    if draft.track.is_empty() || draft.track.validate().is_err() {
+        return None;
+    }
+    Some(draft.track)
+}
+
+fn save_clip_subtitles_in(dir: &Path, clip_path: &Path, track: &SubtitleTrack) -> Result<()> {
+    if track.is_empty() {
+        delete_clip_subtitles_in(dir, clip_path);
+        return Ok(());
+    }
+    track.validate()?;
+    let Some((size, modified_nanos)) = clip_file_stamp(clip_path) else {
+        return Ok(());
+    };
+    fs::create_dir_all(dir).context("Could not create subtitle drafts folder")?;
+    let dest = subtitle_draft_path_in(dir, clip_path);
+    let draft = SavedSubtitleDraft {
+        size,
+        modified_nanos,
+        track: track.clone(),
+    };
+    let json = serde_json::to_vec(&draft).context("Could not encode subtitle draft")?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)
+        .context("Could not create temporary subtitle draft file")?;
+    tmp.write_all(&json)?;
+    tmp.flush()?;
+    tmp.persist(&dest)
+        .map_err(|e| anyhow!("Could not save subtitle draft: {}", e.error))?;
+    Ok(())
+}
+
+fn delete_clip_subtitles_in(dir: &Path, clip_path: &Path) {
+    let _ = fs::remove_file(subtitle_draft_path_in(dir, clip_path));
+}
+
+/// Load a clip's auto-saved editable subtitle track if one exists and still matches
+/// the clip file's size and modification timestamp.
+pub fn load_clip_subtitles(clip_path: &Path) -> Option<SubtitleTrack> {
+    load_clip_subtitles_in(&subtitle_drafts_dir(), clip_path)
+}
+
+/// Save an editable subtitle track for `clip_path` in a tiny companion JSON file under
+/// Clip it!'s data folder. Saving an empty track deletes any existing saved draft.
+pub fn save_clip_subtitles(clip_path: &Path, track: &SubtitleTrack) -> Result<()> {
+    save_clip_subtitles_in(&subtitle_drafts_dir(), clip_path, track)
+}
+
+/// Remove any saved editable subtitle draft for `clip_path`.
+pub fn delete_clip_subtitles(clip_path: &Path) {
+    delete_clip_subtitles_in(&subtitle_drafts_dir(), clip_path);
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SubtitleWord {
@@ -214,6 +493,14 @@ pub fn downloaded_model_dir() -> PathBuf {
     version::data_dir().join("models").join("parakeet-ultra")
 }
 
+pub fn downloaded_tinyasr_dir() -> PathBuf {
+    version::data_dir().join("models").join("tinyasr-en")
+}
+
+pub fn downloaded_cohere_nano_dir() -> PathBuf {
+    version::data_dir().join("models").join("cohere-nano")
+}
+
 fn downloaded_archive_part() -> PathBuf {
     version::data_dir()
         .join("models")
@@ -228,6 +515,22 @@ pub fn model_dir() -> PathBuf {
     downloaded_model_dir()
 }
 
+pub fn tinyasr_model_dir() -> PathBuf {
+    let bundled = version::resource("models/tinyasr-en");
+    if quick_tinyasr_check(&bundled) {
+        return bundled;
+    }
+    downloaded_tinyasr_dir()
+}
+
+pub fn cohere_nano_model_dir() -> PathBuf {
+    let bundled = version::resource("models/cohere-nano");
+    if quick_cohere_nano_check(&bundled) {
+        return bundled;
+    }
+    downloaded_cohere_nano_dir()
+}
+
 /// Fast existence + exact byte-size check for instant UI status (no 650 MB disk read).
 pub fn quick_model_check(dir: &Path) -> bool {
     MODEL_FILES.iter().all(|(name, size, _)| {
@@ -237,13 +540,49 @@ pub fn quick_model_check(dir: &Path) -> bool {
     })
 }
 
+pub fn quick_tinyasr_check(dir: &Path) -> bool {
+    dir.join(TINYASR_VERIFIED_STAMP).is_file()
+        && TINYASR_FILES.iter().all(|(_, name, _, _)| {
+            fs::metadata(dir.join(name))
+                .map(|m| m.is_file() && m.len() > 1024)
+                .unwrap_or(false)
+        })
+}
+
+pub fn quick_cohere_nano_check(dir: &Path) -> bool {
+    dir.join(COHERE_NANO_VERIFIED_STAMP).is_file()
+        && COHERE_NANO_FILES.iter().all(|(_, name, size, _)| {
+            fs::metadata(dir.join(name))
+                .map(|m| m.is_file() && m.len() == *size)
+                .unwrap_or(false)
+        })
+}
+
 pub fn is_model_installed() -> bool {
     quick_model_check(&model_dir())
 }
 
+pub fn is_engine_installed(engine: SubtitleEngine) -> bool {
+    match engine {
+        SubtitleEngine::Parakeet => is_model_installed(),
+        SubtitleEngine::TinyAsr => quick_tinyasr_check(&tinyasr_model_dir()),
+        SubtitleEngine::CohereNano => quick_cohere_nano_check(&cohere_nano_model_dir()),
+    }
+}
+
 /// Whether a downloaded subtitle model (or partial download) exists in user data and can be deleted.
 pub fn model_can_delete() -> bool {
-    dir_size_bytes(&downloaded_model_dir()) > 0 || downloaded_archive_part().is_file()
+    engine_can_delete(SubtitleEngine::Parakeet)
+}
+
+pub fn engine_can_delete(engine: SubtitleEngine) -> bool {
+    match engine {
+        SubtitleEngine::Parakeet => {
+            dir_size_bytes(&downloaded_model_dir()) > 0 || downloaded_archive_part().is_file()
+        }
+        SubtitleEngine::TinyAsr => dir_size_bytes(&downloaded_tinyasr_dir()) > 0,
+        SubtitleEngine::CohereNano => dir_size_bytes(&downloaded_cohere_nano_dir()) > 0,
+    }
 }
 
 fn dir_size_bytes(path: &Path) -> u64 {
@@ -265,8 +604,16 @@ fn dir_size_bytes(path: &Path) -> u64 {
 
 /// Approximate size on disk (in MB) of the downloaded subtitle model files.
 pub fn model_disk_size_mb() -> u64 {
-    let bytes = dir_size_bytes(&downloaded_model_dir())
-        .saturating_add(dir_size_bytes(&downloaded_archive_part()));
+    engine_disk_size_mb(SubtitleEngine::Parakeet)
+}
+
+pub fn engine_disk_size_mb(engine: SubtitleEngine) -> u64 {
+    let bytes = match engine {
+        SubtitleEngine::Parakeet => dir_size_bytes(&downloaded_model_dir())
+            .saturating_add(dir_size_bytes(&downloaded_archive_part())),
+        SubtitleEngine::TinyAsr => dir_size_bytes(&downloaded_tinyasr_dir()),
+        SubtitleEngine::CohereNano => dir_size_bytes(&downloaded_cohere_nano_dir()),
+    };
     if bytes == 0 {
         0
     } else {
@@ -276,8 +623,34 @@ pub fn model_disk_size_mb() -> u64 {
 
 /// Delete the downloaded offline subtitle model and any leftover partial archive.
 pub fn delete_model() -> Result<()> {
+    delete_engine(SubtitleEngine::Parakeet)
+}
+
+pub fn delete_engine(engine: SubtitleEngine) -> Result<()> {
     let _guard = DOWNLOAD_LOCK.lock();
-    delete_model_paths(&downloaded_model_dir(), &downloaded_archive_part())
+    match engine {
+        SubtitleEngine::Parakeet => {
+            delete_model_paths(&downloaded_model_dir(), &downloaded_archive_part())
+        }
+        SubtitleEngine::TinyAsr => {
+            let dir = downloaded_tinyasr_dir();
+            if dir.exists() {
+                fs::remove_dir_all(&dir).with_context(|| {
+                    "Close any clip currently generating subtitles and try again."
+                })?;
+            }
+            Ok(())
+        }
+        SubtitleEngine::CohereNano => {
+            let dir = downloaded_cohere_nano_dir();
+            if dir.exists() {
+                fs::remove_dir_all(&dir).with_context(|| {
+                    "Close any clip currently generating subtitles and try again."
+                })?;
+            }
+            Ok(())
+        }
+    }
 }
 
 fn delete_model_paths(dir: &Path, archive_part: &Path) -> Result<()> {
@@ -579,6 +952,314 @@ impl<R: Read, F: FnMut(u64, u64)> Read for CancelProgressReader<R, F> {
         }
         Ok(n)
     }
+}
+
+/// Ensure the requested offline subtitle engine is downloaded and verified on disk.
+pub fn ensure_engine(
+    engine: SubtitleEngine,
+    cancel: &std::sync::Arc<AtomicBool>,
+    on_progress: &mut dyn FnMut(Progress),
+) -> Result<PathBuf> {
+    match engine {
+        SubtitleEngine::Parakeet => ensure_model(cancel, on_progress),
+        SubtitleEngine::TinyAsr => ensure_tinyasr_model(cancel, on_progress),
+        SubtitleEngine::CohereNano => ensure_cohere_nano_model(cancel, on_progress),
+    }
+}
+
+/// Ensure Cohere Transcribe 2.0 Nano (int8, sherpa-onnx format) is downloaded and SHA-256 verified.
+pub fn ensure_cohere_nano_model(
+    cancel: &std::sync::Arc<AtomicBool>,
+    on_progress: &mut dyn FnMut(Progress),
+) -> Result<PathBuf> {
+    let bundled = version::resource("models/cohere-nano");
+    if quick_cohere_nano_check(&bundled) {
+        return Ok(bundled);
+    }
+    let dest = downloaded_cohere_nano_dir();
+    if quick_cohere_nano_check(&dest) {
+        return Ok(dest);
+    }
+
+    let _guard = loop {
+        if let Some(g) = DOWNLOAD_LOCK.try_lock() {
+            break g;
+        }
+        if cancel.load(Ordering::Relaxed) {
+            bail!("Cancelled");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    if quick_cohere_nano_check(&dest) {
+        return Ok(dest);
+    }
+    if cancel.load(Ordering::Relaxed) {
+        bail!("Cancelled");
+    }
+
+    fs::create_dir_all(&dest).context("creating Cohere Nano model folder")?;
+    let stage = tempfile::tempdir_in(&dest).context("creating Cohere Nano staging folder")?;
+    let total_all: u64 = COHERE_NANO_FILES.iter().map(|(_, _, sz, _)| *sz).sum();
+    let total_mb = total_all as f64 / 1_000_000.0;
+
+    on_progress(Progress {
+        stage: "downloading",
+        message: format!(
+            "Downloading Cohere Transcribe 2 Nano (0 / {COHERE_NANO_DOWNLOAD_MB} MB)..."
+        ),
+        fraction: 0.0,
+    });
+
+    let client = reqwest::blocking::Client::builder()
+        .connect_timeout(Duration::from_secs(20))
+        .tcp_keepalive(Duration::from_secs(15))
+        .timeout(None)
+        .build()?;
+
+    let mut completed_bytes = 0u64;
+    for &(url, out_name, expected_size, expected_sha) in COHERE_NANO_FILES {
+        if cancel.load(Ordering::Relaxed) {
+            bail!("Cancelled");
+        }
+        let file_path = stage.path().join(out_name);
+        let resp = client
+            .get(url)
+            .header("User-Agent", "ClipIt")
+            .send()
+            .with_context(|| format!("downloading {out_name}"))?
+            .error_for_status()
+            .with_context(|| format!("download returned an error for {out_name}"))?;
+
+        let file_total = resp.content_length().unwrap_or(expected_size);
+        let base_done = completed_bytes;
+        let mut reader = CancelProgressReader {
+            inner: resp.take(expected_size.saturating_add(4 << 20)),
+            cancel: Arc::clone(cancel),
+            read_bytes: 0,
+            total_bytes: file_total,
+            last_report: 0,
+            on_progress: |done: u64, _| {
+                let so_far = base_done.saturating_add(done);
+                let done_mb = so_far as f64 / 1_000_000.0;
+                let frac = (so_far as f32 / total_all.max(1) as f32).clamp(0.0, 1.0);
+                on_progress(Progress {
+                    stage: "downloading",
+                    message: format!(
+                        "Downloading Cohere Transcribe 2 Nano ({done_mb:.0} / {total_mb:.0} MB)..."
+                    ),
+                    fraction: frac * 0.96,
+                });
+            },
+        };
+
+        let mut hasher = Sha256::new();
+        let mut out = BufWriter::with_capacity(256 * 1024, fs::File::create(&file_path)?);
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            let n = reader.read(&mut buf).map_err(|e| {
+                if cancel.load(Ordering::Relaxed) {
+                    anyhow!("Cancelled")
+                } else {
+                    anyhow!("Download failed: {e}")
+                }
+            })?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+            out.write_all(&buf[..n])?;
+        }
+        out.flush()?;
+        drop(out);
+
+        let actual_size = fs::metadata(&file_path)?.len();
+        ensure!(
+            actual_size == expected_size,
+            "Downloaded {out_name} has unexpected size ({actual_size} != {expected_size})"
+        );
+        let actual_sha = format!("{:x}", hasher.finalize());
+        ensure!(
+            actual_sha == expected_sha,
+            "Downloaded {out_name} failed integrity check"
+        );
+        completed_bytes = completed_bytes.saturating_add(expected_size);
+    }
+
+    if cancel.load(Ordering::Relaxed) {
+        bail!("Cancelled");
+    }
+
+    for &(_, out_name, _, _) in COHERE_NANO_FILES {
+        let src = stage.path().join(out_name);
+        let dst = dest.join(out_name);
+        if dst.exists() {
+            let _ = fs::remove_file(&dst);
+        }
+        fs::rename(&src, &dst).with_context(|| format!("installing {out_name}"))?;
+    }
+    fs::write(dest.join(COHERE_NANO_VERIFIED_STAMP), b"ok\n")?;
+
+    on_progress(Progress {
+        stage: "ready",
+        message: "Cohere Transcribe 2 Nano model ready.".into(),
+        fraction: 1.0,
+    });
+    Ok(dest)
+}
+
+/// Ensure Telegram's TinyASR English pack + Silero VAD are downloaded, SHA-256 verified, and unpacked.
+pub fn ensure_tinyasr_model(
+    cancel: &std::sync::Arc<AtomicBool>,
+    on_progress: &mut dyn FnMut(Progress),
+) -> Result<PathBuf> {
+    let bundled = version::resource("models/tinyasr-en");
+    if quick_tinyasr_check(&bundled) {
+        return Ok(bundled);
+    }
+    let dest = downloaded_tinyasr_dir();
+    if quick_tinyasr_check(&dest) {
+        return Ok(dest);
+    }
+
+    let _guard = loop {
+        if let Some(g) = DOWNLOAD_LOCK.try_lock() {
+            break g;
+        }
+        if cancel.load(Ordering::Relaxed) {
+            bail!("Cancelled");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    if quick_tinyasr_check(&dest) {
+        return Ok(dest);
+    }
+    if cancel.load(Ordering::Relaxed) {
+        bail!("Cancelled");
+    }
+
+    fs::create_dir_all(&dest).context("creating TinyASR model folder")?;
+    let stage = tempfile::tempdir_in(&dest).context("creating TinyASR staging folder")?;
+    let total_all: u64 = TINYASR_FILES.iter().map(|(_, _, sz, _)| *sz).sum();
+    let total_mb = total_all as f64 / 1_000_000.0;
+
+    on_progress(Progress {
+        stage: "downloading",
+        message: format!("Downloading TinyASR subtitle model (0 / {TINYASR_DOWNLOAD_MB} MB)..."),
+        fraction: 0.0,
+    });
+
+    let client = reqwest::blocking::Client::builder()
+        .connect_timeout(Duration::from_secs(20))
+        .tcp_keepalive(Duration::from_secs(15))
+        .timeout(None)
+        .build()?;
+
+    let mut completed_bytes = 0u64;
+    for &(url, out_name, expected_size, expected_sha) in TINYASR_FILES {
+        if cancel.load(Ordering::Relaxed) {
+            bail!("Cancelled");
+        }
+        let gz_path = stage.path().join(format!("{out_name}.gz"));
+        let resp = client
+            .get(url)
+            .header("User-Agent", "ClipIt")
+            .send()
+            .with_context(|| format!("downloading {out_name}"))?
+            .error_for_status()
+            .with_context(|| format!("download returned an error for {out_name}"))?;
+
+        let file_total = resp.content_length().unwrap_or(expected_size);
+        let base_done = completed_bytes;
+        let mut reader = CancelProgressReader {
+            inner: resp.take(expected_size.saturating_add(4 << 20)),
+            cancel: Arc::clone(cancel),
+            read_bytes: 0,
+            total_bytes: file_total,
+            last_report: 0,
+            on_progress: |done: u64, _| {
+                let so_far = base_done.saturating_add(done);
+                let done_mb = so_far as f64 / 1_000_000.0;
+                let frac = (so_far as f32 / total_all.max(1) as f32).clamp(0.0, 1.0);
+                on_progress(Progress {
+                    stage: "downloading",
+                    message: format!(
+                        "Downloading TinyASR subtitle model ({done_mb:.0} / {total_mb:.0} MB)..."
+                    ),
+                    fraction: frac * 0.80,
+                });
+            },
+        };
+
+        let mut hasher = Sha256::new();
+        let mut out = BufWriter::with_capacity(256 * 1024, fs::File::create(&gz_path)?);
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            let n = reader.read(&mut buf).map_err(|e| {
+                if cancel.load(Ordering::Relaxed) {
+                    anyhow!("Cancelled")
+                } else {
+                    anyhow!("Download failed: {e}")
+                }
+            })?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+            out.write_all(&buf[..n])?;
+        }
+        out.flush()?;
+        drop(out);
+
+        let actual_size = fs::metadata(&gz_path)?.len();
+        ensure!(
+            actual_size == expected_size,
+            "Downloaded {out_name}.gz has unexpected size ({actual_size} != {expected_size})"
+        );
+        let actual_sha = format!("{:x}", hasher.finalize());
+        ensure!(
+            actual_sha == expected_sha,
+            "Downloaded {out_name}.gz failed integrity check"
+        );
+        completed_bytes = completed_bytes.saturating_add(expected_size);
+
+        on_progress(Progress {
+            stage: "extracting",
+            message: format!("Unpacking {out_name}..."),
+            fraction: 0.82 + 0.14 * (completed_bytes as f32 / total_all.max(1) as f32),
+        });
+        let unpacked_path = stage.path().join(out_name);
+        let gz_file = BufReader::with_capacity(256 * 1024, fs::File::open(&gz_path)?);
+        let mut decoder = flate2::read::GzDecoder::new(gz_file);
+        let mut unpacked_out =
+            BufWriter::with_capacity(256 * 1024, fs::File::create(&unpacked_path)?);
+        std::io::copy(&mut decoder, &mut unpacked_out)
+            .with_context(|| format!("unpacking {out_name}"))?;
+        unpacked_out.flush()?;
+        drop(unpacked_out);
+        let _ = fs::remove_file(&gz_path);
+    }
+
+    if cancel.load(Ordering::Relaxed) {
+        bail!("Cancelled");
+    }
+
+    // Move unpacked files into final destination before writing verification stamp.
+    for &(_, out_name, _, _) in TINYASR_FILES {
+        let src = stage.path().join(out_name);
+        let dst = dest.join(out_name);
+        if dst.exists() {
+            let _ = fs::remove_file(&dst);
+        }
+        fs::rename(&src, &dst).with_context(|| format!("installing {out_name}"))?;
+    }
+    fs::write(dest.join(TINYASR_VERIFIED_STAMP), b"ok\n")?;
+
+    on_progress(Progress {
+        stage: "ready",
+        message: "TinyASR subtitle model ready.".into(),
+        fraction: 1.0,
+    });
+    Ok(dest)
 }
 
 /// Ensure Parakeet TDT 0.6B Ultra is downloaded and verified on disk.
@@ -1291,22 +1972,653 @@ fn make_cue(words: Vec<SubtitleWord>) -> SubtitleCue {
     }
 }
 
-/// Generate subtitles for the kept `[start, end]` ranges of `src` (stored in source clip time).
+/// Generate subtitles for the kept `[start, end]` ranges of `src` (stored in source clip time)
+/// using the default Parakeet Ultra engine.
 pub fn generate_for_ranges(
     src: &Path,
     ranges: &[[f64; 2]],
     cancel: &std::sync::Arc<AtomicBool>,
     on_progress: &mut dyn FnMut(Progress),
 ) -> Result<Vec<SubtitleCue>> {
-    ensure!(!ranges.is_empty(), "No clip range to transcribe");
-    let model_path = ensure_model(cancel, on_progress)?;
+    generate_for_ranges_with_engine(src, ranges, SubtitleEngine::Parakeet, cancel, on_progress)
+}
+
+fn tinyasr_words_to_subtitle_words(
+    words: &[tinyasr::Word],
+    offset_s: f64,
+    out: &mut Vec<SubtitleWord>,
+) {
+    for w in words {
+        let text = w.text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let start = ((offset_s + f64::from(w.start.max(0.0))) * 1000.0).round() / 1000.0;
+        let end = ((offset_s + f64::from(w.end.max(w.start))) * 1000.0).round() / 1000.0;
+        let end = end.max(((start + 0.04) * 1000.0).round() / 1000.0);
+        if w.join {
+            if let Some(prev) = out.last_mut() {
+                prev.text.push_str(text);
+                prev.end = prev.end.max(end);
+                continue;
+            }
+        }
+        out.push(SubtitleWord {
+            text: text.to_owned(),
+            start,
+            end,
+        });
+    }
+}
+
+const COHERE_VAD_CHUNK: usize = 512; // 32 ms at 16 kHz (Silero VAD frame size)
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SpeechUtterance {
+    /// Tight active speech start in samples (where words actually begin).
+    speech_lo: usize,
+    /// Tight active speech end in samples (where words actually finish).
+    speech_hi: usize,
+    /// Slightly padded start in samples fed to the recognizer for clean word onsets.
+    pad_lo: usize,
+    /// Slightly padded end in samples fed to the recognizer for clean word endings.
+    pad_hi: usize,
+}
+
+/// Load Silero VAD ONNX bytes for speech segmentation across Parakeet and Cohere Nano.
+/// Reuses an existing downloaded copy from any installed subtitle model if available;
+/// otherwise downloads the tiny (~1.9 MB) verified `silero_vad.onnx.gz` once into `target_dir`.
+fn ensure_silero_vad_bytes(
+    target_dir: &Path,
+    cancel: &Arc<AtomicBool>,
+) -> Result<Option<Vec<u8>>> {
+    for candidate in [
+        target_dir.join(TINYASR_VAD_FILE),
+        downloaded_tinyasr_dir().join(TINYASR_VAD_FILE),
+        downloaded_cohere_nano_dir().join(TINYASR_VAD_FILE),
+        downloaded_model_dir().join(TINYASR_VAD_FILE),
+        version::resource("models/tinyasr-en").join(TINYASR_VAD_FILE),
+    ] {
+        if fs::metadata(&candidate)
+            .map(|m| m.is_file() && m.len() > 100_000)
+            .unwrap_or(false)
+        {
+            if let Ok(bytes) = fs::read(&candidate) {
+                return Ok(Some(bytes));
+            }
+        }
+    }
 
     if cancel.load(Ordering::Relaxed) {
         bail!("Cancelled");
     }
 
-    // Extract audio BEFORE loading the ~650 MB Parakeet model so audio-less clips
-    // return instantly without touching model RAM.
+    let Some(&(url, out_name, expected_size, expected_sha)) = TINYASR_FILES
+        .iter()
+        .find(|&&(_, name, _, _)| name == TINYASR_VAD_FILE)
+    else {
+        return Ok(None);
+    };
+
+    let fetch = (|| -> Result<Vec<u8>> {
+        fs::create_dir_all(target_dir)?;
+        let stage = tempfile::tempdir_in(target_dir)?;
+        let gz_path = stage.path().join(format!("{out_name}.gz"));
+        let client = reqwest::blocking::Client::builder()
+            .connect_timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(45))
+            .build()?;
+        let resp = client
+            .get(url)
+            .header("User-Agent", "ClipIt")
+            .send()?
+            .error_for_status()?;
+        let mut reader = CancelProgressReader {
+            inner: resp.take(expected_size.saturating_add(1 << 20)),
+            cancel: Arc::clone(cancel),
+            read_bytes: 0,
+            total_bytes: expected_size,
+            last_report: 0,
+            on_progress: |_, _| {},
+        };
+        let mut hasher = Sha256::new();
+        let mut out = BufWriter::new(fs::File::create(&gz_path)?);
+        let mut buf = [0u8; 32 * 1024];
+        loop {
+            let n = reader.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+            out.write_all(&buf[..n])?;
+        }
+        out.flush()?;
+        drop(out);
+
+        let actual_size = fs::metadata(&gz_path)?.len();
+        ensure!(actual_size == expected_size, "VAD size mismatch");
+        let actual_sha = format!("{:x}", hasher.finalize());
+        ensure!(actual_sha == expected_sha, "VAD checksum mismatch");
+
+        let unpacked_path = stage.path().join(out_name);
+        let gz_file = BufReader::new(fs::File::open(&gz_path)?);
+        let mut decoder = flate2::read::GzDecoder::new(gz_file);
+        let mut unpacked_out = BufWriter::new(fs::File::create(&unpacked_path)?);
+        std::io::copy(&mut decoder, &mut unpacked_out)?;
+        unpacked_out.flush()?;
+        drop(unpacked_out);
+
+        let bytes = fs::read(&unpacked_path)?;
+        let dst = target_dir.join(out_name);
+        let _ = winutil::replace_file_atomic(&unpacked_path, &dst);
+        Ok(bytes)
+    })();
+
+    if cancel.load(Ordering::Relaxed) {
+        bail!("Cancelled");
+    }
+    match fetch {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) => {
+            log::warn!("Silero VAD unavailable ({e}); using fallback segmentation");
+            Ok(None)
+        }
+    }
+}
+
+/// Group per-frame (32 ms) Silero speech probabilities into 5-18s Parakeet chunks,
+/// skipping multi-second non-speech game audio (gunshots, footsteps, music) while keeping
+/// full sentence context and generous 0.35s edge padding for peak Parakeet accuracy.
+fn parakeet_chunks_from_probs(
+    probs: &[f32],
+    total_samples: usize,
+    start_thresh: f32,
+    keep_thresh: f32,
+) -> Vec<(usize, usize)> {
+    if probs.is_empty() || total_samples == 0 {
+        return Vec::new();
+    }
+    const MIN_SILENCE_FRAMES: usize = 38; // ~1.22 s non-speech gap splits chunks
+    const MIN_SPEECH_FRAMES: usize = 3; // ~96 ms minimum voice burst
+    const PAD_FRAMES: usize = 11; // ~352 ms context margin around speech
+    const MAX_CHUNK_FRAMES: usize = 560; // ~17.92 s (stays within Parakeet's 18 s batch limit)
+    const SPLIT_MIN_FRAMES: usize = 375; // ~12.0 s earliest dip split
+
+    let mut raw: Vec<(usize, usize)> = Vec::new();
+    let mut in_speech = false;
+    let mut seg_start = 0usize;
+    let mut last_active = 0usize;
+    let mut sil_run = 0usize;
+
+    for (fi, &p) in probs.iter().enumerate() {
+        if !in_speech {
+            if p >= start_thresh {
+                in_speech = true;
+                seg_start = fi;
+                last_active = fi;
+                sil_run = 0;
+            }
+        } else if p >= keep_thresh {
+            last_active = fi;
+            sil_run = 0;
+        } else {
+            sil_run += 1;
+            if sil_run >= MIN_SILENCE_FRAMES {
+                let end = (last_active + 1).min(probs.len());
+                if end.saturating_sub(seg_start) >= MIN_SPEECH_FRAMES {
+                    raw.push((seg_start, end));
+                }
+                in_speech = false;
+                sil_run = 0;
+            }
+        }
+    }
+    if in_speech {
+        let end = (last_active + 1).min(probs.len());
+        if end.saturating_sub(seg_start) >= MIN_SPEECH_FRAMES {
+            raw.push((seg_start, end));
+        }
+    }
+    if raw.is_empty() {
+        return Vec::new();
+    }
+
+    // Add 0.35s context padding and merge any spans that touch or overlap so Parakeet
+    // never decodes the same word twice across adjacent chunks.
+    let mut merged: Vec<(usize, usize)> = Vec::with_capacity(raw.len());
+    for (lo, hi) in raw {
+        let p_lo = lo.saturating_sub(PAD_FRAMES);
+        let p_hi = (hi + PAD_FRAMES).min(probs.len());
+        if let Some(last) = merged.last_mut() {
+            if p_lo <= last.1 {
+                last.1 = last.1.max(p_hi);
+                continue;
+            }
+        }
+        merged.push((p_lo, p_hi));
+    }
+
+    // Split any long continuous speech stretch (>18 s) at the quietest 3-frame dip so
+    // Parakeet's 4-way parallel batching stays engaged on long clips.
+    let mut out = Vec::with_capacity(merged.len());
+    for (mut lo, hi) in merged {
+        while hi.saturating_sub(lo) > MAX_CHUNK_FRAMES {
+            let search_lo = (lo + SPLIT_MIN_FRAMES).min(hi.saturating_sub(24));
+            let search_hi = (lo + MAX_CHUNK_FRAMES).min(hi.saturating_sub(24));
+            if search_hi <= search_lo {
+                break;
+            }
+            let mut best_f = (search_lo + search_hi) / 2;
+            let mut best_score = f32::INFINITY;
+            for f in search_lo..=search_hi {
+                let prev = probs[f.saturating_sub(1)];
+                let cur = probs[f];
+                let next = probs[(f + 1).min(probs.len() - 1)];
+                let score = (prev + cur + next) / 3.0;
+                if score < best_score {
+                    best_score = score;
+                    best_f = f;
+                }
+            }
+            if best_f <= lo + MIN_SPEECH_FRAMES {
+                break;
+            }
+            let s_lo = (lo * COHERE_VAD_CHUNK).min(total_samples);
+            let s_hi = (best_f * COHERE_VAD_CHUNK).min(total_samples);
+            if s_hi > s_lo {
+                out.push((s_lo, s_hi));
+            }
+            lo = best_f;
+        }
+        let s_lo = (lo * COHERE_VAD_CHUNK).min(total_samples);
+        let s_hi = (hi * COHERE_VAD_CHUNK).min(total_samples);
+        if s_hi > s_lo {
+            out.push((s_lo, s_hi));
+        }
+    }
+    out
+}
+
+/// High-pass speech-band (~320 Hz+) RMS per 512-sample (32 ms) frame so low game rumbles
+/// and desk bumps don't skew speech energy weighting.
+fn compute_speech_band_rms(samples: &[f32], frame_len: usize) -> Vec<f32> {
+    if samples.is_empty() || frame_len == 0 {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(samples.len().div_ceil(frame_len));
+    let mut prev_x = 0.0f32;
+    let mut prev_y = 0.0f32;
+    let alpha = 0.88f32;
+    for chunk in samples.chunks(frame_len) {
+        if chunk.len() < 64 && !out.is_empty() {
+            break;
+        }
+        let mut sum_sq = 0.0f64;
+        for &x in chunk {
+            let y = alpha * (prev_y + x - prev_x);
+            prev_x = x;
+            prev_y = y;
+            sum_sq += (y as f64) * (y as f64);
+        }
+        out.push((sum_sq / chunk.len() as f64).sqrt() as f32);
+    }
+    out
+}
+
+fn compute_silero_probs(vad: &tinyasr::Vad, samples: &[f32]) -> Vec<f32> {
+    if samples.is_empty() {
+        return Vec::new();
+    }
+    let mut st = tinyasr::VadState::new();
+    let mut probs = Vec::with_capacity(samples.len().div_ceil(COHERE_VAD_CHUNK));
+    for chunk in samples.chunks(COHERE_VAD_CHUNK) {
+        if chunk.len() == COHERE_VAD_CHUNK {
+            probs.push(vad.chunk(&mut st, chunk));
+        } else if chunk.len() >= 64 || probs.is_empty() {
+            let mut padded = [0.0f32; COHERE_VAD_CHUNK];
+            padded[..chunk.len()].copy_from_slice(chunk);
+            probs.push(vad.chunk(&mut st, &padded));
+        }
+    }
+    probs
+}
+
+/// Segment per-frame (32 ms) speech probabilities into tight natural utterances,
+/// splitting on brief pauses (~0.28s) and capping long continuous runs (~7s) on dips
+/// so encoder-decoder models without token timestamps stay tightly synced to speech.
+fn segment_utterances_from_probs(
+    probs: &[f32],
+    total_samples: usize,
+    start_thresh: f32,
+    keep_thresh: f32,
+) -> Vec<SpeechUtterance> {
+    if probs.is_empty() || total_samples == 0 {
+        return Vec::new();
+    }
+    const MIN_SILENCE_FRAMES: usize = 9; // ~288 ms pause closes an utterance
+    const MIN_SPEECH_FRAMES: usize = 3; // ~96 ms minimum utterance
+    const MAX_UTT_FRAMES: usize = 220; // ~7.04 s soft max before splitting at a dip
+    const SPLIT_MIN_FRAMES: usize = 125; // ~4.0 s earliest dip split
+    const SPLIT_MAX_FRAMES: usize = 235; // ~7.52 s latest dip split
+    const EDGE_PAD_SAMPLES: usize = (MODEL_SR as usize) * 12 / 100; // 120 ms acoustic margin
+
+    let mut raw: Vec<(usize, usize)> = Vec::new();
+    let mut in_speech = false;
+    let mut seg_start = 0usize;
+    let mut last_active = 0usize;
+    let mut sil_run = 0usize;
+
+    for (fi, &p) in probs.iter().enumerate() {
+        if !in_speech {
+            if p >= start_thresh {
+                in_speech = true;
+                seg_start = fi.saturating_sub(1);
+                last_active = fi;
+                sil_run = 0;
+            }
+        } else if p >= keep_thresh {
+            last_active = fi;
+            sil_run = 0;
+        } else {
+            sil_run += 1;
+            if sil_run >= MIN_SILENCE_FRAMES {
+                let end = (last_active + 2).min(probs.len());
+                if end.saturating_sub(seg_start) >= MIN_SPEECH_FRAMES {
+                    raw.push((seg_start, end));
+                }
+                in_speech = false;
+                sil_run = 0;
+            }
+        }
+    }
+    if in_speech {
+        let end = (last_active + 2).min(probs.len());
+        if end.saturating_sub(seg_start) >= MIN_SPEECH_FRAMES {
+            raw.push((seg_start, end));
+        }
+    }
+
+    // Split overly long continuous monologues at the quietest 3-frame dip.
+    let mut split_frames: Vec<(usize, usize)> = Vec::with_capacity(raw.len());
+    for (mut lo, hi) in raw {
+        while hi.saturating_sub(lo) > MAX_UTT_FRAMES {
+            let search_lo = (lo + SPLIT_MIN_FRAMES).min(hi.saturating_sub(20));
+            let search_hi = (lo + SPLIT_MAX_FRAMES).min(hi.saturating_sub(20));
+            if search_hi <= search_lo {
+                break;
+            }
+            let mut best_f = (search_lo + search_hi) / 2;
+            let mut best_score = f32::INFINITY;
+            for f in search_lo..=search_hi {
+                let prev = probs[f.saturating_sub(1)];
+                let cur = probs[f];
+                let next = probs[(f + 1).min(probs.len() - 1)];
+                let score = (prev + cur + next) / 3.0;
+                if score < best_score {
+                    best_score = score;
+                    best_f = f;
+                }
+            }
+            if best_f <= lo + MIN_SPEECH_FRAMES {
+                break;
+            }
+            split_frames.push((lo, best_f));
+            lo = best_f;
+        }
+        if hi.saturating_sub(lo) >= MIN_SPEECH_FRAMES {
+            split_frames.push((lo, hi));
+        }
+    }
+
+    // Convert frame ranges into sample bounds + non-overlapping acoustic padding.
+    let n = split_frames.len();
+    let mut out = Vec::with_capacity(n);
+    for (i, &(f_lo, f_hi)) in split_frames.iter().enumerate() {
+        let speech_lo = (f_lo * COHERE_VAD_CHUNK).min(total_samples);
+        let speech_hi = (f_hi * COHERE_VAD_CHUNK).min(total_samples);
+        if speech_hi <= speech_lo {
+            continue;
+        }
+        let prev_hi = if i > 0 {
+            (split_frames[i - 1].1 * COHERE_VAD_CHUNK).min(total_samples)
+        } else {
+            0
+        };
+        let next_lo = if i + 1 < n {
+            (split_frames[i + 1].0 * COHERE_VAD_CHUNK).min(total_samples)
+        } else {
+            total_samples
+        };
+        let min_pad_lo = if i > 0 {
+            prev_hi + (speech_lo.saturating_sub(prev_hi)) / 2
+        } else {
+            0
+        };
+        let max_pad_hi = if i + 1 < n {
+            speech_hi + (next_lo.saturating_sub(speech_hi)) / 2
+        } else {
+            total_samples
+        };
+        let pad_lo = speech_lo.saturating_sub(EDGE_PAD_SAMPLES).max(min_pad_lo);
+        let pad_hi = (speech_hi + EDGE_PAD_SAMPLES).min(max_pad_hi);
+        out.push(SpeechUtterance {
+            speech_lo,
+            speech_hi,
+            pad_lo,
+            pad_hi,
+        });
+    }
+    out
+}
+
+/// Offline fallback utterance segmenter using speech-band RMS when Silero VAD isn't available.
+fn segment_utterances_energy(rms_frames: &[f32], total_samples: usize) -> (Vec<SpeechUtterance>, Vec<f32>) {
+    if rms_frames.is_empty() || total_samples == 0 {
+        return (Vec::new(), Vec::new());
+    }
+    let max_rms = rms_frames.iter().copied().fold(0.0f32, f32::max);
+    if max_rms < 0.002 {
+        return (Vec::new(), Vec::new());
+    }
+    let mut sorted = rms_frames.to_vec();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let p20 = sorted[sorted.len() * 20 / 100];
+    let p90 = sorted[sorted.len() * 90 / 100].max(max_rms * 0.35);
+    let floor = p20 * 1.6;
+    let span = (p90 - floor).max(0.012);
+    let pseudo_probs: Vec<f32> = rms_frames
+        .iter()
+        .map(|&r| ((r - floor) / span).clamp(0.0, 1.0))
+        .collect();
+    let utts = segment_utterances_from_probs(&pseudo_probs, total_samples, 0.38, 0.20);
+    (utts, pseudo_probs)
+}
+
+fn build_frame_activity_weights(probs: &[f32], rms_frames: &[f32]) -> Vec<f32> {
+    let n = probs.len().min(rms_frames.len());
+    if n == 0 {
+        return probs.to_vec();
+    }
+    let mut sorted = rms_frames[..n].to_vec();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let p95 = sorted[(n * 95 / 100).min(n - 1)].max(0.01);
+    let mut weights = Vec::with_capacity(n);
+    for i in 0..n {
+        let p = probs[i].clamp(0.0, 1.0);
+        let norm_rms = (rms_frames[i] / p95).clamp(0.0, 1.0);
+        // Brief breaths/pauses inside an utterance get very low weight so words wait
+        // across silence instead of drifting uniformly through it.
+        let w = if p < 0.20 {
+            0.03
+        } else {
+            (0.30 + 0.70 * p) * (0.35 + 0.65 * norm_rms)
+        };
+        weights.push(w.max(0.02));
+    }
+    weights
+}
+
+fn word_spoken_and_pause_weight(word: &str, is_last: bool) -> (f64, f64) {
+    let alnum = word.chars().filter(|c| c.is_alphanumeric()).count();
+    let spoken = (alnum as f64).max(1.5) + 0.55;
+    if is_last {
+        return (spoken, 0.0);
+    }
+    let trimmed = word.trim_end_matches(['"', '\'', '\u{201d}', '\u{2019}', ')', ']']);
+    let pause = if trimmed.ends_with(['.', '!', '?', '\u{2026}']) {
+        1.8
+    } else if trimmed.ends_with([',', ';', ':']) {
+        0.9
+    } else {
+        0.0
+    };
+    (spoken, pause)
+}
+
+fn invert_activity_cdf(cdf: &[f64], frac: f64, start_s: f64, frame_dur_s: f64) -> f64 {
+    let total = *cdf.last().unwrap_or(&1.0);
+    if cdf.len() < 2 || total <= 0.0 {
+        return start_s;
+    }
+    let target = (frac.clamp(0.0, 1.0)) * total;
+    let idx = match cdf.binary_search_by(|v| v.total_cmp(&target)) {
+        Ok(i) => i,
+        Err(i) => i.saturating_sub(1),
+    };
+    let i = idx.min(cdf.len() - 2);
+    let lo = cdf[i];
+    let hi = cdf[i + 1];
+    let local = if hi > lo {
+        ((target - lo) / (hi - lo)).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    start_s + (i as f64 + local) * frame_dur_s
+}
+
+/// Distribute recognized words across an utterance's active `[speech_lo, speech_hi]` span
+/// weighted by per-frame speech activity so words land on actual spoken syllables and wait
+/// through brief internal pauses instead of smearing linearly across silence.
+fn text_to_activity_weighted_words(
+    text: &str,
+    range_offset_s: f64,
+    speech_lo: usize,
+    speech_hi: usize,
+    frame_weights: &[f32],
+    sr: usize,
+) -> Vec<SubtitleWord> {
+    let words: Vec<&str> = text.split_whitespace().filter(|w| !w.is_empty()).collect();
+    if words.is_empty() || sr == 0 || speech_hi <= speech_lo {
+        return Vec::new();
+    }
+    let start_s = range_offset_s + speech_lo as f64 / sr as f64;
+    let end_s = range_offset_s + speech_hi as f64 / sr as f64;
+    let dur = (end_s - start_s).max(0.08);
+
+    let f_lo = speech_lo / COHERE_VAD_CHUNK;
+    let f_hi = speech_hi.div_ceil(COHERE_VAD_CHUNK).min(frame_weights.len());
+    if f_hi <= f_lo {
+        return text_to_proportional_words(text, start_s, dur);
+    }
+
+    let slice_w = &frame_weights[f_lo..f_hi];
+    let mut cdf = Vec::with_capacity(slice_w.len() + 1);
+    cdf.push(0.0f64);
+    let mut acc = 0.0f64;
+    for &w in slice_w {
+        acc += (w as f64).max(0.02);
+        cdf.push(acc);
+    }
+    if acc <= 0.0 {
+        return text_to_proportional_words(text, start_s, dur);
+    }
+
+    let n = words.len();
+    let mut weights = Vec::with_capacity(n);
+    let mut total_w = 0.0f64;
+    for (idx, w) in words.iter().enumerate() {
+        let (spoken, pause) = word_spoken_and_pause_weight(w, idx + 1 == n);
+        weights.push((spoken, pause));
+        total_w += spoken + pause;
+    }
+    if total_w <= 0.0 {
+        return text_to_proportional_words(text, start_s, dur);
+    }
+
+    let frame_dur_s = dur / slice_w.len() as f64;
+    let mut out: Vec<SubtitleWord> = Vec::with_capacity(n);
+    let mut cum = 0.0f64;
+    for (idx, w) in words.iter().enumerate() {
+        let (spoken, pause) = weights[idx];
+        let t0 = invert_activity_cdf(&cdf, cum / total_w, start_s, frame_dur_s);
+        let t1 = invert_activity_cdf(&cdf, (cum + spoken) / total_w, start_s, frame_dur_s);
+        let mut s = (t0 * 1000.0).round() / 1000.0;
+        let mut e = (t1 * 1000.0).round() / 1000.0;
+        if let Some(prev) = out.last_mut() {
+            if s < prev.end {
+                s = prev.end;
+            }
+        }
+        if e <= s {
+            e = ((s + 0.04) * 1000.0).round() / 1000.0;
+        }
+        out.push(SubtitleWord {
+            text: (*w).to_owned(),
+            start: s,
+            end: e,
+        });
+        cum += spoken + pause;
+    }
+    out
+}
+
+fn text_to_proportional_words(text: &str, offset_s: f64, duration_s: f64) -> Vec<SubtitleWord> {
+    let words: Vec<&str> = text.split_whitespace().filter(|w| !w.is_empty()).collect();
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let dur = duration_s.max(0.08);
+    let total_weight: f64 = words
+        .iter()
+        .map(|w| w.chars().count().max(1) as f64)
+        .sum();
+    let mut cursor = offset_s;
+    let mut out = Vec::with_capacity(words.len());
+    for (idx, w) in words.iter().enumerate() {
+        let weight = w.chars().count().max(1) as f64;
+        let slot = (dur * (weight / total_weight)).max(0.04);
+        let start = (cursor * 1000.0).round() / 1000.0;
+        let end = if idx + 1 == words.len() {
+            ((offset_s + dur).max(start + 0.04) * 1000.0).round() / 1000.0
+        } else {
+            ((cursor + slot) * 1000.0).round() / 1000.0
+        };
+        out.push(SubtitleWord {
+            text: (*w).to_owned(),
+            start,
+            end: end.max(start + 0.04),
+        });
+        cursor += slot;
+    }
+    out
+}
+
+/// Generate subtitles for the kept `[start, end]` ranges of `src` using the selected engine.
+pub fn generate_for_ranges_with_engine(
+    src: &Path,
+    ranges: &[[f64; 2]],
+    engine: SubtitleEngine,
+    cancel: &std::sync::Arc<AtomicBool>,
+    on_progress: &mut dyn FnMut(Progress),
+) -> Result<Vec<SubtitleCue>> {
+    ensure!(!ranges.is_empty(), "No clip range to transcribe");
+    let model_path = ensure_engine(engine, cancel, on_progress)?;
+
+    if cancel.load(Ordering::Relaxed) {
+        bail!("Cancelled");
+    }
+
+    // Extract audio BEFORE loading the model so audio-less clips return instantly.
     on_progress(Progress {
         stage: "extracting_audio",
         message: "Reading clip audio...".into(),
@@ -1348,100 +2660,369 @@ pub fn generate_for_ranges(
         bail!("Cancelled");
     }
 
-    on_progress(Progress {
-        stage: "loading",
-        message: "Loading offline subtitle AI...".into(),
-        fraction: 0.08,
-    });
-
     let threads = std::thread::available_parallelism()
-        .map(|n| ((n.get() * 2) / 3).clamp(2, 8) as i32)
+        .map(|n| ((n.get() * 2) / 3).clamp(2, 8))
         .unwrap_or(4);
 
-    let recognizer = OfflineRecognizer::new_nemo_transducer(
-        &model_path.join("tokens.txt"),
-        &model_path.join("encoder.int8.onnx"),
-        &model_path.join("decoder.int8.onnx"),
-        &model_path.join("joiner.int8.onnx"),
-        threads,
-    )
-    .context("loading Parakeet subtitle model")?;
-
-    let mut flat_chunks: Vec<(f64, &[f32])> = Vec::with_capacity(total_chunks);
-    for (r_start, samples, chunks) in &work {
-        for &(c_lo, c_hi) in chunks {
-            let offset_s = *r_start + (c_lo as f64 / MODEL_SR as f64);
-            flat_chunks.push((offset_s, &samples[c_lo..c_hi]));
-        }
-    }
-
     let mut all_words: Vec<SubtitleWord> = Vec::new();
-    let mut done_chunks = 0usize;
-    let min_chunk_samples = (MODEL_SR as usize) / 2; // Pad ultra-short slices to >= 0.5s
-    let max_batch_chunk_samples = (MODEL_SR as usize) * 18;
-    let mut i = 0usize;
-    while i < flat_chunks.len() {
-        if cancel.load(Ordering::Relaxed) {
-            bail!("Cancelled");
-        }
-        // Group up to 4 consecutive similar-length chunks (<=18s each) into one batched decode
-        // so ONNX Runtime runs them in parallel without wasting padding on mismatched lengths.
-        let mut batch_end = i + 1;
-        let first_len = flat_chunks[i].1.len().max(min_chunk_samples);
-        if first_len <= max_batch_chunk_samples {
-            let mut min_len = first_len;
-            let mut max_len = first_len;
-            while batch_end < flat_chunks.len() && (batch_end - i) < 4 {
-                let next_len = flat_chunks[batch_end].1.len().max(min_chunk_samples);
-                if next_len > max_batch_chunk_samples {
-                    break;
-                }
-                let new_min = min_len.min(next_len);
-                let new_max = max_len.max(next_len);
-                if new_max > new_min * 2 {
-                    break;
-                }
-                min_len = new_min;
-                max_len = new_max;
-                batch_end += 1;
-            }
-        }
 
-        let batch = &flat_chunks[i..batch_end];
-        let msg = if total_chunks == 1 {
-            "Generating subtitles...".into()
-        } else {
-            format!(
-                "Generating subtitles ({} of {total_chunks})...",
-                done_chunks + 1
+    match engine {
+        SubtitleEngine::TinyAsr => {
+            on_progress(Progress {
+                stage: "loading",
+                message: "Detecting spoken languages (TinyASR)...".into(),
+                fraction: 0.08,
+            });
+            let vad_path = model_path.join(TINYASR_VAD_FILE);
+            let vad_bytes = fs::read(&vad_path).context("reading TinyASR VAD model")?;
+            let lid_bytes =
+                fs::read(model_path.join(TINYASR_LID_FILE)).context("reading TinyLID model")?;
+            let mut lid = tinyasr::lid::Model::from_bytes(&lid_bytes)
+                .map_err(|e| anyhow!("loading TinyLID language detector: {e}"))?;
+            lid.set_vad(&vad_bytes)
+                .map_err(|e| anyhow!("attaching VAD to TinyLID: {e}"))?;
+            lid.set_threads(threads);
+
+            // Split each kept range into spoken segments and detect the language per segment,
+            // so a single clip can switch between languages (e.g. English, Russian, Japanese).
+            let mut planned: Vec<(f64, &[f32], String)> = Vec::new();
+            let mut has_slavic = false;
+            for (r_start, samples, _) in &work {
+                if samples.is_empty() {
+                    continue;
+                }
+                if cancel.load(Ordering::Relaxed) {
+                    bail!("Cancelled");
+                }
+                let segs = lid
+                    .speech_ranges(samples)
+                    .filter(|r| !r.is_empty())
+                    .unwrap_or_else(|| vec![(0, samples.len())]);
+                for (s, e) in segs {
+                    if cancel.load(Ordering::Relaxed) {
+                        bail!("Cancelled");
+                    }
+                    let slice = &samples[s..e];
+                    if slice.is_empty() {
+                        continue;
+                    }
+                    let lang = lid
+                        .detect(slice, TINYASR_CANDIDATES)
+                        .map(|(l, _)| l)
+                        .unwrap_or_else(|| "en".to_string());
+                    if matches!(lang.as_str(), "ru" | "uk") {
+                        has_slavic = true;
+                    }
+                    let seg_offset = *r_start + (s as f64 / MODEL_SR as f64);
+                    planned.push((seg_offset, slice, lang));
+                }
+            }
+            drop(lid);
+            drop(lid_bytes);
+            drop(vad_bytes);
+
+            let total_samples: usize = planned.iter().map(|(_, s, _)| s.len()).sum();
+            let mut done_samples = 0usize;
+            // Only load the language packs actually heard in this clip.
+            let mut loaded_packs: std::collections::HashMap<&'static str, tinyasr::Models> =
+                std::collections::HashMap::new();
+
+            for (seg_offset, slice, lang) in planned {
+                if cancel.load(Ordering::Relaxed) {
+                    bail!("Cancelled");
+                }
+                let (pack_file, lang_code) = tinyasr_pack_for_lang(&lang, has_slavic);
+                if !loaded_packs.contains_key(pack_file) {
+                    on_progress(Progress {
+                        stage: "loading",
+                        message: format!("Loading TinyASR ({lang_code})..."),
+                        fraction: 0.10
+                            + 0.85 * (done_samples as f32 / total_samples.max(1) as f32),
+                    });
+                    let mut models =
+                        tinyasr::Models::load_file(model_path.join(pack_file), &vad_path)
+                            .map_err(|e| anyhow!("loading TinyASR pack {pack_file}: {e}"))?;
+                    models.set_threads(threads);
+                    loaded_packs.insert(pack_file, models);
+                }
+                let models = loaded_packs
+                    .get(pack_file)
+                    .expect("TinyASR pack was just inserted");
+                let mut tr = tinyasr::Transcription::new(models, lang_code, tinyasr::DEFAULT_BEAM)
+                    .map_err(|e| anyhow!("starting TinyASR ({lang_code}) transcription: {e}"))?;
+                let step = MODEL_SR as usize; // 1s slices for responsive cancel & progress
+                for chunk in slice.chunks(step) {
+                    if cancel.load(Ordering::Relaxed) {
+                        bail!("Cancelled");
+                    }
+                    tr.push(chunk);
+                    for piece in &mut tr {
+                        tinyasr_words_to_subtitle_words(&piece, seg_offset, &mut all_words);
+                    }
+                    done_samples += chunk.len();
+                    let frac = (done_samples as f32 / total_samples.max(1) as f32).clamp(0.0, 1.0);
+                    on_progress(Progress {
+                        stage: "transcribing",
+                        message: "Generating subtitles (TinyASR)...".into(),
+                        fraction: 0.12 + 0.85 * frac,
+                    });
+                }
+                tr.finish();
+                for piece in tr {
+                    if cancel.load(Ordering::Relaxed) {
+                        bail!("Cancelled");
+                    }
+                    tinyasr_words_to_subtitle_words(&piece, seg_offset, &mut all_words);
+                }
+            }
+            drop(loaded_packs);
+        }
+        SubtitleEngine::CohereNano => {
+            on_progress(Progress {
+                stage: "loading",
+                message: "Detecting speech segments (Cohere Nano)...".into(),
+                fraction: 0.06,
+            });
+
+            // Cohere Transcribe 2 Nano is an encoder-decoder model that does not emit
+            // per-token timestamps in sherpa-onnx. Segment speech tightly with Silero VAD
+            // (falling back to speech-band energy offline) so words stay locked to real
+            // vocal turns instead of drifting across silent or noisy game spans.
+            let vad = ensure_silero_vad_bytes(&model_path, cancel)?
+                .and_then(|bytes| tinyasr::Vad::from_onnx(&bytes).ok());
+
+            let mut range_weights: Vec<Vec<f32>> = Vec::with_capacity(work.len());
+            let mut flat_utterances: Vec<(usize, f64, SpeechUtterance)> = Vec::new();
+            for (ri, (r_start, samples, _)) in work.iter().enumerate() {
+                if cancel.load(Ordering::Relaxed) {
+                    bail!("Cancelled");
+                }
+                let rms_frames = compute_speech_band_rms(samples, COHERE_VAD_CHUNK);
+                let (mut utts, weights) = if let Some(ref v) = vad {
+                    let probs = compute_silero_probs(v, samples);
+                    let mut u = segment_utterances_from_probs(&probs, samples.len(), 0.42, 0.25);
+                    if u.is_empty() {
+                        // Retry gently for very quiet whispers before giving up on a range.
+                        u = segment_utterances_from_probs(&probs, samples.len(), 0.25, 0.14);
+                    }
+                    let w = build_frame_activity_weights(&probs, &rms_frames);
+                    (u, w)
+                } else {
+                    let (u, pseudo) = segment_utterances_energy(&rms_frames, samples.len());
+                    let w = build_frame_activity_weights(&pseudo, &rms_frames);
+                    (u, w)
+                };
+                if utts.is_empty() {
+                    // Fallback to energy segmentation if Silero missed heavily filtered/clipped audio.
+                    let (eu, _) = segment_utterances_energy(&rms_frames, samples.len());
+                    utts = eu;
+                }
+                range_weights.push(weights);
+                for u in utts {
+                    flat_utterances.push((ri, *r_start, u));
+                }
+            }
+            drop(vad);
+
+            if flat_utterances.is_empty() {
+                on_progress(Progress {
+                    stage: "done",
+                    message: "No speech detected.".into(),
+                    fraction: 1.0,
+                });
+                return Ok(Vec::new());
+            }
+
+            on_progress(Progress {
+                stage: "loading",
+                message: "Loading Cohere Transcribe 2 Nano...".into(),
+                fraction: 0.10,
+            });
+
+            let recognizer = OfflineRecognizer::new_cohere_transcribe(
+                &model_path.join("tokens.txt"),
+                &model_path.join("encoder.onnx"),
+                &model_path.join("decoder.onnx"),
+                "en",
+                true,
+                true,
+                threads as i32,
             )
-        };
-        on_progress(Progress {
-            stage: "transcribing",
-            message: msg,
-            fraction: 0.12 + 0.85 * (done_chunks as f32 / total_chunks as f32),
-        });
+            .context("loading Cohere Transcribe 2 Nano model")?;
 
-        let prepared: Vec<Cow<'_, [f32]>> = batch
-            .iter()
-            .map(|&(_, slice)| prepare_chunk_audio(slice, min_chunk_samples))
-            .collect();
-        if prepared.len() == 1 {
-            let tr = recognizer.transcribe(MODEL_SR, &prepared[0])?;
-            all_words.extend(tokens_to_words(&tr, batch[0].0));
-        } else {
-            let refs: Vec<&[f32]> = prepared.iter().map(|c| c.as_ref()).collect();
-            let trs = recognizer.transcribe_batch(MODEL_SR, &refs)?;
-            for (tr, &(offset_s, _)) in trs.iter().zip(batch.iter()) {
-                all_words.extend(tokens_to_words(tr, offset_s));
+            let total_utts = flat_utterances.len();
+            let min_chunk_samples = (MODEL_SR as usize) / 2;
+            for (done_utts, &(ri, r_start, utt)) in flat_utterances.iter().enumerate() {
+                if cancel.load(Ordering::Relaxed) {
+                    bail!("Cancelled");
+                }
+                let msg = if total_utts == 1 {
+                    "Generating subtitles (Cohere Nano)...".into()
+                } else {
+                    format!(
+                        "Generating subtitles ({} of {total_utts})...",
+                        done_utts + 1
+                    )
+                };
+                on_progress(Progress {
+                    stage: "transcribing",
+                    message: msg,
+                    fraction: 0.12 + 0.85 * (done_utts as f32 / total_utts.max(1) as f32),
+                });
+
+                let samples = &work[ri].1;
+                let slice = &samples[utt.pad_lo..utt.pad_hi];
+                let prepared = prepare_chunk_audio(slice, min_chunk_samples);
+                let tr = recognizer.transcribe(MODEL_SR, &prepared)?;
+                if !tr.timestamps.is_empty() && tr.timestamps.len() == tr.tokens.len() {
+                    let pad_offset_s = r_start + (utt.pad_lo as f64 / MODEL_SR as f64);
+                    all_words.extend(tokens_to_words(&tr, pad_offset_s));
+                } else {
+                    all_words.extend(text_to_activity_weighted_words(
+                        &tr.text,
+                        r_start,
+                        utt.speech_lo,
+                        utt.speech_hi,
+                        &range_weights[ri],
+                        MODEL_SR as usize,
+                    ));
+                }
             }
+            drop(recognizer);
         }
-        done_chunks += batch.len();
-        i = batch_end;
-    }
+        SubtitleEngine::Parakeet => {
+            on_progress(Progress {
+                stage: "loading",
+                message: "Detecting speech segments...".into(),
+                fraction: 0.06,
+            });
 
-    // Explicitly drop recognizer before returning so ~1 GB RAM returns to Windows immediately.
-    drop(recognizer);
+            // Use Silero VAD to skip non-speech game audio (gunshots, footsteps, music)
+            // before running the 0.6B Parakeet encoder. Falls back cleanly to RMS chunks
+            // if the tiny VAD file is unavailable offline.
+            let vad = ensure_silero_vad_bytes(&model_path, cancel)?
+                .and_then(|bytes| tinyasr::Vad::from_onnx(&bytes).ok());
+
+            let mut flat_chunks: Vec<(f64, &[f32])> = Vec::with_capacity(total_chunks);
+            for (r_start, samples, fallback_chunks) in &work {
+                if cancel.load(Ordering::Relaxed) {
+                    bail!("Cancelled");
+                }
+                if let Some(ref v) = vad {
+                    let probs = compute_silero_probs(v, samples);
+                    let mut vad_chunks =
+                        parakeet_chunks_from_probs(&probs, samples.len(), 0.35, 0.20);
+                    if vad_chunks.is_empty() {
+                        // Retry gently so quiet whispers are never dropped.
+                        vad_chunks =
+                            parakeet_chunks_from_probs(&probs, samples.len(), 0.22, 0.12);
+                    }
+                    for (c_lo, c_hi) in vad_chunks {
+                        let offset_s = *r_start + (c_lo as f64 / MODEL_SR as f64);
+                        flat_chunks.push((offset_s, &samples[c_lo..c_hi]));
+                    }
+                } else {
+                    for &(c_lo, c_hi) in fallback_chunks {
+                        let offset_s = *r_start + (c_lo as f64 / MODEL_SR as f64);
+                        flat_chunks.push((offset_s, &samples[c_lo..c_hi]));
+                    }
+                }
+            }
+            drop(vad);
+
+            if flat_chunks.is_empty() {
+                on_progress(Progress {
+                    stage: "done",
+                    message: "No speech detected.".into(),
+                    fraction: 1.0,
+                });
+                return Ok(Vec::new());
+            }
+
+            on_progress(Progress {
+                stage: "loading",
+                message: "Loading offline subtitle AI...".into(),
+                fraction: 0.09,
+            });
+
+            let recognizer = OfflineRecognizer::new_nemo_transducer(
+                &model_path.join("tokens.txt"),
+                &model_path.join("encoder.int8.onnx"),
+                &model_path.join("decoder.int8.onnx"),
+                &model_path.join("joiner.int8.onnx"),
+                threads as i32,
+            )
+            .context("loading Parakeet subtitle model")?;
+
+            let parakeet_total = flat_chunks.len();
+            let mut done_chunks = 0usize;
+            let min_chunk_samples = (MODEL_SR as usize) / 2; // Pad ultra-short slices to >= 0.5s
+            let max_batch_chunk_samples = (MODEL_SR as usize) * 18;
+            let mut i = 0usize;
+            while i < flat_chunks.len() {
+                if cancel.load(Ordering::Relaxed) {
+                    bail!("Cancelled");
+                }
+                // Group up to 4 consecutive similar-length chunks (<=18s each) into one batched decode
+                // so ONNX Runtime runs them in parallel without wasting padding on mismatched lengths.
+                let mut batch_end = i + 1;
+                let first_len = flat_chunks[i].1.len().max(min_chunk_samples);
+                if first_len <= max_batch_chunk_samples {
+                    let mut min_len = first_len;
+                    let mut max_len = first_len;
+                    while batch_end < flat_chunks.len() && (batch_end - i) < 4 {
+                        let next_len = flat_chunks[batch_end].1.len().max(min_chunk_samples);
+                        if next_len > max_batch_chunk_samples {
+                            break;
+                        }
+                        let new_min = min_len.min(next_len);
+                        let new_max = max_len.max(next_len);
+                        if new_max > new_min * 2 {
+                            break;
+                        }
+                        min_len = new_min;
+                        max_len = new_max;
+                        batch_end += 1;
+                    }
+                }
+
+                let batch = &flat_chunks[i..batch_end];
+                let msg = if parakeet_total == 1 {
+                    "Generating subtitles...".into()
+                } else {
+                    format!(
+                        "Generating subtitles ({} of {parakeet_total})...",
+                        done_chunks + 1
+                    )
+                };
+                on_progress(Progress {
+                    stage: "transcribing",
+                    message: msg,
+                    fraction: 0.12 + 0.85 * (done_chunks as f32 / parakeet_total.max(1) as f32),
+                });
+
+                let prepared: Vec<Cow<'_, [f32]>> = batch
+                    .iter()
+                    .map(|&(_, slice)| prepare_chunk_audio(slice, min_chunk_samples))
+                    .collect();
+                if prepared.len() == 1 {
+                    let tr = recognizer.transcribe(MODEL_SR, &prepared[0])?;
+                    all_words.extend(tokens_to_words(&tr, batch[0].0));
+                } else {
+                    let refs: Vec<&[f32]> = prepared.iter().map(|c| c.as_ref()).collect();
+                    let trs = recognizer.transcribe_batch(MODEL_SR, &refs)?;
+                    for (tr, &(offset_s, _)) in trs.iter().zip(batch.iter()) {
+                        all_words.extend(tokens_to_words(tr, offset_s));
+                    }
+                }
+                done_chunks += batch.len();
+                i = batch_end;
+            }
+
+            // Explicitly drop recognizer before returning so ~1 GB RAM returns to Windows immediately.
+            drop(recognizer);
+        }
+    }
 
     // Ensure strict monotonicity across chunk/range boundaries.
     all_words.sort_by(|a, b| a.start.total_cmp(&b.start));
@@ -1561,7 +3142,6 @@ pub fn to_srt(track: &SubtitleTrack, ranges: &[[f64; 2]], speed: f64) -> String 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Instant;
 
     #[test]
     fn tokens_to_words_caps_trailing_silence() {
@@ -1789,124 +3369,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "benchmarks real Parakeet TDT 0.6B Ultra speed & accuracy"]
-    fn benchmark_parakeet_tuning() {
-        let dir = PathBuf::from(
-            std::env::var("PARAKEET_TEST_MODEL_DIR")
-                .expect("set PARAKEET_TEST_MODEL_DIR to extracted Parakeet Ultra folder"),
-        );
-
-        let load_wav = |rel: &str| -> Vec<f32> {
-            let mut r = hound::WavReader::open(version::resource(rel)).unwrap();
-            r.samples::<i16>()
-                .map(|s| s.unwrap() as f32 / 32768.0)
-                .collect()
-        };
-        let w1 = load_wav("tests/data/no_wait_come_back.wav");
-        let w2 = load_wav("tests/data/nice_shot.wav");
-        let w3 = load_wav("tests/data/lets_go.wav");
-        let w4 = load_wav("tests/data/clip_that.wav");
-
-        // Build a realistic 45s gaming clip: 12s silence + w1 + 10s silence + w2 + 10s silence + w3 + 8s silence + w4.
-        let sr = MODEL_SR as usize;
-        let mut gaming_clip = Vec::new();
-        gaming_clip.resize(sr * 12, 0.0);
-        gaming_clip.extend_from_slice(&w1);
-        gaming_clip.resize(gaming_clip.len() + sr * 10, 0.0);
-        gaming_clip.extend_from_slice(&w2);
-        gaming_clip.resize(gaming_clip.len() + sr * 10, 0.0);
-        gaming_clip.extend_from_slice(&w3);
-        gaming_clip.resize(gaming_clip.len() + sr * 8, 0.0);
-        gaming_clip.extend_from_slice(&w4);
-        let clip_dur = gaming_clip.len() as f64 / sr as f64;
-        println!("Synthetic gaming clip duration: {clip_dur:.2}s");
-
-        // 1) Thread count sweep on the full 45s clip (untrimmed)
-        for threads in [2, 4, 6, 8, 12] {
-            let t0 = Instant::now();
-            let rec = OfflineRecognizer::new_nemo_transducer(
-                &dir.join("tokens.txt"),
-                &dir.join("encoder.int8.onnx"),
-                &dir.join("decoder.int8.onnx"),
-                &dir.join("joiner.int8.onnx"),
-                threads,
-            )
-            .unwrap();
-            let load_ms = t0.elapsed().as_millis();
-            let t1 = Instant::now();
-            let tr = rec.transcribe(MODEL_SR, &gaming_clip).unwrap();
-            let dec_ms = t1.elapsed().as_millis();
-            println!(
-                "threads={threads:2} | load={load_ms:4}ms | full_45s_decode={dec_ms:4}ms | text={:?}",
-                tr.text
-            );
-        }
-
-        // 2) Compare untrimmed vs silence-trimmed sequential vs silence-trimmed batch (at threads=6)
-        let rec = OfflineRecognizer::new_nemo_transducer(
-            &dir.join("tokens.txt"),
-            &dir.join("encoder.int8.onnx"),
-            &dir.join("decoder.int8.onnx"),
-            &dir.join("joiner.int8.onnx"),
-            6,
-        )
-        .unwrap();
-
-        let regions = find_speech_regions(&gaming_clip, sr);
-        let kept_s: f64 = regions
-            .iter()
-            .map(|(a, b)| (b - a) as f64 / sr as f64)
-            .sum();
-        println!(
-            "Silence trimming kept {} regions ({kept_s:.2}s / {clip_dur:.2}s)",
-            regions.len()
-        );
-
-        let t_seq = Instant::now();
-        let mut seq_words = Vec::new();
-        for &(lo, hi) in &regions {
-            let audio = prepare_chunk_audio(&gaming_clip[lo..hi], sr / 2);
-            let tr = rec.transcribe(MODEL_SR, &audio).unwrap();
-            seq_words.extend(tokens_to_words(&tr, lo as f64 / sr as f64));
-        }
-        let seq_ms = t_seq.elapsed().as_millis();
-        let seq_text: String = seq_words
-            .iter()
-            .map(|w| w.text.as_str())
-            .collect::<Vec<_>>()
-            .join(" ");
-        println!(
-            "trimmed_seq={seq_ms:4}ms | words={} | text={seq_text:?}",
-            seq_words.len()
-        );
-
-        let t_batch = Instant::now();
-        let slices: Vec<Cow<'_, [f32]>> = regions
-            .iter()
-            .map(|&(lo, hi)| prepare_chunk_audio(&gaming_clip[lo..hi], sr / 2))
-            .collect();
-        let slice_refs: Vec<&[f32]> = slices.iter().map(|c| c.as_ref()).collect();
-        let batch_res = rec.transcribe_batch(MODEL_SR, &slice_refs).unwrap();
-        let batch_ms = t_batch.elapsed().as_millis();
-        let batch_text: String = batch_res
-            .iter()
-            .map(|t| t.text.trim())
-            .collect::<Vec<_>>()
-            .join(" ");
-        println!("trimmed_batch={batch_ms:4}ms | text={batch_text:?}");
-
-        // 3) Quiet mic test (0.03x = -30 dB) with vs without prepare_chunk_audio normalization
-        let quiet: Vec<f32> = w1.iter().map(|&s| s * 0.03).collect();
-        let tr_quiet_raw = rec.transcribe(MODEL_SR, &quiet).unwrap();
-        let quiet_norm = prepare_chunk_audio(&quiet, sr / 2);
-        let tr_quiet_norm = rec.transcribe(MODEL_SR, &quiet_norm).unwrap();
-        println!(
-            "quiet_0.03x | raw={:?} | norm={:?}",
-            tr_quiet_raw.text, tr_quiet_norm.text
-        );
-    }
-
-    #[test]
     fn slim_ffmpeg_extracts_subtitle_audio_from_wav_and_mp4() {
         let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let ffmpeg = manifest.join("native").join("ffmpeg").join("ffmpeg.exe");
@@ -2049,5 +3511,255 @@ mod tests {
         delete_model_paths(&model, &part).unwrap();
         assert!(!model.exists());
         assert!(!part.exists());
+    }
+
+    #[test]
+    fn tinyasr_words_convert_with_offsets_and_joins() {
+        let mut out = Vec::new();
+        tinyasr_words_to_subtitle_words(
+            &[
+                tinyasr::Word {
+                    text: "Clip".into(),
+                    start: 0.2,
+                    end: 0.5,
+                    join: false,
+                },
+                tinyasr::Word {
+                    text: "!".into(),
+                    start: 0.5,
+                    end: 0.55,
+                    join: true,
+                },
+                tinyasr::Word {
+                    text: "Nice".into(),
+                    start: 1.0,
+                    end: 1.0,
+                    join: false,
+                },
+            ],
+            2.0,
+            &mut out,
+        );
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].text, "Clip!");
+        assert!((out[0].start - 2.2).abs() < 1e-6);
+        assert!((out[0].end - 2.55).abs() < 1e-6);
+        assert_eq!(out[1].text, "Nice");
+        assert!((out[1].start - 3.0).abs() < 1e-6);
+        assert!((out[1].end - 3.04).abs() < 1e-6);
+    }
+
+    #[test]
+    fn quick_tinyasr_check_requires_stamp_and_all_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(!quick_tinyasr_check(tmp.path()));
+        assert_eq!(TINYASR_FILES.len(), 8);
+        let blob = vec![0u8; 2048];
+        for &(_, name, _, _) in TINYASR_FILES {
+            fs::write(tmp.path().join(name), &blob).unwrap();
+        }
+        assert!(!quick_tinyasr_check(tmp.path()));
+        fs::write(tmp.path().join(TINYASR_VERIFIED_STAMP), b"ok\n").unwrap();
+        assert!(quick_tinyasr_check(tmp.path()));
+    }
+
+    #[test]
+    fn tinyasr_pack_routing_covers_all_eleven_languages() {
+        assert_eq!(
+            tinyasr_pack_for_lang("en", false),
+            (TINYASR_PACK_WESTERN, "en")
+        );
+        assert_eq!(
+            tinyasr_pack_for_lang("en", true),
+            (TINYASR_PACK_SLAVIC, "en")
+        );
+        assert_eq!(
+            tinyasr_pack_for_lang("es", false),
+            (TINYASR_PACK_WESTERN, "es")
+        );
+        assert_eq!(
+            tinyasr_pack_for_lang("it", false),
+            (TINYASR_PACK_WESTERN, "it")
+        );
+        assert_eq!(
+            tinyasr_pack_for_lang("pt", false),
+            (TINYASR_PACK_WESTERN, "pt")
+        );
+        assert_eq!(
+            tinyasr_pack_for_lang("ru", true),
+            (TINYASR_PACK_SLAVIC, "ru")
+        );
+        assert_eq!(
+            tinyasr_pack_for_lang("uk", true),
+            (TINYASR_PACK_SLAVIC, "uk")
+        );
+        assert_eq!(
+            tinyasr_pack_for_lang("fr", false),
+            (TINYASR_PACK_FR_DE, "fr")
+        );
+        assert_eq!(
+            tinyasr_pack_for_lang("de", false),
+            (TINYASR_PACK_FR_DE, "de")
+        );
+        assert_eq!(tinyasr_pack_for_lang("zh", false), (TINYASR_PACK_ZH, "zh"));
+        assert_eq!(tinyasr_pack_for_lang("ja", false), (TINYASR_PACK_JA, "ja"));
+        assert_eq!(tinyasr_pack_for_lang("ko", false), (TINYASR_PACK_KO, "ko"));
+    }
+
+    #[test]
+    fn proportional_word_timings_cover_chunk_cleanly() {
+        let words = text_to_proportional_words("Hello world!", 1.0, 2.0);
+        assert_eq!(words.len(), 2);
+        assert_eq!(words[0].text, "Hello");
+        assert_eq!(words[1].text, "world!");
+        assert!((words[0].start - 1.0).abs() < 1e-6);
+        assert!(words[0].end <= words[1].start + 1e-3);
+        assert!((words[1].end - 3.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn cohere_utterance_segmentation_splits_pauses_and_caps_long_runs() {
+        // Two distinct utterances separated by a 0.64s (20-frame) pause:
+        // frames 10..40 (~0.32s..1.28s) and frames 60..90 (~1.92s..2.88s).
+        let mut probs = vec![0.02f32; 120];
+        for p in &mut probs[10..40] {
+            *p = 0.85;
+        }
+        for p in &mut probs[60..90] {
+            *p = 0.85;
+        }
+        let total = probs.len() * COHERE_VAD_CHUNK;
+        let utts = segment_utterances_from_probs(&probs, total, 0.42, 0.25);
+        assert_eq!(utts.len(), 2, "expected 2 separate utterances across 0.64s pause");
+        assert!(utts[0].speech_hi < utts[1].speech_lo);
+        assert!(
+            utts[0].pad_hi <= utts[1].pad_lo,
+            "padded windows must never overlap adjacent utterances"
+        );
+
+        // Long continuous speech (350 frames = 11.2s) with a breath dip at frame 170
+        // should split right at the breath dip rather than creating an 11s chunk.
+        let mut long_probs = vec![0.90f32; 350];
+        long_probs[169] = 0.30;
+        long_probs[170] = 0.26;
+        long_probs[171] = 0.30;
+        let long_utts = segment_utterances_from_probs(
+            &long_probs,
+            long_probs.len() * COHERE_VAD_CHUNK,
+            0.42,
+            0.25,
+        );
+        assert_eq!(long_utts.len(), 2);
+        let split_frame = long_utts[0].speech_hi / COHERE_VAD_CHUNK;
+        assert!(
+            (168..=172).contains(&split_frame),
+            "expected split near dip frame 170, got {split_frame}"
+        );
+    }
+
+    #[test]
+    fn activity_weighted_words_skip_internal_pause_instead_of_smearing() {
+        // 100 frames (3.2s): active speech in frames 0..30 and 70..100, quiet breath in 30..70.
+        let mut weights = vec![0.03f32; 100];
+        for w in &mut weights[0..30] {
+            *w = 0.90;
+        }
+        for w in &mut weights[70..100] {
+            *w = 0.90;
+        }
+        let words = text_to_activity_weighted_words(
+            "Nice shot bro!",
+            10.0,
+            0,
+            100 * COHERE_VAD_CHUNK,
+            &weights,
+            MODEL_SR as usize,
+        );
+        assert_eq!(words.len(), 3);
+        // "Nice" must land inside the first speech burst (~10.0..10.96s),
+        // and "bro!" must land inside the second speech burst (~12.24..13.2s).
+        assert!(words[0].start >= 10.0 && words[0].end < 11.0);
+        assert!(words[2].start >= 12.1 && words[2].end <= 13.25);
+    }
+
+    #[test]
+    fn parakeet_vad_skips_long_non_speech_and_keeps_short_pauses_merged() {
+        // 400 frames (~12.8s):
+        // speech at 10..40, short 0.5s breath (16 frames) at 40..56, speech at 56..85,
+        // long 5.0s game-SFX gap (156 frames) at 85..241, speech at 241..290.
+        let mut probs = vec![0.02f32; 400];
+        for p in &mut probs[10..40] {
+            *p = 0.85;
+        }
+        for p in &mut probs[56..85] {
+            *p = 0.85;
+        }
+        for p in &mut probs[241..290] {
+            *p = 0.85;
+        }
+        let total = probs.len() * COHERE_VAD_CHUNK;
+        let chunks = parakeet_chunks_from_probs(&probs, total, 0.35, 0.20);
+        assert_eq!(
+            chunks.len(),
+            2,
+            "short 0.5s pause should stay merged while 5s non-speech gap is skipped"
+        );
+        assert!(chunks[0].1 < chunks[1].0, "chunks must not overlap");
+        // Combined kept audio should be well under half the 12.8s clip.
+        let kept_samples: usize = chunks.iter().map(|(lo, hi)| hi - lo).sum();
+        assert!(kept_samples < total / 2);
+    }
+
+    #[test]
+    fn clip_subtitle_draft_round_trips_and_invalidates_when_file_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let drafts = dir.path().join("drafts");
+        let clip = dir.path().join("Valorant_Clip.mp4");
+        fs::write(&clip, b"original clip bytes").unwrap();
+
+        assert!(load_clip_subtitles_in(&drafts, &clip).is_none());
+
+        let track = SubtitleTrack {
+            cues: vec![SubtitleCue {
+                start: 0.5,
+                end: 1.8,
+                words: vec![
+                    SubtitleWord {
+                        text: "No".into(),
+                        start: 0.5,
+                        end: 0.9,
+                    },
+                    SubtitleWord {
+                        text: "way!".into(),
+                        start: 0.9,
+                        end: 1.8,
+                    },
+                ],
+            }],
+            style: 1,
+            accent: "#ff6600".into(),
+            color: "#ffffff".into(),
+            y: 0.78,
+            scale: 1.15,
+            all_caps: true,
+            hide_punctuation: true,
+        };
+
+        save_clip_subtitles_in(&drafts, &clip, &track).unwrap();
+
+        // Reloads identically even when the path uses different casing/slashes.
+        let alt_path = PathBuf::from(clip.to_string_lossy().replace('\\', "/").to_lowercase());
+        assert_eq!(load_clip_subtitles_in(&drafts, &alt_path), Some(track.clone()));
+
+        // Replacing the underlying file invalidates the old draft automatically.
+        fs::write(&clip, b"replaced clip bytes with burned-in subtitles").unwrap();
+        assert!(load_clip_subtitles_in(&drafts, &clip).is_none());
+
+        // Saving again against the new file works, and saving an empty track removes it.
+        save_clip_subtitles_in(&drafts, &clip, &track).unwrap();
+        assert_eq!(load_clip_subtitles_in(&drafts, &clip), Some(track));
+        save_clip_subtitles_in(&drafts, &clip, &SubtitleTrack::default()).unwrap();
+        assert!(load_clip_subtitles_in(&drafts, &clip).is_none());
+        assert!(!subtitle_draft_path_in(&drafts, &clip).exists());
     }
 }

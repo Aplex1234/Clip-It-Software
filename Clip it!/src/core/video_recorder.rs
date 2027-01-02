@@ -22,10 +22,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Context, Result};
 use chrono::Local;
-#[cfg(test)]
-mod bench;
 mod cursor;
-mod hdr;
+pub(crate) mod hdr;
 pub(crate) mod manual;
 mod pixel_check;
 pub(crate) mod spill;
@@ -511,6 +509,7 @@ pub struct VideoCaptureConfig {
     pub capture_cursor: bool,
     pub skip_unchanged_frames: bool,
     pub keep_secs: u32,
+    pub ignored_block_exes: Vec<String>,
     display_id: String,
 }
 
@@ -529,6 +528,7 @@ impl VideoCaptureConfig {
             capture_cursor: s.video_capture_cursor,
             skip_unchanged_frames: s.skip_unchanged_frames,
             keep_secs,
+            ignored_block_exes: s.ignored_block_exes(),
         }
     }
 
@@ -967,11 +967,31 @@ struct WorkerHandle {
     config: VideoCaptureConfig,
 }
 
+pub(crate) struct VideoFrameSnapshot {
+    pub pixels: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+    pub hdr_tonemapped: bool,
+    pub hdr_active: bool,
+}
+
+struct ScreenshotRequest {
+    monitor: isize,
+    reply: crossbeam_channel::Sender<Result<VideoFrameSnapshot>>,
+}
+
+#[derive(Default)]
+struct ScreenshotSlot {
+    pending: AtomicBool,
+    req: Mutex<Option<ScreenshotRequest>>,
+}
+
 pub struct VideoRecorder {
     epoch: Instant,
     ring: Arc<Mutex<VideoRingBuffer>>,
     status: Arc<Mutex<VideoStatus>>,
     live_config: Arc<Mutex<VideoCaptureConfig>>,
+    screenshot_slot: Arc<ScreenshotSlot>,
     worker: Mutex<Option<WorkerHandle>>,
     retiring: Mutex<Option<JoinHandle<()>>>,
 }
@@ -983,9 +1003,45 @@ impl VideoRecorder {
             ring: Arc::new(Mutex::new(VideoRingBuffer::default())),
             status: Arc::new(Mutex::new(VideoStatus::default())),
             live_config: Arc::new(Mutex::new(VideoCaptureConfig::from_settings(settings))),
+            screenshot_slot: Arc::new(ScreenshotSlot::default()),
             worker: Mutex::new(None),
             retiring: Mutex::new(None),
         })
+    }
+
+    #[cfg(test)]
+    pub fn live_ignored_block_exes(&self) -> Vec<String> {
+        self.live_config.lock().ignored_block_exes.clone()
+    }
+
+    /// Grabs the latest full-resolution, HDR-tone-mapped GPU frame directly from the
+    /// active video capture session so screenshots never collide with DXGI's single-session
+    /// per-process duplication limit. Returns `None` when video capture isn't active.
+    pub(crate) fn snapshot_frame(
+        &self,
+        monitor: isize,
+        timeout: Duration,
+    ) -> Option<Result<VideoFrameSnapshot>> {
+        if !self.is_running() {
+            return None;
+        }
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        {
+            let mut slot = self.screenshot_slot.req.lock();
+            *slot = Some(ScreenshotRequest { monitor, reply: tx });
+            self.screenshot_slot.pending.store(true, Ordering::Release);
+        }
+        match rx.recv_timeout(timeout) {
+            Ok(res) => Some(res),
+            Err(_) => {
+                let mut slot = self.screenshot_slot.req.lock();
+                if slot.as_ref().is_some_and(|r| r.monitor == monitor) {
+                    *slot = None;
+                    self.screenshot_slot.pending.store(false, Ordering::Release);
+                }
+                None
+            }
+        }
     }
 
     pub fn now_secs(&self) -> f64 {
@@ -1152,6 +1208,7 @@ impl VideoRecorder {
         let ring = Arc::clone(&self.ring);
         let status = Arc::clone(&self.status);
         let live_cfg = Arc::clone(&self.live_config);
+        let screenshot_slot = Arc::clone(&self.screenshot_slot);
         let epoch = self.epoch;
         let cfg_clone = desired.clone();
         let previous = self.retiring.lock().take();
@@ -1176,7 +1233,15 @@ impl VideoRecorder {
                 if stop_c.load(Ordering::Acquire) {
                     return;
                 }
-                capture_thread_main(epoch, cfg_clone, live_cfg, ring, status, stop_c);
+                capture_thread_main(
+                    epoch,
+                    cfg_clone,
+                    live_cfg,
+                    ring,
+                    status,
+                    screenshot_slot,
+                    stop_c,
+                );
             }) {
             Ok(join) => {
                 *guard = Some(WorkerHandle {
@@ -1275,13 +1340,9 @@ impl VideoRecorder {
         let video_end = captured_end.min(end_ts);
         let actual_dur = (video_end - video_start).max(0.5);
 
+        let mix = recorder::AudioMixConfig::from_settings(settings);
         let audio_pcm = audio_recorder
-            .mix_range(
-                video_start,
-                video_end,
-                !settings.exclude_mic_from_clips,
-                true,
-            )
+            .mix_range_with_mix(video_start, video_end, &mix, true)
             .map(|(pcm, _)| pcm);
 
         let base_dir = folder_override
@@ -1351,6 +1412,7 @@ fn capture_thread_main(
     live_cfg: Arc<Mutex<VideoCaptureConfig>>,
     ring: Arc<Mutex<VideoRingBuffer>>,
     status: Arc<Mutex<VideoStatus>>,
+    screenshot_slot: Arc<ScreenshotSlot>,
     stop: Arc<AtomicBool>,
 ) {
     let _com = com_init_mta();
@@ -1386,7 +1448,8 @@ fn capture_thread_main(
                     sleep_interruptible(&stop, Duration::from_secs(3));
                     continue;
                 }
-                if stop_for_denial(&status, &mut denials, monitor, &error) {
+                let ignored = live_cfg.lock().ignored_block_exes.clone();
+                if stop_for_denial(&status, &mut denials, monitor, &error, &ignored) {
                     break 'capture;
                 }
                 sleep_interruptible(&stop, Duration::from_secs(1));
@@ -1630,7 +1693,8 @@ fn capture_thread_main(
                     if winutil::desktop_is_locked() {
                         break;
                     }
-                    if stop_for_denial(&status, &mut denials, capturer.monitor, &error) {
+                    let ignored = live_cfg.lock().ignored_block_exes.clone();
+                    if stop_for_denial(&status, &mut denials, capturer.monitor, &error, &ignored) {
                         break 'capture;
                     }
                     break;
@@ -1674,7 +1738,14 @@ fn capture_thread_main(
                             if winutil::desktop_is_locked() {
                                 break;
                             }
-                            if stop_for_denial(&status, &mut denials, capturer.monitor, &error) {
+                            let ignored = live_cfg.lock().ignored_block_exes.clone();
+                            if stop_for_denial(
+                                &status,
+                                &mut denials,
+                                capturer.monitor,
+                                &error,
+                                &ignored,
+                            ) {
                                 break 'capture;
                             }
                             break;
@@ -1760,6 +1831,35 @@ fn capture_thread_main(
             }
             if !have_first_frame {
                 continue;
+            }
+
+            if screenshot_slot.pending.load(Ordering::Relaxed) {
+                let req = {
+                    let mut guard = screenshot_slot.req.lock();
+                    screenshot_slot.pending.store(false, Ordering::Release);
+                    guard.take()
+                };
+                if let Some(req) = req {
+                    let reply = if req.monitor != capturer.monitor {
+                        Err(anyhow!("Video recorder is capturing a different monitor"))
+                    } else {
+                        crate::core::screenshot::readback_bgra(
+                            &capturer.device,
+                            &capturer.context,
+                            &capturer.latest_bgra,
+                            capturer.width,
+                            capturer.height,
+                        )
+                        .map(|pixels| VideoFrameSnapshot {
+                            pixels,
+                            width: capturer.width,
+                            height: capturer.height,
+                            hdr_tonemapped: capturer.tone_map.is_some(),
+                            hdr_active: hdr::is_on(&capturer.output),
+                        })
+                    };
+                    let _ = req.reply.send(reply);
+                }
             }
 
             let (capture_cursor, keep_secs_u32, skip) = {
@@ -2054,9 +2154,10 @@ fn stop_for_denial(
     denials: &mut u32,
     monitor: isize,
     error: &windows::core::Error,
+    ignored_exes: &[String],
 ) -> bool {
     *denials += 1;
-    let app = winutil::find_protected_app(Some(monitor));
+    let app = winutil::find_protected_app(Some(monitor), ignored_exes);
     let mut st = status.lock();
     if app.is_none() && *denials < 4 {
         log::info!("Display capture denied ({error}); trying again");

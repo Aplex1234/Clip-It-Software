@@ -18,96 +18,53 @@ impl ClipItApp {
             let summary = storage_cache
                 .get_or_refresh(&folder)
                 .map(format_storage_summary);
-            let fresh = theme::fresh();
-            let folder_row = |app: &mut Self, ui: &mut egui::Ui| {
-                setting_row(
-                    ui,
-                    "Clips folder",
-                    fresh.then_some(folder_str.as_str()),
-                    false,
-                    true,
-                    |ui| {
-                        if !settings.audio_clips_folder.is_empty()
-                            && ghost_button(ui, None, "Reset", 28.0, false).clicked()
-                        {
-                            app.ctrl
-                                .lock()
-                                .mutate_settings(|cfg| cfg.audio_clips_folder.clear());
-                        }
-                        if secondary_button(ui, None, "Open folder", 28.0).clicked() {
-                            app.open_folder(&folder);
-                        }
-                        if secondary_button(ui, None, "Choose folder…", 28.0).clicked() {
-                            if let Some(p) = rfd::FileDialog::new().pick_folder() {
-                                let s = p.to_string_lossy().into_owned();
-                                app.ctrl
+            panel_card(
+                ui,
+                "Clips",
+                summary.as_deref(),
+                |_| {},
+                |ui| {
+                    setting_row(
+                        ui,
+                        "Clips folder",
+                        Some(folder_str.as_str()),
+                        false,
+                        true,
+                        |ui| {
+                            if !settings.audio_clips_folder.is_empty()
+                                && ghost_button(ui, None, "Reset", 28.0, false).clicked()
+                            {
+                                self.ctrl
                                     .lock()
-                                    .mutate_settings(|cfg| cfg.audio_clips_folder = s);
+                                    .mutate_settings(|cfg| cfg.audio_clips_folder.clear());
                             }
-                        }
-                    },
-                )
-            };
-            if fresh {
-                panel_card(
-                    ui,
-                    "Clips",
-                    summary.as_deref(),
-                    |_| {},
-                    |ui| {
-                        folder_row(self, ui);
-                        self.cleanup_setting(ui, settings);
-                    },
-                );
-                ui.add_space(8.);
-            } else {
-                if let Some(summary) = summary {
-                    ui.label(RichText::new("Clip storage").strong().size(16.));
-                    ui.label(RichText::new(summary).color(col_t2()));
-                    ui.add_space(10.);
-                    paint_hairline(ui, col_line());
-                    ui.add_space(8.);
-                }
-                self.cleanup_setting(ui, settings);
-                ui.label(RichText::new(&folder_str).size(12.).color(col_t2()));
-                folder_row(self, ui);
-            }
-            let (mut clips, mut shots) = (settings.clip_clipboard, settings.screenshot_clipboard);
-            let mut copy_rows = |ui: &mut egui::Ui| {
-                setting_row(ui, "Copy clips to clipboard", None, false, true, |ui| {
-                    if toggle_switch(ui, &mut clips).changed() {
-                        self.ctrl
-                            .lock()
-                            .mutate_settings(|s| s.clip_clipboard = clips);
-                    }
-                });
-                setting_row(
-                    ui,
-                    "Copy screenshots to clipboard",
-                    None,
-                    false,
-                    false,
-                    |ui| {
-                        if toggle_switch(ui, &mut shots).changed() {
-                            self.ctrl
-                                .lock()
-                                .mutate_settings(|s| s.screenshot_clipboard = shots);
-                        }
-                    },
-                );
-            };
-            const COPY_NOTE: &str = "Paste new clips and screenshots right after you take them. Each one replaces what you copied before.";
-            if fresh {
-                panel_card(ui, "Clipboard", Some(COPY_NOTE), |_| {}, copy_rows);
-            } else {
-                ui.add_space(16.);
-                ui.label(RichText::new("Clipboard").strong().size(16.));
-                ui.label(RichText::new(COPY_NOTE).color(col_t2()));
-                ui.add_space(10.);
-                paint_hairline(ui, col_line());
-                ui.add_space(8.);
-                copy_rows(ui);
-            }
+                            if secondary_button(ui, None, "Open folder", 28.0).clicked() {
+                                self.open_folder(&folder);
+                            }
+                            if secondary_button(ui, None, "Choose folder…", 28.0).clicked() {
+                                if let Some(p) = rfd::FileDialog::new().pick_folder() {
+                                    let s = p.to_string_lossy().into_owned();
+                                    self.ctrl
+                                        .lock()
+                                        .mutate_settings(|cfg| cfg.audio_clips_folder = s);
+                                }
+                            }
+                        },
+                    );
+                    self.cleanup_setting(ui, settings);
+                },
+            );
+            ui.add_space(8.);
+            panel_card(
+                ui,
+                "Clipboard",
+                Some("Paste new clips and screenshots right after you take them. Each one replaces what you copied before."),
+                |_| {},
+                |ui| {
+                    toggle_setting(&self.ctrl,ui, "Copy clips to clipboard", None, true, settings.clip_clipboard, |s, v| s.clip_clipboard = v);
+                    toggle_setting(&self.ctrl,ui, "Copy screenshots to clipboard", None, false, settings.screenshot_clipboard, |s, v| s.screenshot_clipboard = v);
+                },
+            );
             return;
         }
         if self.page == NavPage::Video {
@@ -201,7 +158,7 @@ impl ClipItApp {
                 if recording_choices(
                     ui,
                     "Screenshot quality",
-                    !theme::fresh(),
+                    version::DEV_BUILD,
                     &mut quality,
                     &[
                         (2, "Low", "Smaller JPEGs to save space."),
@@ -216,12 +173,51 @@ impl ClipItApp {
                         .lock()
                         .mutate_settings(|s| s.screenshot_quality = quality);
                 }
+
+                if version::DEV_BUILD {
+                    let stats = screenshot::capture_stats();
+                    let note = if stats.total() == 0 {
+                        "No screenshots yet. GPU HDR-safe capture is active; any old GDI fallback is tracked here."
+                            .to_string()
+                    } else if stats.gdi_fallback == 0 {
+                        let mut detail = format!("{} HDR, {} SDR", stats.gpu_hdr, stats.gpu_sdr);
+                        if stats.gpu_hdr_windows > 0 {
+                            detail.push_str(&format!(", {} HDR-Win", stats.gpu_hdr_windows));
+                        }
+                        format!(
+                            "{} GPU ({detail}) - 0 old GDI fallbacks.",
+                            stats.gpu_total()
+                        )
+                    } else {
+                        let last = stats
+                            .recent_fallbacks
+                            .last()
+                            .map(|f| format!(" Last: {} ({})", f.reason, f.time))
+                            .unwrap_or_default();
+                        format!(
+                            "{} GPU, {} old GDI fallback{}.{last}",
+                            stats.gpu_total(),
+                            stats.gdi_fallback,
+                            if stats.gdi_fallback == 1 { "" } else { "s" }
+                        )
+                    };
+                    setting_row(
+                        ui,
+                        "Screenshot capture tracker (Dev)",
+                        Some(&note),
+                        false,
+                        false,
+                        |ui| {
+                            if stats.total() > 0
+                                && ghost_button(ui, None, "Reset", 28.0, false).clicked()
+                            {
+                                screenshot::reset_capture_stats();
+                            }
+                        },
+                    );
+                }
             });
             ui.add_space(8.);
-            if !theme::fresh() {
-                paint_hairline(ui, col_line());
-                ui.add_space(12.);
-            }
             quality_section(ui, "Video only", |ui| {
                 if !settings.use_video_mode() {
                     text_button_row(ui, 28., |ui| {
@@ -234,25 +230,85 @@ impl ClipItApp {
                     });
                     return;
                 }
-                let mut bitrate_preset = quality_preset(settings.video_bitrate_mbps);
-                if recording_choices(
-                    ui,
-                    "Video quality",
-                    true,
-                    &mut bitrate_preset,
-                    &[
-                        (2, "Low", "Smaller files with less detail."),
-                        (8, "Medium", "Balances detail and file size."),
-                        (15, "High", "More detail and larger files."),
-                        (25, "Max", "Most detail and largest video files."),
-                    ],
-                    video_quality_weight,
-                    None,
-                ) {
-                    self.ctrl.lock().mutate_settings(|s| {
-                        s.video_bitrate_mbps = bitrate_preset;
+                const BITRATE_PRESETS: &[(u32, &str, &str)] = &[
+                    (2, "Low (2 Mbps)", "Smaller files with less detail."),
+                    (8, "Medium (8 Mbps)", "Balances detail and file size."),
+                    (15, "High (15 Mbps)", "More detail and larger files."),
+                    (25, "Max (25 Mbps)", "Most detail and largest video files."),
+                ];
+                let saved_mbps = settings.video_bitrate_mbps.clamp(2, 30);
+                let is_preset = BITRATE_PRESETS.iter().any(|&(v, _, _)| v == saved_mbps);
+                let show_custom = self.custom_bitrate_open || !is_preset;
+                let display_mbps = self.custom_bitrate_draft.unwrap_or(saved_mbps).clamp(2, 30);
+                let quality_desc = if show_custom {
+                    "Custom bitrate (2 to 30 Mbps). Higher is sharper.".to_string()
+                } else {
+                    BITRATE_PRESETS
+                        .iter()
+                        .find(|&&(v, _, _)| v == saved_mbps)
+                        .map_or("Balances detail and file size.", |&(_, _, d)| d)
+                        .to_string()
+                };
+                let combo_label = if show_custom {
+                    format!("Custom ({display_mbps} Mbps)")
+                } else {
+                    BITRATE_PRESETS
+                        .iter()
+                        .find(|&&(v, _, _)| v == saved_mbps)
+                        .map_or("Medium (8 Mbps)", |&(_, n, _)| n)
+                        .to_string()
+                };
+                setting_row(ui, "Bitrate", Some(&quality_desc), false, true, |ui| {
+                    // `setting_row` lays out right-to-left: add dropdown first (rightmost), then custom slider.
+                    combo_box(ui, "Bitrate", CHOICE_WIDTH, &combo_label, |ui| {
+                        for &(value, name, description) in BITRATE_PRESETS {
+                            let note = relative_size_badge(
+                                video_quality_weight(value),
+                                video_quality_weight(saved_mbps),
+                            );
+                            let selected = !show_custom && saved_mbps == value;
+                            let hit = ui.selectable_label(selected, name);
+                            if !note.is_empty() {
+                                ui.painter().text(
+                                    hit.rect.right_center() - Vec2::new(9., 0.),
+                                    Align2::RIGHT_CENTER,
+                                    note,
+                                    FontId::proportional(12.),
+                                    col_t3(),
+                                );
+                            }
+                            if hit.clicked() {
+                                self.custom_bitrate_open = false;
+                                self.custom_bitrate_draft = None;
+                                self.ctrl
+                                    .lock()
+                                    .mutate_settings(|s| s.video_bitrate_mbps = value);
+                            }
+                            hit.on_hover_text(description);
+                        }
+                        let custom_hit = ui.selectable_label(show_custom, "Custom…");
+                        if custom_hit.clicked() {
+                            self.custom_bitrate_open = true;
+                        }
+                        custom_hit.on_hover_text("Pick an exact bitrate from 2 to 30 Mbps.");
                     });
-                }
+                    if show_custom {
+                        ui.add_space(8.0);
+                        let mut draft = display_mbps;
+                        ui.spacing_mut().slider_width = 118.0;
+                        let resp = theme::snapping_slider_u32(ui, &mut draft, 2..=30, 5);
+                        if resp.dragged() {
+                            self.custom_bitrate_draft = Some(draft);
+                        } else if resp.drag_stopped() || resp.changed() {
+                            self.custom_bitrate_draft = None;
+                            if draft != saved_mbps {
+                                self.ctrl
+                                    .lock()
+                                    .mutate_settings(|s| s.video_bitrate_mbps = draft);
+                            }
+                        }
+                    }
+                });
 
                 let refresh_hz = mons
                     .iter()
@@ -300,36 +356,28 @@ impl ClipItApp {
                     });
                 }
 
-                let mut cursor = settings.video_capture_cursor;
-                setting_row(
+                toggle_setting(
+                    &self.ctrl,
                     ui,
                     "Show mouse cursor",
                     Some("Include your cursor in recorded video clips."),
                     false,
-                    !theme::fresh(),
-                    |ui| {
-                        if toggle_switch(ui, &mut cursor).changed() {
-                            self.ctrl
-                                .lock()
-                                .mutate_settings(|s| s.video_capture_cursor = cursor);
-                        }
-                    },
+                    settings.video_capture_cursor,
+                    |s, v| s.video_capture_cursor = v,
                 );
             });
             return;
         }
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 3.;
-            if theme::fresh() {
-                ui.add_space(10.);
-                onboarding::clip_preview(
-                    ui,
-                    settings.audio_clip_length,
-                    settings.audio_clip_forward,
-                    0.,
-                );
-                ui.add_space(6.);
-            }
+            ui.add_space(10.);
+            onboarding::clip_preview(
+                ui,
+                settings.audio_clip_length,
+                settings.audio_clip_forward,
+                0.,
+            );
+            ui.add_space(6.);
             let mut record_video = settings.use_video_mode();
             let blocked_app = self.ctrl.lock().protected_app_name().map(str::to_string);
             let is_blocked = self.ctrl.lock().status() == AppStatus::Blocked;
@@ -408,34 +456,51 @@ impl ClipItApp {
             });
 
             if settings.use_video_mode() {
-                let mut on_drive = settings.long_buffer_on_drive;
-                setting_row(
+                toggle_setting(&self.ctrl,
                     ui,
                     "Keep long buffers on your drive",
                     Some(&long_buffer_note(settings)),
-                    false,
                     true,
-                    |ui| {
-                        if toggle_switch(ui, &mut on_drive).changed() {
-                            self.ctrl
-                                .lock()
-                                .mutate_settings(|s| s.long_buffer_on_drive = on_drive);
-                        }
-                    },
+                    settings.long_buffer_on_drive,
+                    |s, v| s.long_buffer_on_drive = v,
                 );
-
-                let mut skip = settings.skip_unchanged_frames;
-                setting_row(
+                toggle_setting(&self.ctrl,
                     ui,
                     "Skip unchanged frames",
                     Some("Uses less GPU when the screen is still. Audio keeps recording and motion is captured at your usual frame rate."),
+                    true,
+                    settings.skip_unchanged_frames,
+                    |s, v| s.skip_unchanged_frames = v,
+                );
+                let ignorable = self.ctrl.lock().ignorable_blocked_app();
+                let count = settings.ignored_block_apps.len();
+                let exc_sub = match (&ignorable, count) {
+                    (Some((_, name)), 0) => format!(
+                        "{name} is currently pausing recording. Ignore it if clips still look fine."
+                    ),
+                    (_, 0) => "No apps ignored. Let specific apps keep recording if they falsely pause Clip it!.".to_string(),
+                    (_, 1) => "1 ignored app.".to_string(),
+                    (_, n) => format!("{n} ignored apps."),
+                };
+                setting_row(
+                    ui,
+                    "Capture-block exceptions",
+                    Some(&exc_sub),
                     false,
-                    !theme::fresh(),
+                    false,
                     |ui| {
-                        if toggle_switch(ui, &mut skip).changed() {
-                            self.ctrl
-                                .lock()
-                                .mutate_settings(|s| s.skip_unchanged_frames = skip);
+                        if let Some((exe, name)) = &ignorable {
+                            if ghost_button(ui, None, "Ignore app", 28.0, false)
+                                .on_hover_text(format!("Ignore {name} for capture blocks"))
+                                .clicked()
+                            {
+                                self.ctrl.lock().ignore_blocked_app(exe, name);
+                                self.flash(format!("Ignoring {name} for capture blocks."));
+                            }
+                        }
+                        if secondary_button(ui, None, "Manage", 28.0).clicked() {
+                            self.block_exceptions_open = true;
+                            self.block_exceptions_tab = BlockExceptionsTab::Ignored;
                         }
                     },
                 );
@@ -485,6 +550,23 @@ impl ClipItApp {
         devices: &crate::core::wasapi::AudioDeviceList,
         telemetry: &HashMap<SourceKey, crate::core::engine::SourceTelemetry>,
     ) {
+        let format_vol_badge = |pct: u32| -> String {
+            if pct == 0 {
+                "Muted".to_string()
+            } else if pct == 100 {
+                "100%".to_string()
+            } else {
+                let db_i = (20.0 * (pct as f64 / 100.0).log10()).round() as i32;
+                if db_i > 0 {
+                    format!("{pct}% (+{db_i} dB)")
+                } else if db_i < 0 {
+                    format!("{pct}% ({db_i} dB)")
+                } else {
+                    format!("{pct}%")
+                }
+            }
+        };
+
         let hint = meter_hint(self.ctrl.lock().status());
         let mut listen_mic = settings.listen_mic;
         let mic_on = settings.listen_mic;
@@ -535,6 +617,73 @@ impl ClipItApp {
                         );
                     });
 
+                    let mut mic_vol = settings.mic_clip_volume;
+                    let mic_vol_desc = if settings.exclude_mic_from_clips {
+                        "Mic is excluded from clips in Labs."
+                    } else {
+                        "Loudness in saved clips. Doesn't affect voice commands."
+                    };
+                    setting_row(
+                        ui,
+                        "Mic volume",
+                        Some(mic_vol_desc),
+                        false,
+                        true,
+                        |ui| {
+                            ui.add_enabled_ui(!settings.exclude_mic_from_clips, |ui| {
+                                let label = if mic_vol == 0 {
+                                    "Muted".to_string()
+                                } else {
+                                    format!("{mic_vol}%")
+                                };
+                                let tooltip = format_vol_badge(mic_vol);
+                                ui.allocate_ui_with_layout(
+                                    Vec2::new(CHOICE_WIDTH, 24.0),
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.set_min_width(CHOICE_WIDTH);
+                                        ui.spacing_mut().item_spacing.x = 0.0;
+                                        ui.allocate_ui_with_layout(
+                                            Vec2::new(48.0, 20.0),
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                ui.set_min_width(48.0);
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        RichText::new(&label).size(12.0).color(
+                                                            if mic_vol == 0 {
+                                                                col_t3()
+                                                            } else {
+                                                                col_t1()
+                                                            },
+                                                        ),
+                                                    )
+                                                    .wrap_mode(egui::TextWrapMode::Extend),
+                                                )
+                                                .on_hover_text(&tooltip);
+                                            },
+                                        );
+                                        ui.add_space(10.0);
+                                        ui.spacing_mut().slider_width = CHOICE_WIDTH - 58.0;
+                                        if theme::snapping_slider_u32(
+                                            ui,
+                                            &mut mic_vol,
+                                            0..=300,
+                                            25,
+                                        )
+                                        .on_hover_text(&tooltip)
+                                        .changed()
+                                        {
+                                            self.ctrl
+                                                .lock()
+                                                .mutate_settings(|s| s.mic_clip_volume = mic_vol);
+                                        }
+                                    },
+                                );
+                            });
+                        },
+                    );
+
                     let mic_key = SourceKey::mic(settings.mic_device.clone());
                     let lvl = telemetry
                         .get(&mic_key)
@@ -547,7 +696,7 @@ impl ClipItApp {
                         false,
                         false,
                         |ui| {
-                            mini_level_meter(ui, lvl, 180.0);
+                            mini_level_meter(ui, lvl, CHOICE_WIDTH);
                         },
                     );
                 } else {
@@ -563,15 +712,325 @@ impl ClipItApp {
                 }
             },
         );
-        if theme::fresh() {
-            ui.add_space(8.);
-        }
+        ui.add_space(8.);
+
+        let is_app_mode = settings.uses_app_audio_capture();
+        let mut app_mode = is_app_mode;
+        let pc_card_sub = if is_app_mode {
+            "Record only specific apps (leaves music or browsers out of clips)."
+        } else {
+            "Choose which PC outputs to record. Set sound triggers in Detection."
+        };
         panel_card(
             ui,
-            "PC audio outputs",
-            Some("Choose which outputs to record. Set sound triggers in Detection."),
-            |_| {},
+            "PC & game audio",
+            Some(pc_card_sub),
             |ui| {
+                if two_way(
+                    ui,
+                    "audio_capture_mode",
+                    &mut app_mode,
+                    &[("All PC audio", false), ("Selected apps", true)],
+                ) {
+                    let next = if app_mode { "apps" } else { "all" }.to_string();
+                    self.ctrl
+                        .lock()
+                        .mutate_settings(|s| s.audio_capture_mode = next);
+                }
+            },
+            |ui| {
+                let mut pc_vol = settings.pc_clip_volume;
+                setting_row(
+                    ui,
+                    "PC & game volume",
+                    Some("Loudness of game and PC audio in saved clips."),
+                    false,
+                    true,
+                    |ui| {
+                        let label = if pc_vol == 0 {
+                            "Muted".to_string()
+                        } else {
+                            format!("{pc_vol}%")
+                        };
+                        let tooltip = format_vol_badge(pc_vol);
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(CHOICE_WIDTH, 24.0),
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                ui.set_min_width(CHOICE_WIDTH);
+                                ui.spacing_mut().item_spacing.x = 0.0;
+                                ui.allocate_ui_with_layout(
+                                    Vec2::new(48.0, 20.0),
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.set_min_width(48.0);
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(&label).size(12.0).color(
+                                                    if pc_vol == 0 {
+                                                        col_t3()
+                                                    } else {
+                                                        col_t1()
+                                                    },
+                                                ),
+                                            )
+                                            .wrap_mode(egui::TextWrapMode::Extend),
+                                        )
+                                        .on_hover_text(&tooltip);
+                                    },
+                                );
+                                ui.add_space(10.0);
+                                ui.spacing_mut().slider_width = CHOICE_WIDTH - 58.0;
+                                if theme::snapping_slider_u32(ui, &mut pc_vol, 0..=200, 25)
+                                    .on_hover_text(&tooltip)
+                                    .changed()
+                                {
+                                    self.ctrl
+                                        .lock()
+                                        .mutate_settings(|s| s.pc_clip_volume = pc_vol);
+                                }
+                            },
+                        );
+                    },
+                );
+
+                if is_app_mode {
+                    let supported = crate::core::wasapi::process_loopback_supported();
+                    if !supported {
+                        egui::Frame::new()
+                            .inner_margin(egui::Margin::symmetric(20, 10))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    RichText::new(
+                                        "Per-app audio requires Windows 10 (build 20348+) or Windows 11. Switch back to All PC audio on this PC.",
+                                    )
+                                    .size(12.0)
+                                    .color(col_warn()),
+                                );
+                            });
+                    }
+
+                    // Auto-capture active game row
+                    let mut auto_game = settings.capture_active_game_audio;
+                    let mut active_game_vol = settings.active_game_audio_volume;
+                    let active_target = settings.active_game_target.as_ref();
+                    let active_in_list = active_target.is_some_and(|t| {
+                        settings
+                            .audio_apps
+                            .iter()
+                            .any(|a| a.exe.eq_ignore_ascii_case(&t.exe))
+                    });
+                    let active_key = active_target.map(|t| SourceKey::app(&t.exe));
+                    let active_tel = active_key.as_ref().and_then(|k| telemetry.get(k));
+                    let auto_game_desc = if !auto_game {
+                        "Off. Only the apps listed below are recorded.".to_string()
+                    } else if let Some(t) = active_target {
+                        if active_in_list {
+                            format!("{} is active (using its volume in the list below).", t.name)
+                        } else if active_tel.is_some_and(|x| x.device_name == "Capturing") {
+                            format!("Capturing {} automatically.", t.name)
+                        } else {
+                            format!("Active game: {}.", t.name)
+                        }
+                    } else {
+                        "Automatically captures audio from whichever game you're playing."
+                            .to_string()
+                    };
+                    const APP_ACTION_COL: f32 = 66.0;
+                    const APP_PCT_COL: f32 = 44.0;
+                    const APP_GAP: f32 = 8.0;
+                    const APP_SLIDER_W: f32 =
+                        CHOICE_WIDTH - APP_ACTION_COL - APP_PCT_COL - APP_GAP * 2.0;
+
+                    setting_row(
+                        ui,
+                        "Active game",
+                        Some(&auto_game_desc),
+                        false,
+                        true,
+                        |ui| {
+                            ui.allocate_ui_with_layout(
+                                Vec2::new(CHOICE_WIDTH, 26.0),
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.set_min_width(CHOICE_WIDTH);
+                                    ui.spacing_mut().item_spacing.x = 0.0;
+                                    ui.allocate_ui_with_layout(
+                                        Vec2::new(APP_ACTION_COL, 26.0),
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            ui.set_min_width(APP_ACTION_COL);
+                                            if toggle_switch(ui, &mut auto_game).changed() {
+                                                self.ctrl.lock().mutate_settings(|s| {
+                                                    s.capture_active_game_audio = auto_game;
+                                                });
+                                            }
+                                        },
+                                    );
+                                    if auto_game && !active_in_list {
+                                        ui.add_space(APP_GAP);
+                                        let tooltip = format_vol_badge(active_game_vol);
+                                        ui.allocate_ui_with_layout(
+                                            Vec2::new(APP_PCT_COL, 20.0),
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                ui.set_min_width(APP_PCT_COL);
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        RichText::new(if active_game_vol == 0 {
+                                                            "Muted".to_string()
+                                                        } else {
+                                                            format!("{active_game_vol}%")
+                                                        })
+                                                        .size(11.5)
+                                                        .color(if active_game_vol == 0 {
+                                                            col_t3()
+                                                        } else {
+                                                            col_t2()
+                                                        }),
+                                                    )
+                                                    .wrap_mode(egui::TextWrapMode::Extend),
+                                                )
+                                                .on_hover_text(&tooltip);
+                                            },
+                                        );
+                                        ui.add_space(APP_GAP);
+                                        ui.spacing_mut().slider_width = APP_SLIDER_W;
+                                        if theme::snapping_slider_u32(
+                                            ui,
+                                            &mut active_game_vol,
+                                            0..=200,
+                                            25,
+                                        )
+                                        .on_hover_text(&tooltip)
+                                        .changed()
+                                        {
+                                            self.ctrl.lock().mutate_settings(|s| {
+                                                s.active_game_audio_volume = active_game_vol;
+                                            });
+                                        }
+                                    }
+                                },
+                            );
+                        },
+                    );
+
+                    // Selected apps list
+                    let apps = settings.audio_apps.clone();
+                    let mut remove_app: Option<String> = None;
+                    for app in &apps {
+                        let key = SourceKey::app(&app.exe);
+                        let tel = telemetry.get(&key);
+                        let capturing = tel.is_some_and(|t| t.device_name == "Capturing");
+                        let status_line = if hint.is_some() {
+                            format!("Paused · {}", app.exe)
+                        } else if let Some(t) = tel {
+                            if let Some(err) = &t.last_error {
+                                format!("{} · {}", app.exe, err)
+                            } else if capturing {
+                                format!("Capturing · {}", app.exe)
+                            } else if !t.device_name.is_empty() {
+                                format!("{} · {}", t.device_name, app.exe)
+                            } else {
+                                format!("Waiting · {}", app.exe)
+                            }
+                        } else {
+                            format!("Waiting · {}", app.exe)
+                        };
+                        let mut vol = app.volume;
+                        setting_row(
+                            ui,
+                            &app.name,
+                            Some(&status_line),
+                            false,
+                            true,
+                            |ui| {
+                                ui.allocate_ui_with_layout(
+                                    Vec2::new(CHOICE_WIDTH, 26.0),
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.set_min_width(CHOICE_WIDTH);
+                                        ui.spacing_mut().item_spacing.x = 0.0;
+                                        ui.allocate_ui_with_layout(
+                                            Vec2::new(APP_ACTION_COL, 26.0),
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                ui.set_min_width(APP_ACTION_COL);
+                                                if ghost_button(ui, None, "Remove", 26.0, false)
+                                                    .clicked()
+                                                {
+                                                    remove_app = Some(app.exe.clone());
+                                                }
+                                            },
+                                        );
+                                        ui.add_space(APP_GAP);
+                                        let tooltip = format_vol_badge(vol);
+                                        ui.allocate_ui_with_layout(
+                                            Vec2::new(APP_PCT_COL, 20.0),
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                ui.set_min_width(APP_PCT_COL);
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        RichText::new(if vol == 0 {
+                                                            "Muted".to_string()
+                                                        } else {
+                                                            format!("{vol}%")
+                                                        })
+                                                        .size(11.5)
+                                                        .color(if vol == 0 {
+                                                            col_t3()
+                                                        } else {
+                                                            col_t2()
+                                                        }),
+                                                    )
+                                                    .wrap_mode(egui::TextWrapMode::Extend),
+                                                )
+                                                .on_hover_text(&tooltip);
+                                            },
+                                        );
+                                        ui.add_space(APP_GAP);
+                                        ui.spacing_mut().slider_width = APP_SLIDER_W;
+                                        if theme::snapping_slider_u32(ui, &mut vol, 0..=200, 25)
+                                            .on_hover_text(&tooltip)
+                                            .changed()
+                                        {
+                                            let exe = app.exe.clone();
+                                            self.ctrl.lock().mutate_settings(|s| {
+                                                s.set_audio_app_volume(&exe, vol)
+                                            });
+                                        }
+                                    },
+                                );
+                            },
+                        );
+                    }
+                    if let Some(exe) = remove_app {
+                        self.ctrl
+                            .lock()
+                            .mutate_settings(|s| s.remove_audio_app(&exe));
+                    }
+
+                    // Footer action row: Add app
+                    let add_desc = if apps.is_empty() && auto_game {
+                        "Add Discord or other apps you also want in clips."
+                    } else if apps.is_empty() {
+                        "No apps selected yet. Add apps to record their audio."
+                    } else {
+                        "Only listed apps (and your active game, if on) are recorded."
+                    };
+                    setting_row(ui, "Add apps to record", Some(add_desc), false, false, |ui| {
+                        if secondary_button(ui, Some(Icon::Plus), "Add app", 28.0).clicked() {
+                            self.audio_app_picker_open = true;
+                            self.audio_app_picker_tab = AudioAppPickerTab::MakingAudio;
+                            self.audio_app_picker_sessions =
+                                crate::core::wasapi::list_audio_session_apps();
+                            self.audio_app_picker_running = winutil::running_apps();
+                        }
+                    });
+                    return;
+                }
+
                 let current_outs = settings.outputs.clone().unwrap_or_default();
                 let outputs = output_choices(&devices.speakers, &current_outs);
                 if outputs.is_empty() {

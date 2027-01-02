@@ -414,38 +414,4 @@ mod tests {
             unpack(&vec![0; len], 2400, 1 + len % 2, &mut out, &mut scratch);
         }
     }
-
-    #[test]
-    #[ignore = "timing"]
-    fn bench_pack() {
-        let mut rng = Rng(8);
-        for amp in [30.0f32, 3000.0] {
-            let pcm: Vec<i16> = (0..4800)
-                .map(|i| {
-                    (((i / 2) as f32 * 0.05).sin() * amp * 4.0
-                        + (rng.next() % 1000) as f32 * amp / 1000.0) as i16
-                })
-                .collect();
-            let t = std::time::Instant::now();
-            for _ in 0..1200 {
-                std::hint::black_box(pack(&pcm, 2));
-            }
-            let (packing, packed) = (t.elapsed(), pack(&pcm, 2).unwrap());
-            let (mut out, mut scratch, t) = (Vec::new(), Vec::new(), std::time::Instant::now());
-            for _ in 0..1200 {
-                unpack(
-                    std::hint::black_box(&packed),
-                    2400,
-                    2,
-                    &mut out,
-                    &mut scratch,
-                );
-            }
-            println!(
-                "one minute of stereo: pack {packing:?}, unpack {:?}, {}% of the size",
-                t.elapsed(),
-                packed.len() * 100 / 9600
-            );
-        }
-    }
 }

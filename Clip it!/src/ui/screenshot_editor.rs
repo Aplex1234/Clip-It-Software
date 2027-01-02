@@ -1747,11 +1747,7 @@ impl Viewer {
                             .on_hover_cursor(egui::CursorIcon::PointingHand)
                             .on_hover_text("Back")
                             .clicked();
-                        if super::theme::fresh() {
-                            ui.label(super::theme::title(ui.ctx(), "Edit screenshot", 18., 16.));
-                        } else {
-                            ui.label(egui::RichText::new("Edit screenshot").strong().size(16.));
-                        }
+                        ui.label(super::theme::title(ui.ctx(), "Edit screenshot", 18., 16.));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let ready = !busy && self.preview.is_some() && self.crop.is_none();
                             save = ui
@@ -1820,11 +1816,7 @@ impl Viewer {
                             discard = self.discard_row(ui);
                             return;
                         }
-                        if super::theme::fresh() {
-                            ui.label(super::theme::title(ui.ctx(), "Screenshot", 18., 16.));
-                        } else {
-                            ui.strong("Screenshot");
-                        }
+                        ui.label(super::theme::title(ui.ctx(), "Screenshot", 18., 16.));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             close = close_button(ui, 30., "Close screenshot", col_t1()).clicked();
                             ui.add_enabled_ui(!busy && self.preview.is_some(), |ui| {

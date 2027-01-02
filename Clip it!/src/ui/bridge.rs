@@ -107,6 +107,7 @@ pub struct AppBridge {
     /// Wakes the main thread while it has no window yet.
     wake: (Mutex<()>, Condvar),
     opened_from_tray: AtomicBool,
+    settle_gen: AtomicU64,
 }
 
 impl AppBridge {
@@ -138,6 +139,7 @@ impl AppBridge {
             egui_ctx: Mutex::new(None),
             wake: Default::default(),
             opened_from_tray: AtomicBool::new(false),
+            settle_gen: AtomicU64::new(0),
         })
     }
 
@@ -171,7 +173,10 @@ impl AppBridge {
     }
 
     pub fn set_visible_state(&self, visible: bool) {
-        self.window_visible.store(visible, Ordering::Release);
+        let prev = self.window_visible.swap(visible, Ordering::SeqCst);
+        if visible && !prev {
+            self.wake_main();
+        }
     }
 
     pub fn is_quitting(&self) -> bool {
@@ -231,19 +236,46 @@ impl AppBridge {
     /// synthesizes `WM_PAINT` for a hidden HWND. Posting `WM_PAINT` directly lets `winit` deliver
     /// `RedrawRequested` once so `eframe` returns `EventResult::Wait` (`ControlFlow::Wait`, 0% CPU).
     pub fn settle_hidden_event_loop(self: &Arc<Self>) {
+        let gen = self.settle_gen.fetch_add(1, Ordering::AcqRel) + 1;
+        self.wake_main();
         let b = Arc::clone(self);
         let _ = std::thread::Builder::new()
             .name("tray-settle".to_string())
             .spawn(move || {
                 for delay_ms in [60u64, 190u64, 350u64] {
                     std::thread::sleep(Duration::from_millis(delay_ms));
-                    if b.is_quitting() || b.is_visible() {
+                    if b.is_quitting()
+                        || b.is_visible()
+                        || b.settle_gen.load(Ordering::Acquire) != gen
+                    {
                         return;
                     }
                     let hwnd = b.ensure_hwnd();
                     if hwnd != 0 {
                         winutil::post_paint_window(hwnd);
                     }
+                }
+                // Wait until startup or hide transitions settle, then trim unused working-set
+                // pages once while hidden (matching light tray startup).
+                let deadline = Instant::now() + TRAY_SETTLED;
+                let mut lock = b.wake.0.lock();
+                loop {
+                    if b.is_quitting()
+                        || b.is_visible()
+                        || b.settle_gen.load(Ordering::Acquire) != gen
+                    {
+                        return;
+                    }
+                    if b.wake.1.wait_until(&mut lock, deadline).timed_out() {
+                        break;
+                    }
+                }
+                drop(lock);
+                if !b.is_quitting()
+                    && !b.is_visible()
+                    && b.settle_gen.load(Ordering::Acquire) == gen
+                {
+                    winutil::trim_working_set();
                 }
             });
     }

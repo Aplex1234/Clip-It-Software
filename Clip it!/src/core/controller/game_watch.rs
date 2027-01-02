@@ -99,33 +99,55 @@ impl Controller {
         } else {
             None
         };
-        let game = if s.running {
-            resolve_game(
+        let (game, active_target) = if s.running {
+            match resolve_game_with_target(
                 &s,
                 foreground.as_ref(),
                 || capture_monitor(&s),
                 winutil::open_windows,
                 &mut self.last_gate_reason,
-            )
-            .map(|game| {
-                if !s.games.iter().any(|g| g.exe == game.exe) {
-                    log::info!("auto-added game: {} ({})", game.name, game.exe);
-                    self.settings.write().track_game(game.clone());
-                    self.refresh_settings_snapshot();
-                    self.settings_dirty_at = Some(Instant::now());
+            ) {
+                Some((game, target)) => {
+                    if !s.games.iter().any(|g| g.exe == game.exe) {
+                        log::info!("auto-added game: {} ({})", game.name, game.exe);
+                        self.settings.write().track_game(game.clone());
+                        self.refresh_settings_snapshot();
+                        self.settings_dirty_at = Some(Instant::now());
+                    }
+                    (Some(game.name), Some(target))
                 }
-                game.name
-            })
+                None => (None, None),
+            }
         } else {
-            None
+            let desktop_target = if self.manual.as_ref().is_some_and(|m| m.desktop)
+                && s.uses_app_audio_capture()
+                && s.capture_active_game_audio
+            {
+                resolve_game_with_target(
+                    &s,
+                    foreground.as_ref(),
+                    || capture_monitor(&s),
+                    winutil::open_windows,
+                    &mut self.last_gate_reason,
+                )
+                .map(|(_, target)| target)
+            } else {
+                None
+            };
+            (None, desktop_target)
         };
+        if let Some(m) = self.manual.as_ref().filter(|m| m.desktop) {
+            m.update_active_game_target(active_target.clone());
+        }
 
         let want_video = s.running && s.use_video_mode() && (!s.game_only || game.is_some());
         let check_protected = want_video || self.manual.is_some();
         let target_mon = check_protected.then(|| capture_monitor(&s)).flatten();
         let mut block_seen = false;
+        let mut runtime_reason: Option<String> = None;
         let next_block = if check_protected {
-            let proactive = winutil::find_protected_app(target_mon);
+            let ignored_exes = s.ignored_block_exes();
+            let proactive = winutil::find_protected_app(target_mon, &ignored_exes);
             let runtime = self
                 .manual
                 .as_ref()
@@ -146,8 +168,10 @@ impl Controller {
                         .and_then(|p| p.foreground_at_block.clone())
                         .or_else(|| foreground.as_ref().map(|f| (f.pid, f.exe.clone()))),
                     app: Some(app),
+                    from_runtime: false,
                 })
             } else if let Some(rt) = runtime {
+                runtime_reason = Some(rt.reason);
                 let app_name = rt.app.as_ref().map(|a| a.name.as_str());
                 let same_app = self
                     .protected_block
@@ -161,6 +185,7 @@ impl Controller {
                         .and_then(|p| p.foreground_at_block.clone())
                         .or_else(|| foreground.as_ref().map(|f| (f.pid, f.exe.clone()))),
                     app: rt.app,
+                    from_runtime: true,
                 })
             } else if let Some(existing) = self
                 .protected_block
@@ -230,6 +255,11 @@ impl Controller {
             self.video_recorder.clear_block();
         }
 
+        if block_seen {
+            if let Some(ref block) = next_block {
+                self.record_recent_block(block, runtime_reason.as_deref());
+            }
+        }
         self.protected_block = next_block;
         if block_changed {
             self.tray_dirty = true;
@@ -241,9 +271,16 @@ impl Controller {
                 .is_some_and(|b| b.last_seen.elapsed() < BLOCK_RELEASE);
         self.notify_block(Instant::now(), leaving);
 
+        let prev_target = s.active_game_target.clone();
+        let active_target_changed = prev_target != active_target;
         let gated = s.running && ((s.game_only && game.is_none()) || now_blocked);
         let gated_changed = gated != self.engine.is_gated();
-        if game != self.game || gated_changed || block_changed || finished_closing {
+        if game != self.game
+            || active_target_changed
+            || gated_changed
+            || block_changed
+            || finished_closing
+        {
             if s.running
                 && !self.engine.is_gated()
                 && (gated || (s.game_only && self.game.is_some()))
@@ -252,9 +289,32 @@ impl Controller {
                     return;
                 }
             }
-            self.settings.write().select_game(game.as_deref());
+            let prev_exe = prev_target.as_ref().map(|t| t.exe.to_lowercase());
+            let next_exe = active_target.as_ref().map(|t| t.exe.to_lowercase());
+            {
+                let mut w = self.settings.write();
+                w.select_game(game.as_deref());
+                w.select_game_target(active_target);
+            }
             self.refresh_settings_snapshot();
             self.game = game;
+            if active_target_changed
+                && s.uses_app_audio_capture()
+                && s.capture_active_game_audio
+                && prev_exe != next_exe
+            {
+                let keep_buffers = self.has_accepted_unfinished_saves()
+                    || self.pending.is_some()
+                    || self.manual.is_some()
+                    || self.has_live_prompt();
+                if keep_buffers {
+                    self.pending_capture_sync
+                        .get_or_insert_with(|| s.as_ref().clone());
+                    self.engine.stop_unwanted_keep_buffers();
+                } else {
+                    self.engine.sync();
+                }
+            }
             let resume = self.engine.is_gated() && !gated;
             if !gated {
                 self.models_warm_until = None;

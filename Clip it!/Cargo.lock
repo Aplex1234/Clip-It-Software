@@ -590,7 +590,7 @@ dependencies = [
 
 [[package]]
 name = "clip-it"
-version = "2.41.0"
+version = "2.45.0"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -602,6 +602,7 @@ dependencies = [
  "directories",
  "eframe",
  "egui",
+ "flate2",
  "hound",
  "image",
  "libjpeg-turbo-rs",
@@ -617,6 +618,7 @@ dependencies = [
  "symphonia",
  "tar",
  "tempfile",
+ "tinyasr",
  "tray-icon",
  "windows 0.61.3",
  "windows-core 0.61.2",
@@ -4127,6 +4129,11 @@ dependencies = [
  "num-conv",
  "time-core",
 ]
+
+[[package]]
+name = "tinyasr"
+version = "0.1.0"
+source = "git+https://github.com/dkaraush/tinyasr.git?rev=388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454#388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454"
 
 [[package]]
 name = "tinystr"

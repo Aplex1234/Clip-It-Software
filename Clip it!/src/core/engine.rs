@@ -478,6 +478,9 @@ pub struct Engine {
     settings_snapshot: Arc<RwLock<Arc<Settings>>>,
     tx: Sender<EngineEvent>,
     threads: Mutex<HashMap<SourceKey, Arc<AtomicBool>>>,
+    /// Active process-loopback `(root_pid, listener_id)` per `SourceKind::App` listener to avoid
+    /// double-capturing parent and child processes across different selected apps.
+    active_app_pids: Mutex<HashMap<SourceKey, (u32, usize)>>,
     telemetry: Arc<RwLock<HashMap<SourceKey, SourceTelemetry>>>,
     pub calibration: Mutex<Option<super::calibrate::CallSample>>,
     shared_tagger: Mutex<Option<Arc<Mutex<AudioTagger>>>>,
@@ -513,6 +516,7 @@ impl Engine {
             settings_snapshot,
             tx,
             threads: Mutex::new(HashMap::new()),
+            active_app_pids: Mutex::new(HashMap::new()),
             telemetry: Arc::new(RwLock::new(HashMap::new())),
             calibration: Mutex::new(None),
             shared_tagger: Mutex::new(None),
@@ -541,6 +545,26 @@ impl Engine {
         );
         Arc::get_mut(&mut engine).unwrap().capture_only = true;
         engine
+    }
+
+    /// Update `active_game_target` on a private desktop-audio engine and sync listeners if needed.
+    pub(super) fn update_active_game_target(
+        self: &Arc<Self>,
+        target: Option<super::config::ActiveGameAudio>,
+    ) {
+        let changed = {
+            let mut s = self.settings.write();
+            if s.active_game_target == target {
+                false
+            } else {
+                s.select_game_target(target);
+                *self.settings_snapshot.write() = Arc::new(s.clone());
+                s.uses_app_audio_capture() && s.capture_active_game_audio
+            }
+        };
+        if changed {
+            self.sync();
+        }
     }
 
     pub fn is_tagger_loaded(&self) -> bool {
@@ -604,7 +628,20 @@ impl Engine {
             return HashSet::new();
         }
         let mut keys = HashSet::new();
-        if let Some(outputs) = &s.outputs {
+        if s.uses_app_audio_capture() {
+            for app in &s.audio_apps {
+                if !app.exe.trim().is_empty() {
+                    keys.insert(SourceKey::app(&app.exe));
+                }
+            }
+            if s.capture_active_game_audio {
+                if let Some(ref active) = s.active_game_target {
+                    if !active.exe.trim().is_empty() {
+                        keys.insert(SourceKey::app(&active.exe));
+                    }
+                }
+            }
+        } else if let Some(outputs) = &s.outputs {
             for name in outputs {
                 keys.insert(SourceKey::out(name.clone()));
             }
@@ -627,6 +664,7 @@ impl Engine {
                 if let Some(stop) = threads.remove(&key) {
                     stop.store(true, Ordering::Release);
                 }
+                self.active_app_pids.lock().remove(&key);
                 self.telemetry.write().remove(&key);
             }
         }
@@ -654,6 +692,7 @@ impl Engine {
                 }
                 if !wanted.contains(&key) {
                     self.recorder.remove_source(&key);
+                    self.active_app_pids.lock().remove(&key);
                 }
                 self.telemetry.write().remove(&key);
             }
@@ -673,15 +712,15 @@ impl Engine {
                 let id = NEXT_LISTENER_ID.fetch_add(1, Ordering::Relaxed);
                 let tname = format!(
                     "listen-{}-{id}",
-                    if key.kind == SourceKind::Mic {
-                        "mic"
-                    } else {
-                        "out"
+                    match key.kind {
+                        SourceKind::Mic => "mic",
+                        SourceKind::Out => "out",
+                        SourceKind::App => "app",
                     }
                 );
                 std::thread::Builder::new()
                     .name(tname)
-                    .spawn(move || engine.listen_loop(key, stop))
+                    .spawn(move || engine.listen_loop(key, id, stop))
                     .ok();
             }
         }
@@ -703,6 +742,7 @@ impl Engine {
             stop.store(true, Ordering::Relaxed);
         }
         self.recorder.clear();
+        self.active_app_pids.lock().clear();
         self.telemetry.write().clear();
         self.unload_tagger();
     }
@@ -850,34 +890,163 @@ impl Engine {
         !(key.kind == SourceKind::Mic && self.voice.is_active())
     }
 
-    fn listen_loop(&self, key: SourceKey, stop: Arc<AtomicBool>) {
+    fn listen_loop(&self, key: SourceKey, listener_id: usize, stop: Arc<AtomicBool>) {
         wasapi::com_init_thread();
         let label = key.short_label();
         let mut last_error = String::new();
 
         while !stop.load(Ordering::Relaxed) {
             if self.resting(&key) {
-                if let Some(t) = self.telemetry.write().get_mut(&key) {
-                    t.alive = Instant::now();
-                    t.broken_since = None;
-                    t.level = SourceLevel::Score(0.0);
-                    t.heard = ("paused".to_string(), 0.0);
-                    t.volume = 0.0;
-                    t.scores.clear();
+                if !stop.load(Ordering::Acquire) {
+                    if let Some(t) = self.telemetry.write().get_mut(&key) {
+                        t.alive = Instant::now();
+                        t.broken_since = None;
+                        t.level = SourceLevel::Score(0.0);
+                        t.heard = ("paused".to_string(), 0.0);
+                        if key.kind == SourceKind::App {
+                            t.device_name = "Paused".to_string();
+                        }
+                        t.volume = 0.0;
+                        t.scores.clear();
+                    }
                 }
                 super::winutil::sleep_interruptible(&stop, Duration::from_millis(250));
                 continue;
             }
-            if let Some(t) = self.telemetry.write().get_mut(&key) {
-                t.alive = Instant::now();
+            if !stop.load(Ordering::Acquire) {
+                if let Some(t) = self.telemetry.write().get_mut(&key) {
+                    t.alive = Instant::now();
+                }
             }
 
-            let is_loopback = key.kind == SourceKind::Out;
+            let is_app = key.kind == SourceKind::App;
+            let is_loopback = matches!(key.kind, SourceKind::Out | SourceKind::App);
             let want_exclude = {
                 let s = self.settings_snapshot.read();
-                should_use_process_exclusion(&s, is_loopback)
+                should_use_process_exclusion(&s, key.kind == SourceKind::Out)
             };
-            let mut stream =
+            // Ensure active_app_pids is always cleaned up for this exact listener_id on exit.
+            struct AppPidGuard<'a> {
+                map: &'a Mutex<HashMap<SourceKey, (u32, usize)>>,
+                key: Option<(SourceKey, usize)>,
+            }
+            impl Drop for AppPidGuard<'_> {
+                fn drop(&mut self) {
+                    if let Some((k, lid)) = self.key.take() {
+                        let mut guard = self.map.lock();
+                        if guard.get(&k).is_some_and(|&(_, cur_id)| cur_id == lid) {
+                            guard.remove(&k);
+                        }
+                    }
+                }
+            }
+            let mut app_target_pid: Option<u32> = None;
+            let mut _app_pid_guard = AppPidGuard {
+                map: &self.active_app_pids,
+                key: None,
+            };
+            let mut stream = if is_app {
+                if !wasapi::process_loopback_supported() {
+                    let msg = "Per-app audio requires Windows 10 (20348+) or Windows 11".to_string();
+                    if msg != last_error {
+                        log::warn!("[{}] {}", label, msg);
+                        last_error = msg;
+                    }
+                    if !stop.load(Ordering::Acquire) {
+                        if let Some(t) = self.telemetry.write().get_mut(&key) {
+                            t.level = SourceLevel::Error;
+                            t.broken_since.get_or_insert_with(now_unix);
+                            t.last_error = Some(last_error.clone());
+                            t.device_name = "Unsupported Windows version".into();
+                        }
+                    }
+                    super::winutil::sleep_interruptible(&stop, Duration::from_secs(5));
+                    continue;
+                }
+                let snap = super::winutil::snapshot_processes();
+                let preferred_pid = self
+                    .settings_snapshot
+                    .read()
+                    .active_game_target
+                    .as_ref()
+                    .filter(|t| t.exe.eq_ignore_ascii_case(&key.name))
+                    .map(|t| t.pid);
+                let Some(target_pid) = snap.select_capture_pid_lazy(
+                    &key.name,
+                    preferred_pid,
+                    wasapi::active_audio_pids,
+                    std::process::id(),
+                ) else {
+                    if !stop.load(Ordering::Acquire) {
+                        if let Some(t) = self.telemetry.write().get_mut(&key) {
+                            t.alive = Instant::now();
+                            t.broken_since = None;
+                            t.last_error = None;
+                            t.level = SourceLevel::Score(0.0);
+                            t.heard = ("waiting for app".to_string(), 0.0);
+                            t.device_name = "Waiting for app".to_string();
+                            t.volume = 0.0;
+                            t.scores.clear();
+                        }
+                    }
+                    super::winutil::sleep_interruptible(&stop, Duration::from_millis(1000));
+                    continue;
+                };
+                // Atomically check parent coverage and claim this root PID before opening the
+                // stream so simultaneously starting parent+child apps cannot double-capture.
+                let covered_by_parent = {
+                    let mut pids = self.active_app_pids.lock();
+                    let covered = pids.iter().any(|(other_k, &(other_pid, _))| {
+                        other_k != &key && snap.is_descendant_of(target_pid, other_pid)
+                    });
+                    if !covered && !stop.load(Ordering::Acquire) {
+                        pids.insert(key.clone(), (target_pid, listener_id));
+                        _app_pid_guard.key = Some((key.clone(), listener_id));
+                    }
+                    covered
+                };
+                if covered_by_parent {
+                    if !stop.load(Ordering::Acquire) {
+                        if let Some(t) = self.telemetry.write().get_mut(&key) {
+                            t.alive = Instant::now();
+                            t.broken_since = None;
+                            t.last_error = None;
+                            t.level = SourceLevel::Score(0.0);
+                            t.heard = ("captured with parent".to_string(), 0.0);
+                            t.device_name = "Included in parent app".to_string();
+                            t.volume = 0.0;
+                        }
+                    }
+                    super::winutil::sleep_interruptible(&stop, Duration::from_millis(1500));
+                    continue;
+                }
+                if stop.load(Ordering::Acquire) {
+                    break;
+                }
+                match WasapiCapture::open_process_loopback(target_pid, &key.name) {
+                    Ok(s) => {
+                        app_target_pid = Some(target_pid);
+                        s
+                    }
+                    Err(e) => {
+                        drop(_app_pid_guard);
+                        let msg = format!("{:#}", e);
+                        if msg != last_error {
+                            log::warn!("[{}] couldn't start app capture: {}", label, msg);
+                            last_error = msg;
+                        }
+                        if !stop.load(Ordering::Acquire) {
+                            if let Some(t) = self.telemetry.write().get_mut(&key) {
+                                t.level = SourceLevel::Error;
+                                t.broken_since.get_or_insert_with(now_unix);
+                                t.last_error = Some(last_error.clone());
+                            }
+                        }
+                        super::winutil::sleep_interruptible(&stop, Duration::from_secs(3));
+                        continue;
+                    }
+                }
+            } else {
                 match WasapiCapture::open_with_options(&key.name, is_loopback, want_exclude) {
                     Ok(s) => s,
                     Err(e) => {
@@ -897,7 +1066,8 @@ impl Engine {
                         super::winutil::sleep_interruptible(&stop, Duration::from_secs(3));
                         continue;
                     }
-                };
+                }
+            };
             // Opening can wait on the Windows microphone prompt. A newer listener may have
             // taken over by then, and starting here would cut off its voice commands.
             if stop.load(Ordering::Relaxed) {
@@ -905,9 +1075,15 @@ impl Engine {
             }
             if let Some(t) = self.telemetry.write().get_mut(&key) {
                 t.mix_format = stream.mix_format;
-                t.device_name = stream.device.name.clone();
+                t.device_name = if is_app {
+                    "Capturing".to_string()
+                } else {
+                    stream.device.name.clone()
+                };
                 t.channels = stream.channels;
                 t.exclusion_state = stream.exclusion_state;
+                t.broken_since = None;
+                t.last_error = None;
             }
 
             log::info!("listening on: {}", stream.device.name);
@@ -1190,7 +1366,7 @@ impl Engine {
                         log::info!("[{}] resting until a game is in front", label);
                         break;
                     }
-                    if is_loopback
+                    if key.kind == SourceKind::Out
                         && should_use_process_exclusion(&self.settings_snapshot.read(), true)
                             != want_exclude
                     {
@@ -1220,14 +1396,68 @@ impl Engine {
                         );
                     }
 
-                    let default_check_secs = if want_exclude {
+                    let default_check_secs = if is_app {
+                        1.5
+                    } else if want_exclude {
                         2.0
                     } else {
                         DEFAULT_CHECK_SECS
                     };
                     if checked_default.elapsed().as_secs_f64() > default_check_secs {
                         checked_default = Instant::now();
-                        if follow_default {
+                        if let Some(tpid) = app_target_pid {
+                            let snap = super::winutil::snapshot_processes();
+                            let still_ours = snap.contains_pid(tpid)
+                                && snap.exe_for_pid(tpid) == Some(key.name.as_str());
+                            let preferred_changed = self
+                                .settings_snapshot
+                                .read()
+                                .active_game_target
+                                .as_ref()
+                                .filter(|t| t.exe.eq_ignore_ascii_case(&key.name))
+                                .is_some_and(|t| {
+                                    snap.root_ancestor_for_pid(t.pid, &key.name) != tpid
+                                });
+                            let covered_by_parent = {
+                                let pids = self.active_app_pids.lock();
+                                pids.iter().any(|(other_k, &(other_pid, _))| {
+                                    other_k != &key && snap.is_descendant_of(tpid, other_pid)
+                                })
+                            };
+                            // For multi-root apps (e.g. separate browser instances), switch if
+                            // this root has no active audio session while another root does.
+                            let better_audio_root = if still_ours && !preferred_changed {
+                                let roots = snap.root_pids_for_exe(&key.name, std::process::id());
+                                if roots.len() > 1 {
+                                    let active_audio = wasapi::active_audio_pids();
+                                    let cur_has_audio = active_audio
+                                        .iter()
+                                        .any(|&apid| snap.is_descendant_of(apid, tpid));
+                                    !cur_has_audio
+                                        && roots.iter().any(|&r| {
+                                            r != tpid
+                                                && active_audio
+                                                    .iter()
+                                                    .any(|&apid| snap.is_descendant_of(apid, r))
+                                        })
+                                } else {
+                                    false
+                                }
+                            } else {
+                                false
+                            };
+                            if !still_ours
+                                || preferred_changed
+                                || covered_by_parent
+                                || better_audio_root
+                            {
+                                log::info!(
+                                    "[{}] app process tree changed; refreshing capture",
+                                    label
+                                );
+                                break;
+                            }
+                        } else if follow_default {
                             if let Ok(def) = wasapi::default_device_info(!is_loopback) {
                                 if def.id != stream.device.id {
                                     log::info!("[{}] Windows' default audio device changed", label);
@@ -1557,5 +1787,50 @@ mod tests {
         // No outputs: false.
         s.outputs = Some(vec![]);
         assert!(!should_use_process_exclusion(&s, true));
+    }
+
+    #[test]
+    fn wanted_switches_between_all_outputs_and_per_app_with_active_game_dedup() {
+        let mut s = Settings::default();
+        s.running = true;
+        s.listen_mic = true;
+        s.outputs = Some(vec!["Headphones".into()]);
+        let settings = Arc::new(RwLock::new(s.clone()));
+        let snapshot = Arc::new(RwLock::new(Arc::new(s)));
+        let engine = Engine::new(
+            Arc::clone(&settings),
+            Arc::clone(&snapshot),
+            crossbeam_channel::unbounded().0,
+            VoiceCommands::new(crossbeam_channel::unbounded().0),
+        );
+
+        let all_wanted = engine.wanted();
+        assert!(all_wanted.contains(&SourceKey::out("Headphones")));
+        assert!(all_wanted.contains(&SourceKey::mic("")));
+        assert_eq!(all_wanted.len(), 2);
+
+        {
+            let mut w = settings.write();
+            w.audio_capture_mode = "apps".into();
+            w.capture_active_game_audio = true;
+            w.add_audio_app("Discord.exe", "Discord");
+            w.select_game_target(Some(crate::core::config::ActiveGameAudio {
+                exe: "VALORANT-Win64-Shipping.exe".into(),
+                name: "VALORANT".into(),
+                pid: 42,
+            }));
+        }
+        let app_wanted = engine.wanted();
+        assert!(!app_wanted.contains(&SourceKey::out("Headphones")));
+        assert!(app_wanted.contains(&SourceKey::app("discord.exe")));
+        assert!(app_wanted.contains(&SourceKey::app("valorant-win64-shipping.exe")));
+        assert!(app_wanted.contains(&SourceKey::mic("")));
+        assert_eq!(app_wanted.len(), 3);
+
+        // If the active game is also explicitly in audio_apps, HashSet deduplicates it.
+        settings
+            .write()
+            .add_audio_app("valorant-win64-shipping.exe", "VALORANT");
+        assert_eq!(engine.wanted().len(), 3);
     }
 }

@@ -810,3 +810,217 @@ pub fn animations_enabled() -> bool {
     };
     on.as_bool()
 }
+
+/// Snapshot of live Windows processes `(pid -> parent_pid, exe_lower)` used for
+/// per-app WASAPI process-tree loopback resolution without double-capturing child processes.
+#[derive(Debug, Default, Clone)]
+pub struct ProcessSnapshot {
+    parents: HashMap<u32, u32>,
+    exes: HashMap<u32, String>,
+}
+
+impl ProcessSnapshot {
+    #[cfg(test)]
+    pub(crate) fn from_entries(entries: &[(u32, u32, &str)]) -> Self {
+        let mut snap = Self::default();
+        for &(pid, parent, exe) in entries {
+            snap.parents.insert(pid, parent);
+            snap.exes.insert(pid, exe.to_lowercase());
+        }
+        snap
+    }
+
+    pub fn contains_pid(&self, pid: u32) -> bool {
+        self.exes.contains_key(&pid)
+    }
+
+    pub fn exe_for_pid(&self, pid: u32) -> Option<&str> {
+        self.exes.get(&pid).map(String::as_str)
+    }
+
+    /// True if `pid` equals `ancestor` or descends from `ancestor` in the live process tree.
+    pub fn is_descendant_of(&self, pid: u32, ancestor: u32) -> bool {
+        if pid == 0 || ancestor == 0 {
+            return false;
+        }
+        if pid == ancestor {
+            return true;
+        }
+        let mut cur = pid;
+        let mut steps = 0usize;
+        while let Some(&parent) = self.parents.get(&cur) {
+            if parent == 0 || parent == cur || steps >= 64 {
+                break;
+            }
+            if parent == ancestor {
+                return true;
+            }
+            if !self.exes.contains_key(&parent) {
+                break;
+            }
+            cur = parent;
+            steps += 1;
+        }
+        false
+    }
+
+    /// Topmost live ancestor PID(s) matching `exe`, excluding `exclude_pid`.
+    /// Each returned PID covers its entire matching process tree without double-capturing children.
+    pub fn root_pids_for_exe(&self, exe: &str, exclude_pid: u32) -> Vec<u32> {
+        let needle = exe.trim().to_lowercase();
+        if needle.is_empty() {
+            return Vec::new();
+        }
+        let matching: std::collections::HashSet<u32> = self
+            .exes
+            .iter()
+            .filter(|(&pid, e)| pid != 0 && pid != exclude_pid && e.as_str() == needle)
+            .map(|(&pid, _)| pid)
+            .collect();
+        let mut roots: Vec<u32> = matching
+            .iter()
+            .copied()
+            .filter(|&pid| {
+                // Walk upward; if any live ancestor also matches `exe`, `pid` is a child.
+                let mut cur = pid;
+                let mut steps = 0usize;
+                while let Some(&parent) = self.parents.get(&cur) {
+                    if parent == 0 || parent == cur || steps >= 64 {
+                        break;
+                    }
+                    if matching.contains(&parent) {
+                        return false;
+                    }
+                    if !self.exes.contains_key(&parent) {
+                        break;
+                    }
+                    cur = parent;
+                    steps += 1;
+                }
+                true
+            })
+            .collect();
+        roots.sort_unstable();
+        roots
+    }
+
+    /// Walk upward from `pid` through live ancestors and return the highest ancestor matching
+    /// `exe` (matching `root_pids_for_exe`, even through an intermediate helper process).
+    /// For shared Java runtimes, stay on the exact `pid`.
+    pub fn root_ancestor_for_pid(&self, pid: u32, exe: &str) -> u32 {
+        let needle = exe.trim().to_lowercase();
+        if matches!(needle.as_str(), "javaw.exe" | "java.exe") {
+            return pid;
+        }
+        let mut highest = pid;
+        let mut cur = pid;
+        let mut steps = 0usize;
+        while let Some(&parent) = self.parents.get(&cur) {
+            if parent == 0 || parent == cur || steps >= 64 {
+                break;
+            }
+            let Some(parent_exe) = self.exes.get(&parent) else {
+                break;
+            };
+            if parent_exe == &needle {
+                highest = parent;
+            }
+            cur = parent;
+            steps += 1;
+        }
+        highest
+    }
+
+    /// Pick the best process-tree root PID to capture for `exe`.
+    /// Prefers `preferred_pid`'s tree when alive, then a root whose tree currently owns an
+    /// active Windows audio session (lazily queried only when multiple roots exist), then the
+    /// lowest/oldest root PID.
+    pub fn select_capture_pid_lazy(
+        &self,
+        exe: &str,
+        preferred_pid: Option<u32>,
+        active_audio: impl FnOnce() -> std::collections::HashSet<u32>,
+        exclude_pid: u32,
+    ) -> Option<u32> {
+        let needle = exe.trim().to_lowercase();
+        if needle.is_empty() {
+            return None;
+        }
+        if let Some(pref) = preferred_pid {
+            if pref != 0
+                && pref != exclude_pid
+                && self.exes.get(&pref).is_some_and(|e| e == &needle)
+            {
+                return Some(self.root_ancestor_for_pid(pref, &needle));
+            }
+        }
+        let roots = self.root_pids_for_exe(&needle, exclude_pid);
+        if roots.len() <= 1 {
+            return roots.first().copied();
+        }
+        let active_audio_pids = active_audio();
+        for &root in &roots {
+            if active_audio_pids
+                .iter()
+                .any(|&apid| self.is_descendant_of(apid, root))
+            {
+                return Some(root);
+            }
+        }
+        roots.first().copied()
+    }
+
+    #[cfg(test)]
+    pub fn select_capture_pid(
+        &self,
+        exe: &str,
+        preferred_pid: Option<u32>,
+        active_audio_pids: &std::collections::HashSet<u32>,
+        exclude_pid: u32,
+    ) -> Option<u32> {
+        self.select_capture_pid_lazy(
+            exe,
+            preferred_pid,
+            || active_audio_pids.clone(),
+            exclude_pid,
+        )
+    }
+}
+
+/// Take a fast ToolHelp snapshot of live Windows processes.
+pub fn snapshot_processes() -> ProcessSnapshot {
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+    let mut snap = ProcessSnapshot::default();
+    unsafe {
+        let Ok(handle) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return snap;
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        if Process32FirstW(handle, &mut entry).is_ok() {
+            loop {
+                let len = entry
+                    .szExeFile
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(entry.szExeFile.len());
+                let exe = String::from_utf16_lossy(&entry.szExeFile[..len]).to_lowercase();
+                if entry.th32ProcessID != 0 && !exe.is_empty() {
+                    snap.parents
+                        .insert(entry.th32ProcessID, entry.th32ParentProcessID);
+                    snap.exes.insert(entry.th32ProcessID, exe);
+                }
+                if Process32NextW(handle, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(handle);
+    }
+    snap
+}

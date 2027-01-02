@@ -48,10 +48,25 @@ impl Controller {
         let lost_str = lost.join(", ");
 
         let mut checks = {
+            let audio_msg = if s.uses_app_audio_capture()
+                && !crate::core::wasapi::process_loopback_supported()
+            {
+                "Per-app audio requires Windows 10 (build 20348+) or Windows 11. Switch back to All PC audio on the Audio page."
+                    .to_string()
+            } else {
+                format!(
+                    "Can't hear {}. Check it's plugged in and not in use by something else.",
+                    lost_str
+                )
+            };
             let mut list = vec![
                 HealthCheck {
                     key: "sources",
-                    ok: Some(!self.engine.wanted().is_empty() || !s.running),
+                    ok: Some(
+                        !self.engine.wanted().is_empty()
+                            || s.has_pc_audio_sources()
+                            || !s.running,
+                    ),
                     message:
                         "Nothing to listen to. Turn on your mic or some PC audio on the Audio page."
                             .into(),
@@ -59,10 +74,7 @@ impl Controller {
                 HealthCheck {
                     key: "audio",
                     ok: Some(lost_str.is_empty()),
-                    message: format!(
-                        "Can't hear {}. Check it's plugged in and not in use by something else.",
-                        lost_str
-                    ),
+                    message: audio_msg,
                 },
             ];
             if s.use_video_mode() && s.running && self.protected_block.is_some() {
@@ -539,6 +551,10 @@ impl Controller {
             s.hype_phrases,
             wanted_phrases(&s)
         ));
+
+        lines.push(String::new());
+        lines.push("Screenshots:".to_string());
+        lines.extend(crate::core::screenshot::diagnostics_lines());
 
         lines.push(String::new());
         lines.push("Settings:".to_string());

@@ -152,28 +152,27 @@ fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
 
 const BLACK: Rgba = hex(0x000000);
 const WHITE: Rgba = hex(0xFFFFFF);
-/// Colors with a version for each look: the new one, then the standard one.
 macro_rules! shades {
-    ($($name:ident $new:literal $standard:literal;)*) => {
-        $(fn $name() -> Rgba { super::theme::look(hex($new), hex($standard)) })*
+    ($($name:ident $hex:literal;)*) => {
+        $(fn $name() -> Rgba { hex($hex) })*
     };
 }
 shades! {
-    card_top 0x1C171F 0x18181D;
-    card_bot 0x120F15 0x121216;
-    border 0x3A2F36 0x2D2D36;
-    ink1 0xFFFAF3 0xF3F3F5;
-    ink2 0xBDB4B4 0xA3A3AD;
-    ink3 0x9A8F94 0x8C8C96;
-    acc 0xFBB584 0xE8A27C;
-    acc2 0xFFC79F 0xF2BC9C;
-    acc_press 0xE39A68 0xD38F6B;
-    raise 0x201C24 0x1C1C22;
-    hover 0x2B252E 0x25252C;
-    press 0x352D37 0x2E2E36;
-    line2 0x393139 0x31313A;
-    line_hover 0x4C414A 0x3E3E48;
-    track 0x2A252D 0x26262E;
+    card_top 0x1C171F;
+    card_bot 0x120F15;
+    border 0x3A2F36;
+    ink1 0xFFFAF3;
+    ink2 0xBDB4B4;
+    ink3 0x9A8F94;
+    acc 0xFBB584;
+    acc2 0xFFC79F;
+    acc_press 0xE39A68;
+    raise 0x201C24;
+    hover 0x2B252E;
+    press 0x352D37;
+    line2 0x393139;
+    line_hover 0x4C414A;
+    track 0x2A252D;
 }
 const ACC_TEXT: Rgba = hex(0x110E0C);
 const WARN: Rgba = hex(0xE4B062);

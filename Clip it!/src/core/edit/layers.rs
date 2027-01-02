@@ -1,12 +1,12 @@
 use super::Edit;
 use anyhow::{ensure, Context, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     fs,
     path::{Path, PathBuf},
 };
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Overlays {
     #[serde(default)]
     pub covers: Vec<Cover>,
@@ -14,7 +14,7 @@ pub struct Overlays {
     pub texts: Vec<Caption>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Cover {
     pub rect: [f64; 4],
     pub color: String,
@@ -24,7 +24,7 @@ pub struct Cover {
     pub to: f64,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Caption {
     pub text: String,
     pub color: String,

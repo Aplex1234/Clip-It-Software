@@ -1,6 +1,6 @@
 [package]
 name = "clip-it"
-version = "2.41.0"
+version = "2.45.0"
 edition = "2021"
 description = "Clip it! — Automatic highlight and laugh clipper for Windows"
 
@@ -49,7 +49,9 @@ libloading = "0.8"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 sha2 = "0.10"
 bzip2 = "0.5"
+flate2 = "1"
 tar = "0.4"
+tinyasr = { git = "https://github.com/dkaraush/tinyasr.git", rev = "388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454" }
 
 # Windows Native APIs (WASAPI, WinMM, User32, Kernel32, Shell32, DWM, GDI, Registry, Security)
 [target.'cfg(windows)'.dependencies]
@@ -153,4 +155,7 @@ opt-level = 3
 opt-level = 3
 
 [profile.release.package.simd-adler32]
+opt-level = 3
+
+[profile.release.package.tinyasr]
 opt-level = 3

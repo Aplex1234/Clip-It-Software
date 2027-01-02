@@ -150,36 +150,23 @@ impl ClipItApp {
                     }
                 },
                 |ui| {
-                    let mut game_only = settings.game_only;
-                    setting_row(
+                    toggle_setting(
+                        &self.ctrl,
                         ui,
                         "Only listen while a game is in front",
                         Some("Pause capture when you switch away."),
-                        false,
                         true,
-                        |ui| {
-                            if toggle_switch(ui, &mut game_only).changed() {
-                                self.ctrl
-                                    .lock()
-                                    .mutate_settings(|s| s.game_only = game_only);
-                            }
-                        },
+                        settings.game_only,
+                        |s, v| s.game_only = v,
                     );
-
-                    let mut auto_add = settings.auto_add_games;
-                    setting_row(
+                    toggle_setting(
+                        &self.ctrl,
                         ui,
                         "Automatically add games",
                         Some("Steam, Epic, Xbox, Riot, GOG, Roblox and other PC games."),
                         false,
-                        false,
-                        |ui| {
-                            if toggle_switch(ui, &mut auto_add).changed() {
-                                self.ctrl
-                                    .lock()
-                                    .mutate_settings(|s| s.auto_add_games = auto_add);
-                            }
-                        },
+                        settings.auto_add_games,
+                        |s, v| s.auto_add_games = v,
                     );
                 },
             );
@@ -318,12 +305,12 @@ impl ClipItApp {
         };
 
         ui.scope(|ui| {
-            ui.spacing_mut().item_spacing.y = theme::look(16., 5.);
+            ui.spacing_mut().item_spacing.y = 16.;
 
             panel_card(
                 ui,
                 "Keyboard hotkeys",
-                Some(theme::look("Click a key, then press the new one. Esc cancels.", "Click a key, then press the new combination (Esc to cancel).")),
+                Some("Click a key, then press the new one. Esc cancels."),
                 |_| {},
                 |ui| {
                     for (key, title, value, hint) in [

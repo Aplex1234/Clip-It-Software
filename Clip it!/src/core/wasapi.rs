@@ -2,26 +2,30 @@
 //! and WASAPI playback (for notification chimes).
 //!
 
+use std::collections::{HashMap, HashSet};
 use std::mem::ManuallyDrop;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Context, Result};
 use windows::core::{implement, Interface, GUID};
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, S_OK, WAIT_OBJECT_0};
 use windows::Win32::Media::Audio::{
-    eCapture, eConsole, eRender, ActivateAudioInterfaceAsync,
-    IActivateAudioInterfaceAsyncOperation, IActivateAudioInterfaceCompletionHandler,
-    IActivateAudioInterfaceCompletionHandler_Impl, IAudioCaptureClient, IAudioClient,
-    IAudioRenderClient, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
+    eCapture, eConsole, eRender, ActivateAudioInterfaceAsync, AudioSessionStateActive,
+    AudioSessionStateExpired, IActivateAudioInterfaceAsyncOperation,
+    IActivateAudioInterfaceCompletionHandler, IActivateAudioInterfaceCompletionHandler_Impl,
+    IAudioCaptureClient, IAudioClient, IAudioRenderClient, IAudioSessionControl2,
+    IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
     AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK,
     AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, AUDIOCLIENT_ACTIVATION_PARAMS,
     AUDIOCLIENT_ACTIVATION_PARAMS_0, AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
     AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS, DEVICE_STATE_ACTIVE,
-    PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE, VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
+    PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
+    PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
     WAVEFORMATEX, WAVEFORMATEXTENSIBLE,
 };
 
@@ -273,15 +277,20 @@ impl IActivateAudioInterfaceCompletionHandler_Impl for LoopbackActivationHandler
     }
 }
 
-/// Windows 10 (20348+) / Windows 11 process-exclusion loopback: captures all audio on the
-/// default render endpoint while excluding Clip it!'s own process tree (chimes & clip playback).
-unsafe fn activate_process_exclusion_loopback() -> Result<IAudioClient> {
+/// Windows 10 (20348+) / Windows 11 process loopback: captures either only `target_pid` and
+/// its descendants (`include == true`) or all audio except `target_pid`'s tree (`include == false`).
+unsafe fn activate_process_loopback(target_pid: u32, include: bool) -> Result<IAudioClient> {
+    let mode = if include {
+        PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE
+    } else {
+        PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE
+    };
     let mut params = AUDIOCLIENT_ACTIVATION_PARAMS {
         ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
         Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
             ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
-                TargetProcessId: std::process::id(),
-                ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
+                TargetProcessId: target_pid,
+                ProcessLoopbackMode: mode,
             },
         },
     };
@@ -322,7 +331,7 @@ unsafe fn activate_process_exclusion_loopback() -> Result<IAudioClient> {
     while guard.is_none() {
         let rem = deadline.saturating_duration_since(Instant::now());
         if rem.is_zero() {
-            return Err(anyhow!("Process-exclusion loopback activation timed out"));
+            return Err(anyhow!("Process loopback activation timed out"));
         }
         let (g, _) = cv.wait_timeout(guard, rem).unwrap();
         guard = g;
@@ -330,10 +339,246 @@ unsafe fn activate_process_exclusion_loopback() -> Result<IAudioClient> {
     guard
         .take()
         .unwrap()
-        .context("Process-exclusion loopback activation failed")
+        .context("Process loopback activation failed")
+}
+
+/// Returns `true` when this version of Windows supports WASAPI process loopback
+/// (Windows 10 build 20348+ / Windows 11). Uses `RtlGetVersion` so it is instant,
+/// never blocks the UI thread, and cannot latch transient audio-service errors.
+pub fn process_loopback_supported() -> bool {
+    static SUPPORTED: OnceLock<bool> = OnceLock::new();
+    *SUPPORTED.get_or_init(|| {
+        #[repr(C)]
+        struct RtlOsVersionInfoW {
+            dw_os_version_info_size: u32,
+            dw_major_version: u32,
+            dw_minor_version: u32,
+            dw_build_number: u32,
+            dw_platform_id: u32,
+            sz_csd_version: [u16; 128],
+        }
+        #[link(name = "ntdll")]
+        extern "system" {
+            fn RtlGetVersion(lp_version_information: *mut RtlOsVersionInfoW) -> i32;
+        }
+        let mut info = RtlOsVersionInfoW {
+            dw_os_version_info_size: std::mem::size_of::<RtlOsVersionInfoW>() as u32,
+            dw_major_version: 0,
+            dw_minor_version: 0,
+            dw_build_number: 0,
+            dw_platform_id: 0,
+            sz_csd_version: [0; 128],
+        };
+        let status = unsafe { RtlGetVersion(&mut info) };
+        status == 0
+            && (info.dw_major_version > 10
+                || (info.dw_major_version == 10 && info.dw_build_number >= 20348))
+    })
+}
+
+/// An app that currently has an audio session on any active Windows output device.
+#[derive(Debug, Clone)]
+pub struct AudioSessionApp {
+    pub exe: String,
+    pub name: String,
+    pub pids: Vec<u32>,
+    pub active: bool,
+}
+
+/// Enumerate apps with current Windows audio sessions across all active render endpoints.
+/// Expired sessions are skipped; active (currently playing) apps are sorted first.
+pub fn list_audio_session_apps() -> Vec<AudioSessionApp> {
+    let Ok(enumerator) = create_enumerator() else {
+        return Vec::new();
+    };
+    let me = std::process::id();
+    let mut by_exe: HashMap<String, AudioSessionApp> = HashMap::new();
+    unsafe {
+        let Ok(collection) = enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) else {
+            return Vec::new();
+        };
+        let count = collection.GetCount().unwrap_or(0);
+        for i in 0..count {
+            let Ok(dev) = collection.Item(i) else {
+                continue;
+            };
+            let Ok(mgr) = dev.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else {
+                continue;
+            };
+            let Ok(sessions) = mgr.GetSessionEnumerator() else {
+                continue;
+            };
+            let scount = sessions.GetCount().unwrap_or(0);
+            for j in 0..scount {
+                let Ok(ctrl) = sessions.GetSession(j) else {
+                    continue;
+                };
+                let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>() else {
+                    continue;
+                };
+                if ctrl2.IsSystemSoundsSession() == S_OK {
+                    continue;
+                }
+                let Ok(state) = ctrl2.GetState() else {
+                    continue;
+                };
+                if state == AudioSessionStateExpired {
+                    continue;
+                }
+                let Ok(pid) = ctrl2.GetProcessId() else {
+                    continue;
+                };
+                if pid == 0 || pid == me {
+                    continue;
+                }
+                let path = super::winutil::process_path(pid);
+                if path.is_empty() {
+                    continue;
+                }
+                let exe = Path::new(&path)
+                    .file_name()
+                    .map(|f| f.to_string_lossy().to_lowercase())
+                    .unwrap_or_default();
+                if exe.is_empty()
+                    || super::winutil::SYSTEM_EXES.contains(&exe.as_str())
+                    || exe == "clip-it.exe"
+                    || exe.starts_with("clip-it-dev")
+                    || exe.starts_with("clip-it-preview")
+                {
+                    continue;
+                }
+                let is_active = state == AudioSessionStateActive;
+                let entry = by_exe.entry(exe.clone()).or_insert_with(|| AudioSessionApp {
+                    name: super::winutil::safe_app_label(&path, &exe),
+                    exe,
+                    pids: Vec::new(),
+                    active: false,
+                });
+                if !entry.pids.contains(&pid) {
+                    entry.pids.push(pid);
+                }
+                entry.active |= is_active;
+            }
+        }
+    }
+    let mut list: Vec<AudioSessionApp> = by_exe.into_values().collect();
+    list.sort_by(|a, b| {
+        b.active
+            .cmp(&a.active)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    list
+}
+
+/// PIDs that currently have an *active* (playing) audio session on any active output device.
+/// Does not call `OpenProcess`, so elevated/protected game processes are still included.
+pub fn active_audio_pids() -> HashSet<u32> {
+    let mut out = HashSet::new();
+    let Ok(enumerator) = create_enumerator() else {
+        return out;
+    };
+    let me = std::process::id();
+    unsafe {
+        let Ok(collection) = enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) else {
+            return out;
+        };
+        let count = collection.GetCount().unwrap_or(0);
+        for i in 0..count {
+            let Ok(dev) = collection.Item(i) else {
+                continue;
+            };
+            let Ok(mgr) = dev.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else {
+                continue;
+            };
+            let Ok(sessions) = mgr.GetSessionEnumerator() else {
+                continue;
+            };
+            let scount = sessions.GetCount().unwrap_or(0);
+            for j in 0..scount {
+                let Ok(ctrl) = sessions.GetSession(j) else {
+                    continue;
+                };
+                let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>() else {
+                    continue;
+                };
+                if ctrl2.IsSystemSoundsSession() == S_OK {
+                    continue;
+                }
+                if ctrl2.GetState().ok() != Some(AudioSessionStateActive) {
+                    continue;
+                }
+                if let Ok(pid) = ctrl2.GetProcessId() {
+                    if pid != 0 && pid != me {
+                        out.insert(pid);
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 impl WasapiCapture {
+    /// Open Windows 10 (20348+) / Windows 11 per-app process loopback capturing only
+    /// `target_pid` and its child process tree.
+    pub fn open_process_loopback(target_pid: u32, label: &str) -> Result<Self> {
+        com_init_thread();
+        unsafe {
+            let mut client = activate_process_loopback(target_pid, true)?;
+            let channels: u16 = 2;
+            let fmt = make_float_format(CAPTURE_SR, channels);
+            let flags = AUDCLNT_STREAMFLAGS_LOOPBACK
+                | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
+                | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+            let buffer_duration_100ns = 1_000_000i64;
+            let ev_guard = OwnedEvent::new()?;
+            let init_ev = client.Initialize(
+                AUDCLNT_SHAREMODE_SHARED,
+                flags | AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+                buffer_duration_100ns,
+                0,
+                &fmt.Format as *const WAVEFORMATEX,
+                None,
+            );
+            let event = if init_ev.is_ok() && client.SetEventHandle(ev_guard.raw()).is_ok() {
+                Some(ev_guard)
+            } else {
+                drop(ev_guard);
+                client = activate_process_loopback(target_pid, true)?;
+                client
+                    .Initialize(
+                        AUDCLNT_SHAREMODE_SHARED,
+                        flags,
+                        buffer_duration_100ns,
+                        0,
+                        &fmt.Format as *const WAVEFORMATEX,
+                        None,
+                    )
+                    .context("Process loopback IAudioClient::Initialize failed")?;
+                None
+            };
+            let capture: IAudioCaptureClient = client.GetService()?;
+            client
+                .Start()
+                .context("Process loopback IAudioClient::Start failed")?;
+            Ok(Self {
+                device: AudioDeviceInfo {
+                    id: format!("pid:{target_pid}"),
+                    name: label.to_string(),
+                },
+                channels: channels as usize,
+                mix_format: None,
+                exclusion_state: LoopbackExclusionState::Active,
+                client,
+                capture,
+                event,
+                is_loopback: true,
+                pending: Vec::with_capacity(CAPTURE_SR as usize * channels as usize / 4),
+                last_packet: Instant::now(),
+            })
+        }
+    }
+
     /// Open capture, optionally excluding Clip it!'s own process audio when capturing the
     /// default speaker loopback (so notification chimes and editor playback stay out of clips).
     pub fn open_with_options(name: &str, is_loopback: bool, exclude_self: bool) -> Result<Self> {
@@ -345,7 +590,7 @@ impl WasapiCapture {
                 let is_default = name.is_empty()
                     || default_device_info(false).is_ok_and(|def| def.id == info.id);
                 if is_default {
-                    if let Ok(client) = activate_process_exclusion_loopback() {
+                    if let Ok(client) = activate_process_loopback(std::process::id(), false) {
                         let channels: u16 = 2;
                         let fmt = make_float_format(CAPTURE_SR, channels);
                         let flags = AUDCLNT_STREAMFLAGS_LOOPBACK
@@ -662,4 +907,29 @@ pub fn play_mono_f32(device_name: &str, sample_rate: u32, mono: &[f32]) -> Resul
         let _ = client.Stop();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires active Windows Audio service"]
+    fn process_loopback_probe_sessions_and_capture_smoke() {
+        let _ = list_audio_session_apps();
+        let _ = active_audio_pids();
+
+        if !process_loopback_supported() {
+            return;
+        }
+        let mut cap = WasapiCapture::open_process_loopback(std::process::id(), "self-test")
+            .expect("WASAPI process loopback should open on Windows build >= 20348");
+        assert_eq!(cap.channels, 2);
+        let stop = AtomicBool::new(false);
+        let frames = cap
+            .read_frames(480, &stop)
+            .expect("process loopback read_frames should succeed")
+            .expect("chunk should complete without stop");
+        assert_eq!(frames.len(), 480 * 2);
+    }
 }

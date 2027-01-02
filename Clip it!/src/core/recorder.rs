@@ -102,6 +102,7 @@ pub struct SourceKey {
 pub enum SourceKind {
     Mic,
     Out,
+    App,
 }
 
 impl SourceKey {
@@ -119,10 +120,18 @@ impl SourceKey {
         }
     }
 
+    pub fn app(exe: impl Into<String>) -> Self {
+        Self {
+            kind: SourceKind::App,
+            name: exe.into().trim().to_lowercase(),
+        }
+    }
+
     pub fn source_id(&self) -> String {
         match self.kind {
             SourceKind::Mic => "mic".to_string(),
             SourceKind::Out => format!("out:{}", self.name),
+            SourceKind::App => format!("app:{}", self.name),
         }
     }
 
@@ -130,6 +139,85 @@ impl SourceKey {
         match self.kind {
             SourceKind::Mic => "Your mic".to_string(),
             SourceKind::Out => short_name(&self.name),
+            SourceKind::App => Path::new(&self.name)
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| self.name.clone()),
+        }
+    }
+}
+
+/// Per-source volume gains applied when mixing buffered audio into saved clips.
+/// Detection and voice commands always read raw untouched audio before mixing.
+#[derive(Debug, Clone)]
+pub struct AudioMixConfig {
+    pub include_mic: bool,
+    pub mic_gain: f32,
+    pub pc_gain: f32,
+    pub active_game_exe: Option<String>,
+    pub active_game_gain: f32,
+    pub app_gains: HashMap<String, f32>,
+}
+
+impl AudioMixConfig {
+    pub fn unity(include_mic: bool) -> Self {
+        Self {
+            include_mic,
+            mic_gain: 1.0,
+            pc_gain: 1.0,
+            active_game_exe: None,
+            active_game_gain: 1.0,
+            app_gains: HashMap::new(),
+        }
+    }
+
+    pub fn from_settings(s: &Settings) -> Self {
+        let mic_gain = (s.mic_clip_volume.clamp(0, 300) as f32) / 100.0;
+        let pc_gain = (s.pc_clip_volume.clamp(0, 200) as f32) / 100.0;
+        let active_game_gain = (s.active_game_audio_volume.clamp(0, 200) as f32) / 100.0;
+        let active_game_exe = s
+            .active_game_target
+            .as_ref()
+            .map(|t| t.exe.trim().to_lowercase())
+            .filter(|e| !e.is_empty());
+        let app_gains = s
+            .audio_apps
+            .iter()
+            .map(|a| (a.exe.to_lowercase(), (a.volume.clamp(0, 200) as f32) / 100.0))
+            .collect();
+        Self {
+            include_mic: !s.exclude_mic_from_clips && mic_gain > 0.0,
+            mic_gain,
+            pc_gain,
+            active_game_exe,
+            active_game_gain,
+            app_gains,
+        }
+    }
+
+    pub fn gain_for(&self, key: &SourceKey) -> f32 {
+        match key.kind {
+            SourceKind::Mic => {
+                if self.include_mic {
+                    self.mic_gain.max(0.0)
+                } else {
+                    0.0
+                }
+            }
+            SourceKind::Out => self.pc_gain.max(0.0),
+            SourceKind::App => {
+                let exe = key.name.to_lowercase();
+                // Any app source not explicitly listed in `audio_apps` came from
+                // auto-captured active game audio (including an exiting game whose
+                // `active_game_target` just cleared while an in-flight save finishes).
+                let rel = self
+                    .app_gains
+                    .get(&exe)
+                    .copied()
+                    .unwrap_or(self.active_game_gain);
+                (self.pc_gain * rel).max(0.0)
+            }
         }
     }
 }
@@ -713,11 +801,20 @@ impl AudioRecorder {
 
     /// The latest contiguous recorded span in this window, optionally excluding microphone sources.
     pub fn buffered_range_for(&self, window: Range<f64>, include_mic: bool) -> Option<Range<f64>> {
+        self.buffered_range_with_mix(window, &AudioMixConfig::unity(include_mic))
+    }
+
+    /// The latest contiguous recorded span across sources that will actually be audible under `mix`.
+    pub fn buffered_range_with_mix(
+        &self,
+        window: Range<f64>,
+        mix: &AudioMixConfig,
+    ) -> Option<Range<f64>> {
         let map = self.buffers.lock();
         let sr = SR as f64;
         let mut runs: Vec<_> = map
             .iter()
-            .filter(|(k, _)| include_mic || k.kind != SourceKind::Mic)
+            .filter(|(k, _)| mix.gain_for(k) > 0.0)
             .filter_map(|(_, buf)| {
                 let mut chunks = buf.iter().rev();
                 let last = chunks.next()?;
@@ -763,47 +860,77 @@ impl AudioRecorder {
         req_end: f64,
         include_mic: bool,
     ) -> Option<(Vec<i16>, f64)> {
-        self.mix_range(req_start, req_end, include_mic, false)
+        self.mix_range_with_mix(req_start, req_end, &AudioMixConfig::unity(include_mic), false)
+    }
+
+    /// Mix audio across buffered sources with explicit per-source gains.
+    pub fn mix_window_with_mix(
+        &self,
+        req_start: f64,
+        req_end: f64,
+        mix: &AudioMixConfig,
+    ) -> Option<(Vec<i16>, f64)> {
+        self.mix_range_with_mix(req_start, req_end, mix, false)
     }
 
     /// Fixed timeline for continuous video. Keep silence where inputs were missing.
+    #[cfg(test)]
     pub(super) fn mix_recording_block(
         &self,
         start: f64,
         frames: usize,
         include_mic: bool,
     ) -> Vec<i16> {
+        self.mix_recording_block_with_mix(start, frames, &AudioMixConfig::unity(include_mic))
+    }
+
+    /// Fixed timeline for continuous video with explicit per-source volume gains.
+    pub(super) fn mix_recording_block_with_mix(
+        &self,
+        start: f64,
+        frames: usize,
+        mix: &AudioMixConfig,
+    ) -> Vec<i16> {
         let end = start + frames as f64 / SR as f64;
-        self.mix_range(start, end, include_mic, true)
+        self.mix_range_with_mix(start, end, mix, true)
             .map(|(pcm, _)| pcm)
             .unwrap_or_else(|| vec![0; frames * CHANNELS])
     }
 
-    pub(super) fn mix_range(
+    pub(super) fn mix_range_with_mix(
         &self,
         req_start: f64,
         req_end: f64,
-        include_mic: bool,
+        mix: &AudioMixConfig,
         exact: bool,
     ) -> Option<(Vec<i16>, f64)> {
         if req_end <= req_start {
             return None;
         }
-        let snapshot: Vec<Vec<Chunk>> = {
+        let snapshot: Vec<(f32, Vec<Chunk>)> = {
             let map = self.buffers.lock();
             map.iter()
-                .filter(|(k, b)| !b.is_empty() && (include_mic || k.kind != SourceKind::Mic))
-                .map(|(_, b)| {
-                    if !exact {
-                        return b.iter().cloned().collect();
+                .filter_map(|(k, b)| {
+                    if b.is_empty() {
+                        return None;
                     }
-                    let first = b.partition_point(|c| c.end_ts < req_start - OVERLAP_JITTER);
-                    b.range(first..)
-                        .take_while(|c| {
-                            c.end_ts - c.frames() as f64 / SR as f64 <= req_end + OVERLAP_JITTER
-                        })
-                        .cloned()
-                        .collect()
+                    let gain = mix.gain_for(k);
+                    if gain <= 0.0 {
+                        return None;
+                    }
+                    let chunks = if !exact {
+                        b.iter().cloned().collect()
+                    } else {
+                        let first = b.partition_point(|c| c.end_ts < req_start - OVERLAP_JITTER);
+                        b.range(first..)
+                            .take_while(|c| {
+                                c.end_ts - c.frames() as f64 / SR as f64
+                                    <= req_end + OVERLAP_JITTER
+                            })
+                            .cloned()
+                            .collect()
+                    };
+                    Some((gain, chunks))
                 })
                 .collect()
         };
@@ -811,7 +938,7 @@ impl AudioRecorder {
         let mut earliest: Option<f64> = None;
         let mut latest: Option<f64> = None;
 
-        for chunks in &snapshot {
+        for (gain, chunks) in &snapshot {
             for run in contiguous_runs(chunks) {
                 if run.end_ts <= req_start || run.start_ts >= req_end {
                     continue;
@@ -826,7 +953,7 @@ impl AudioRecorder {
                     Some(l) => l.max(ce),
                     None => ce,
                 });
-                all_runs.push(run);
+                all_runs.push((*gain, run));
             }
         }
 
@@ -844,6 +971,7 @@ impl AudioRecorder {
         const TILE_FRAMES: usize = SR as usize;
 
         struct ActiveRun<'a> {
+            gain: f32,
             parts: Vec<&'a Chunk>,
             src_i0: usize,
             dst_i0: usize,
@@ -851,7 +979,7 @@ impl AudioRecorder {
         }
 
         let mut active_runs = Vec::with_capacity(all_runs.len());
-        for run in all_runs {
+        for (gain, run) in all_runs {
             let ov_start = window_start.max(run.start_ts);
             let ov_end = window_end.min(run.end_ts);
             if ov_end <= ov_start {
@@ -869,6 +997,7 @@ impl AudioRecorder {
                 continue;
             }
             active_runs.push(ActiveRun {
+                gain,
                 parts: run.parts,
                 src_i0,
                 dst_i0,
@@ -887,6 +1016,7 @@ impl AudioRecorder {
             tile_buf.fill(0.0);
             let tile_end = tile_start + tile_len;
             for (run, (part_idx, part_frame_start)) in runs.iter().zip(cursors.iter_mut()) {
+                let scale = INV_32768 * run.gain;
                 let run_dst_start = run.dst_i0;
                 let run_dst_end = run_dst_start + run.count;
                 let dst_lo = tile_start.max(run_dst_start);
@@ -919,13 +1049,13 @@ impl AudioRecorder {
                         &mut tile_buf[dst_offset * CHANNELS..dst_offset * CHANNELS + n_samples];
                     if part.channels == 1 {
                         for (pair, &sample) in dst_slice.chunks_exact_mut(2).zip(src_slice) {
-                            let value = sample as f32 * INV_32768;
+                            let value = sample as f32 * scale;
                             pair[0] += value;
                             pair[1] += value;
                         }
                     } else {
                         for (d, &s) in dst_slice.iter_mut().zip(src_slice) {
-                            *d += (s as f32) * INV_32768;
+                            *d += (s as f32) * scale;
                         }
                     }
                     if p_end <= src_hi {
@@ -990,9 +1120,8 @@ impl AudioRecorder {
         _sound: &str,
         game: &str,
     ) -> Result<Option<(String, u32)>> {
-        let Some((pcm, actual)) =
-            self.mix_window_for(start_ts, end_ts, !settings.exclude_mic_from_clips)
-        else {
+        let mix = AudioMixConfig::from_settings(settings);
+        let Some((pcm, actual)) = self.mix_window_with_mix(start_ts, end_ts, &mix) else {
             return Ok(None);
         };
         if pcm.is_empty() {
@@ -1989,5 +2118,80 @@ mod tests {
             "got {}",
             read_back[100]
         );
+    }
+
+    #[test]
+    fn test_audio_mix_config_separate_mic_pc_and_per_app_volumes() {
+        let rec = AudioRecorder::new(None);
+        let mic = SourceKey::mic("Mic");
+        let out = SourceKey::out("Speakers");
+        let discord = SourceKey::app("discord.exe");
+        let game = SourceKey::app("valorant-win64-shipping.exe");
+        let half_sec = (SR / 2) as usize;
+
+        rec.feed(&mic, &vec![0.20_f32; half_sec], 1, 10.0, Some(1.0));
+        rec.feed(&out, &vec![0.30_f32; half_sec * 2], 2, 10.0, Some(1.0));
+
+        // Boost mic to 250% (0.20 * 2.5 = 0.50) and duck PC to 50% (0.30 * 0.5 = 0.15) -> 0.65 (~21299).
+        let mut s = Settings::default();
+        s.mic_clip_volume = 250;
+        s.pc_clip_volume = 50;
+        let mix = AudioMixConfig::from_settings(&s);
+        let (boosted, _) = rec.mix_window_with_mix(0.5, 1.0, &mix).unwrap();
+        assert!((boosted[100] - 21299).abs() <= 50, "got {}", boosted[100]);
+
+        // Muting mic via mic_clip_volume = 0 leaves only PC (0.15 -> ~4915).
+        s.mic_clip_volume = 0;
+        let muted_mic = AudioMixConfig::from_settings(&s);
+        let (pc_only, _) = rec.mix_window_with_mix(0.5, 1.0, &muted_mic).unwrap();
+        assert!((pc_only[100] - 4915).abs() <= 50, "got {}", pc_only[100]);
+
+        // Extreme boost (300% mic + 200% PC) stays cleanly soft-limited below full scale (no wraparound).
+        s.mic_clip_volume = 300;
+        s.pc_clip_volume = 200;
+        let hot_mix = AudioMixConfig::from_settings(&s);
+        let (hot, _) = rec.mix_window_with_mix(0.5, 1.0, &hot_mix).unwrap();
+        assert!(hot[100] > 30000 && hot[100] < 32500, "got {}", hot[100]);
+
+        // Per-app mixing: separate Discord (150%) and active game (50%) volumes, scaled by pc_clip_volume.
+        let app_rec = AudioRecorder::new(None);
+        app_rec.feed(&discord, &vec![0.20_f32; half_sec * 2], 2, 10.0, Some(1.0));
+        app_rec.feed(&game, &vec![0.20_f32; half_sec * 2], 2, 10.0, Some(1.0));
+        let mut app_s = Settings::default();
+        app_s.audio_capture_mode = "apps".into();
+        app_s.pc_clip_volume = 100;
+        app_s.active_game_audio_volume = 50;
+        app_s.add_audio_app("discord.exe", "Discord");
+        app_s.set_audio_app_volume("discord.exe", 150);
+        app_s.select_game_target(Some(config::ActiveGameAudio {
+            exe: "valorant-win64-shipping.exe".into(),
+            name: "VALORANT".into(),
+            pid: 99,
+        }));
+        let app_mix = AudioMixConfig::from_settings(&app_s);
+        let (mixed, _) = app_rec.mix_window_with_mix(0.5, 1.0, &app_mix).unwrap();
+        // Discord 0.20*1.5 = 0.30 + Game 0.20*0.5 = 0.10 -> 0.40 (~13107).
+        assert!((mixed[100] - 13107).abs() <= 50, "got {}", mixed[100]);
+
+        // Clearing active_game_target (game closed right before clip save) still keeps
+        // active_game_audio_volume for the buffered game track instead of jumping to 100%.
+        app_s.select_game_target(None);
+        let after_exit_mix = AudioMixConfig::from_settings(&app_s);
+        let (after_exit, _) = app_rec
+            .mix_window_with_mix(0.5, 1.0, &after_exit_mix)
+            .unwrap();
+        assert!(
+            (after_exit[100] - 13107).abs() <= 50,
+            "got {}",
+            after_exit[100]
+        );
+
+        // If every buffered source is muted via clip volume sliders, buffered_range_with_mix
+        // reports None so audio-only save checks match mix_window_with_mix.
+        s.mic_clip_volume = 0;
+        s.pc_clip_volume = 0;
+        let all_muted = AudioMixConfig::from_settings(&s);
+        assert!(rec.buffered_range_with_mix(0.0..2.0, &all_muted).is_none());
+        assert!(rec.mix_window_with_mix(0.5, 1.0, &all_muted).is_none());
     }
 }

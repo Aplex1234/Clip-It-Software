@@ -36,7 +36,7 @@ float4 ps(float4 pos : SV_Position) : SV_Target {
 }
 "#;
 
-pub(super) fn is_on(output: &IDXGIOutput1) -> bool {
+pub(crate) fn is_on(output: &IDXGIOutput1) -> bool {
     output
         .cast::<IDXGIOutput6>()
         .and_then(|o| unsafe { o.GetDesc1() })
@@ -92,7 +92,7 @@ fn sdr_white(display: &[u16; 32]) -> Option<f32> {
     }
 }
 
-pub(super) struct ToneMap {
+pub(crate) struct ToneMap {
     vertex: ID3D11VertexShader,
     pixel: ID3D11PixelShader,
     settings: ID3D11Buffer,
@@ -103,7 +103,7 @@ pub(super) struct ToneMap {
 }
 
 impl ToneMap {
-    pub(super) fn new(device: &ID3D11Device, target: &ID3D11Texture2D) -> Result<Self> {
+    pub(crate) fn new(device: &ID3D11Device, target: &ID3D11Texture2D) -> Result<Self> {
         let compile = |entry: PCSTR, profile: PCSTR| -> Result<ID3DBlob> {
             let mut code = None;
             unsafe {
@@ -158,7 +158,7 @@ impl ToneMap {
     }
 
     /// Follow the brightness slider without asking Windows on every frame.
-    pub(super) fn refresh_white(&mut self, display: &[u16; 32]) -> Option<f32> {
+    pub(crate) fn refresh_white(&mut self, display: &[u16; 32]) -> Option<f32> {
         if self
             .checked
             .is_some_and(|t| t.elapsed() < Duration::from_secs(2))
@@ -171,7 +171,7 @@ impl ToneMap {
         (white != self.white).then_some(white)
     }
 
-    pub(super) fn draw(
+    pub(crate) fn draw(
         &mut self,
         ctx: &ID3D11DeviceContext,
         frame: &ID3D11Texture2D,

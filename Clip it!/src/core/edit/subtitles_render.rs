@@ -681,7 +681,7 @@ fn render_cue_png(
     if track.style == 1 {
         if let Some(aw) = active_word {
             if let Some(wb) = layout.boxes.iter().find(|b| b.word_idx == aw) {
-                let pad_x = layout.font_px * 0.24;
+                let pad_x = layout.font_px * 0.20;
                 let top = wb.y_baseline - layout.ascent * 0.86 - layout.font_px * 0.10;
                 let bot = wb.y_baseline + layout.descent * 0.72 + layout.font_px * 0.10;
                 let rad = layout.font_px * 0.22;
@@ -721,8 +721,8 @@ fn render_cue_png(
             let word = &cue.words[wb.word_idx];
             match track.style {
                 0 if is_act => {
-                    // Pop: highlighted accent color + 16% centered pop scale + subtle upward lift.
-                    let pop_px = layout.font_px * 1.16;
+                    // Pop: highlighted accent color + 14% centered pop scale + subtle upward lift.
+                    let pop_px = layout.font_px * 1.14;
                     let pop_w = measure_word(fonts, PxScale::from(pop_px), &word.text);
                     let dx = (wb.width - pop_w) * 0.5;
                     let dy = (pop_px - layout.font_px) * 0.12 - layout.font_px * 0.04;
@@ -943,7 +943,12 @@ pub fn prepare(
     push_event(&mut timeline, 0, None);
 
     let per_word = track.style <= 1;
-    let space_factor = if track.style <= 1 { 1.24 } else { 1.05 };
+    let space_factor = match track.style {
+        1 => 1.75,
+        0 => 1.65,
+        2 => 1.45,
+        _ => 1.25,
+    };
     for (ci, cue) in mapped.iter().enumerate() {
         let cue_start_ms = (cue.start * 1000.0).round().max(0.0) as u64;
         let next_start_ms = mapped

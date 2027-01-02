@@ -1,8 +1,16 @@
 mod cut;
+mod drafts;
 mod layers;
 mod subtitles_render;
 mod trim;
-pub use layers::{Cover, Overlays};
+pub use drafts::{
+    cached_share_file, clip_edit_badge, clip_edits_rev, clip_path_hash, delete_clip_edit,
+    existing_draft_hashes, fold_search_text, is_in_share_cache, load_clip_edit,
+    load_clip_subtitle_index, match_subtitle_query, prepare_share_file, prewarm_share_file,
+    save_clip_edit, subtitle_token_matches, ClipEditBadge, ClipEditDraft, ClipSubtitleIndex,
+    DraftCaption, DraftOverlays, SubtitleSearchHit,
+};
+pub use layers::{Caption, Cover, Overlays};
 #[cfg(test)]
 pub(super) fn trim_frame_count(path: &Path, start: f64, end: f64) -> Option<u64> {
     trim::plan(path, start, end, false, false).map(|p| p.video.count)
@@ -163,6 +171,123 @@ impl Edit {
     pub(crate) fn has_crop(&self) -> bool {
         self.crop
             .is_some_and(|[x, y, w, h]| x > 0.001 || y > 0.001 || w < 0.999 || h < 0.999)
+    }
+
+    /// Remap editable subtitles onto the output clip's timeline (trim, middle cut, and speed)
+    /// while preserving raw word text and all styling toggles so they stay editable after replacing.
+    pub fn remap_subtitles_for_output(&self) -> Result<super::subtitles::SubtitleTrack> {
+        let (ranges, _) = self.ranges()?;
+        let speed = self.speed;
+        let mut cues = Vec::new();
+        let mut acc = 0.0;
+        for [lo, hi] in ranges {
+            if hi <= lo + 0.005 {
+                continue;
+            }
+            for cue in &self.subtitles.cues {
+                let mut words = Vec::new();
+                for w in &cue.words {
+                    let text = w.text.trim();
+                    if text.is_empty() {
+                        continue;
+                    }
+                    let ov_s = w.start.max(lo);
+                    let ov_e = w.end.max(w.start + 0.05).min(hi);
+                    if ov_e > ov_s + 0.005 {
+                        words.push(super::subtitles::SubtitleWord {
+                            text: text.to_string(),
+                            start: (acc + (ov_s - lo)) / speed,
+                            end: (acc + (ov_e - lo)) / speed,
+                        });
+                    }
+                }
+                if words.is_empty() {
+                    continue;
+                }
+                words.sort_by(|a, b| a.start.total_cmp(&b.start));
+                let word_start = words.first().unwrap().start;
+                let word_end = words.last().unwrap().end;
+                let seg_end = (acc + (hi - lo)) / speed;
+                let start = if cue.start >= lo && cue.start <= hi {
+                    word_start.min((acc + (cue.start - lo)) / speed)
+                } else {
+                    word_start
+                };
+                let end = if cue.end >= lo && cue.end <= hi {
+                    word_end.max((acc + (cue.end - lo)) / speed)
+                } else {
+                    word_end
+                }
+                .max(start + 0.05)
+                .min(seg_end);
+                if end > start + 0.02 {
+                    cues.push(super::subtitles::SubtitleCue { start, end, words });
+                }
+            }
+            acc += hi - lo;
+        }
+        cues.sort_by(|a, b| a.start.total_cmp(&b.start));
+        for i in 0..cues.len().saturating_sub(1) {
+            if cues[i].end > cues[i + 1].start {
+                cues[i].end = cues[i + 1].start;
+            }
+        }
+        cues.retain(|c| c.end > c.start + 0.02);
+        let mut out = self.subtitles.clone();
+        out.cues = cues;
+        Ok(out)
+    }
+
+    /// Remap editable text captions and blur/color covers onto the output clip's timeline
+    /// (trim, middle cut, and speed) so they stay editable after Replace original or Save copy.
+    pub fn remap_overlays_for_output(&self, overlays: &DraftOverlays) -> Result<DraftOverlays> {
+        let (ranges, _) = self.ranges()?;
+        let speed = self.speed;
+        let map_span = |from: f64, to: f64| -> Option<(f64, f64)> {
+            let mut acc = 0.0;
+            let mut out_s: Option<f64> = None;
+            let mut out_e: Option<f64> = None;
+            for &[lo, hi] in &ranges {
+                if hi <= lo + 0.005 {
+                    continue;
+                }
+                let ov_s = from.max(lo);
+                let ov_e = to.min(hi);
+                if ov_e > ov_s + 0.005 {
+                    let ms = (acc + (ov_s - lo)) / speed;
+                    let me = (acc + (ov_e - lo)) / speed;
+                    out_s = Some(out_s.map_or(ms, |cur| cur.min(ms)));
+                    out_e = Some(out_e.map_or(me, |cur| cur.max(me)));
+                }
+                acc += hi - lo;
+            }
+            let (s, e) = (out_s?, out_e?);
+            (e > s + 0.02).then_some((s, e))
+        };
+        let covers = overlays
+            .covers
+            .iter()
+            .filter_map(|c| {
+                let (from, to) = map_span(c.from, c.to)?;
+                let mut next = c.clone();
+                next.from = from;
+                next.to = to;
+                Some(next)
+            })
+            .collect();
+        let texts = overlays
+            .texts
+            .iter()
+            .filter(|t| !t.text.trim().is_empty())
+            .filter_map(|t| {
+                let (from, to) = map_span(t.from, t.to)?;
+                let mut next = t.clone();
+                next.from = from;
+                next.to = to;
+                Some(next)
+            })
+            .collect();
+        Ok(DraftOverlays { covers, texts })
     }
 }
 
@@ -1290,12 +1415,15 @@ pub fn export(entry: HistoryEntry, e: Edit) -> Result<HistoryEntry> {
     export_into(entry, e, &dir)
 }
 
-/// Save the edited copy in `dir`. The original is only read.
-pub fn export_into(mut entry: HistoryEntry, mut e: Edit, dir: &Path) -> Result<HistoryEntry> {
+/// Render `src` with `e` into a temporary file inside `dir`, returning `(temp_path, ext, duration)`.
+fn render_to_temp(
+    src: &Path,
+    mut e: Edit,
+    dir: &Path,
+) -> Result<(tempfile::TempPath, &'static str, f64)> {
     layers::include_legacy(&mut e);
     let (ranges, duration) = e.ranges()?;
     let mut duration = duration / e.speed;
-    let src = Path::new(&entry.file);
     fs::create_dir_all(dir)?;
     let audio_only = is_audio(src);
     let mut probe_cmd = ffmpeg()?;
@@ -1352,6 +1480,26 @@ pub fn export_into(mut entry: HistoryEntry, mut e: Edit, dir: &Path) -> Result<H
             src, &output, &e, &ranges, duration, audio_only, ext, muxer, &probe, None,
         )?;
     }
+    Ok((output, ext, duration))
+}
+
+/// Render `src` with `e` atomically to `dest` (used by the share cache for Copy / Drag).
+pub(super) fn export_to_path(src: &Path, e: Edit, dest: &Path) -> Result<()> {
+    let dir = dest.parent().context("Invalid destination path")?;
+    let (output, _, _) = render_to_temp(src, e, dir)?;
+    if let Err(err) = output.persist(dest) {
+        if dest.is_file() {
+            return Ok(());
+        }
+        return Err(anyhow::anyhow!("Could not save share copy: {}", err.error));
+    }
+    Ok(())
+}
+
+/// Save the edited copy in `dir`. The original is only read.
+pub fn export_into(mut entry: HistoryEntry, e: Edit, dir: &Path) -> Result<HistoryEntry> {
+    let src = Path::new(&entry.file);
+    let (output, ext, duration) = render_to_temp(src, e, dir)?;
 
     let stem = src
         .file_stem()
@@ -1959,5 +2107,152 @@ Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'phone.mp4':
         assert!(e.ranges().is_err());
         e.crop = Some([0.0, 0.0, 0.005, 1.0]);
         assert!(e.ranges().is_err());
+    }
+
+    #[test]
+    fn remap_subtitles_for_output_handles_trim_cut_and_speed() {
+        use crate::core::subtitles::{SubtitleCue, SubtitleTrack, SubtitleWord};
+        let mut track = SubtitleTrack::default();
+        track.style = 1;
+        track.all_caps = true;
+        track.hide_punctuation = true;
+        track.cues = vec![
+            // Before trim start -> dropped
+            SubtitleCue {
+                start: 0.5,
+                end: 1.5,
+                words: vec![SubtitleWord {
+                    text: "Dropped".into(),
+                    start: 0.5,
+                    end: 1.5,
+                }],
+            },
+            // Inside first kept range [2.0, 6.0] -> offset 1.0..2.0, divided by speed 2.0 -> 0.5..1.0
+            SubtitleCue {
+                start: 3.0,
+                end: 4.0,
+                words: vec![SubtitleWord {
+                    text: "Hello,".into(),
+                    start: 3.0,
+                    end: 4.0,
+                }],
+            },
+            // Inside middle cut [6.0, 8.0] -> dropped
+            SubtitleCue {
+                start: 6.5,
+                end: 7.5,
+                words: vec![SubtitleWord {
+                    text: "Cut".into(),
+                    start: 6.5,
+                    end: 7.5,
+                }],
+            },
+            // Inside second kept range [8.0, 12.0] -> acc=4.0 + (9.0-8.0) = 5.0..6.0, /2.0 -> 2.5..3.0
+            SubtitleCue {
+                start: 9.0,
+                end: 10.0,
+                words: vec![SubtitleWord {
+                    text: "World!".into(),
+                    start: 9.0,
+                    end: 10.0,
+                }],
+            },
+        ];
+        let e = Edit {
+            start: 2.0,
+            end: 12.0,
+            cut: Some([6.0, 8.0]),
+            height: 0,
+            max_mb: 0,
+            exact: false,
+            volume: 1.0,
+            fade_in: 0.0,
+            fade_out: 0.0,
+            speed: 2.0,
+            text: String::new(),
+            from: 0.0,
+            to: 0.0,
+            position: 0,
+            center: None,
+            caption_scale: 1.0,
+            style: 0,
+            overlays: Overlays::default(),
+            subtitles: track,
+            crop: None,
+        };
+        let mapped = e.remap_subtitles_for_output().unwrap();
+        assert_eq!(mapped.style, 1);
+        assert!(mapped.all_caps);
+        assert!(mapped.hide_punctuation);
+        assert_eq!(mapped.cues.len(), 2);
+        // Raw punctuation & casing preserved so toggles stay reversible
+        assert_eq!(mapped.cues[0].words[0].text, "Hello,");
+        assert!((mapped.cues[0].words[0].start - 0.5).abs() < 1e-6);
+        assert!((mapped.cues[0].words[0].end - 1.0).abs() < 1e-6);
+        assert_eq!(mapped.cues[1].words[0].text, "World!");
+        assert!((mapped.cues[1].words[0].start - 2.5).abs() < 1e-6);
+        assert!((mapped.cues[1].words[0].end - 3.0).abs() < 1e-6);
+
+        // Verify text & blur/color cover overlays remap identically across trim, cut, and speed.
+        let overlays = DraftOverlays {
+            covers: vec![
+                // Before trim -> dropped
+                Cover {
+                    rect: [0.1, 0.1, 0.2, 0.2],
+                    color: "#000000".into(),
+                    blur: true,
+                    from: 0.0,
+                    to: 1.5,
+                },
+                // Spans across middle cut [6.0, 8.0] -> kept [4.0, 6.0] + [8.0, 10.0] = [2.0, 6.0] / 2.0 = [1.0, 3.0]
+                Cover {
+                    rect: [0.1, 0.1, 0.3, 0.3],
+                    color: "#000000".into(),
+                    blur: true,
+                    from: 4.0,
+                    to: 10.0,
+                },
+            ],
+            texts: vec![
+                // Inside middle cut -> dropped
+                DraftCaption {
+                    text: "Cut me".into(),
+                    color: "#ffffff".into(),
+                    style: 0,
+                    position: 0,
+                    center: None,
+                    caption_scale: 1.0,
+                    export_center: None,
+                    export_scale: None,
+                    fades: [0.0, 0.0],
+                    ink: None,
+                    from: 6.2,
+                    to: 7.8,
+                },
+                // In second kept range [9.0, 11.0] -> [5.0, 7.0] / 2.0 = [2.5, 3.5]
+                DraftCaption {
+                    text: "Keep me".into(),
+                    color: "#ffffff".into(),
+                    style: 0,
+                    position: 1,
+                    center: Some([0.5, 0.5]),
+                    caption_scale: 1.1,
+                    export_center: Some([0.5, 0.5]),
+                    export_scale: Some(1.1),
+                    fades: [0.0, 0.0],
+                    ink: None,
+                    from: 9.0,
+                    to: 11.0,
+                },
+            ],
+        };
+        let mapped_ov = e.remap_overlays_for_output(&overlays).unwrap();
+        assert_eq!(mapped_ov.covers.len(), 1);
+        assert!((mapped_ov.covers[0].from - 1.0).abs() < 1e-6);
+        assert!((mapped_ov.covers[0].to - 3.0).abs() < 1e-6);
+        assert_eq!(mapped_ov.texts.len(), 1);
+        assert_eq!(mapped_ov.texts[0].text, "Keep me");
+        assert!((mapped_ov.texts[0].from - 2.5).abs() < 1e-6);
+        assert!((mapped_ov.texts[0].to - 3.5).abs() < 1e-6);
     }
 }

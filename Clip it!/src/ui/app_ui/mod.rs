@@ -1,5 +1,5 @@
 //! Pure-Rust `egui` desktop UI for Clip it!.
-//! Draws the window and its pages in either look, on top of `src/core/`.
+//! Draws the window and its pages on top of `src/core/`.
 
 mod home;
 mod library;
@@ -51,11 +51,11 @@ use super::onboarding;
 use super::theme::{
     self, card_frame, centered_labels, check_chip, chip_pill, col_acc, col_acc2, col_acc_dim,
     col_acc_line, col_bg, col_card, col_danger, col_hover, col_line, col_line2, col_line3,
-    col_raise, col_side, col_sub_bg, col_t1, col_t2, col_t3, col_warn, col_warn_bg, combo_box,
-    danger_button, ghost_button, hotkey_button, icon_square_button, mini_level_meter,
-    multi_combo_box, paint_clip_thumbnail, paint_hairline, paint_icon, panel_card, primary_button,
-    radius_sm, secondary_button, setting_row, snapping_slider_u32, text_button_row, tick_item,
-    toggle_switch, Icon,
+    col_raise, col_sub_bg, col_t1, col_t2, col_t3, col_warn, col_warn_bg, combo_box, danger_button,
+    ghost_button, hotkey_button, icon_square_button, mini_level_meter, multi_combo_box,
+    paint_clip_thumbnail, paint_hairline, paint_icon, panel_card, primary_button, radius_sm,
+    secondary_button, setting_row, snapping_slider_u32, text_button_row, tick_item, toggle_switch,
+    Icon,
 };
 use super::toast::show_display_badges;
 
@@ -249,11 +249,8 @@ fn choice<T: Copy + PartialEq>(
     old != *current
 }
 
-/// Two choices: side by side in the new look, a dropdown in the standard one.
-fn two_way(ui: &mut egui::Ui, id: &str, current: &mut bool, options: &[(&str, bool); 2]) -> bool {
-    if !theme::fresh() {
-        return choice(ui, id, current, options);
-    }
+/// Two choices shown side by side.
+fn two_way(ui: &mut egui::Ui, _id: &str, current: &mut bool, options: &[(&str, bool); 2]) -> bool {
     theme::switcher(
         ui,
         CHOICE_WIDTH,
@@ -463,35 +460,24 @@ fn paint_cleanup_warning(p: &egui::Painter, rect: Rect, seconds: i64) -> Rect {
     badge
 }
 
-/// Part of the Quality page: a card in the new look, a plain heading in the standard one.
+/// Part of the Quality page.
 fn quality_section(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
-    if theme::fresh() {
-        panel_card(ui, title, None, |_| {}, body);
-    } else {
-        ui.label(RichText::new(title).strong().size(15.));
-        body(ui);
-    }
+    panel_card(ui, title, None, |_| {}, body);
 }
 
 /// How tall a page's title row is.
 fn header_height() -> f32 {
-    theme::look(58., 46.)
+    58.
 }
 
 /// The card behind a clip's picture and name.
 fn clip_card(selected: bool) -> egui::Frame {
-    let (margin, idle) = theme::look((6, col_line()), (4, col_bg()));
-    let frame = card_frame()
-        .inner_margin(egui::Margin::same(margin))
+    card_frame()
+        .inner_margin(egui::Margin::same(6))
         .stroke(Stroke::new(
             1.0_f32,
-            if selected { col_acc() } else { idle },
-        ));
-    if theme::fresh() {
-        frame
-    } else {
-        frame.fill(col_bg())
-    }
+            if selected { col_acc() } else { col_line() },
+        ))
 }
 
 fn library_columns(width: f32, maximized: bool) -> usize {
@@ -530,29 +516,187 @@ struct Preference {
     title: &'static str,
     note: &'static str,
     icon: Icon,
+}
+
+struct SettingSearchItem {
+    page: NavPage,
+    group: &'static str,
+    page_title: &'static str,
+    icon: Icon,
+    title: &'static str,
     keywords: &'static str,
 }
-impl Preference {
-    fn matches(&self, query: &str) -> bool {
-        let index = format!("{} {} {}", self.group, self.title, self.keywords).to_lowercase();
-        query
-            .split_whitespace()
-            .all(|word| index.contains(&word.to_lowercase()))
+
+/// True if two ASCII/UTF-8 lowercase words are at most 1 edit apart (insert, delete,
+/// substitute, or adjacent transposition like "bitarte" -> "bitrate").
+fn within_one_edit(a: &str, b: &str) -> bool {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let (la, lb) = (a.len(), b.len());
+    if la.abs_diff(lb) > 1 {
+        return false;
     }
+    if la == lb {
+        let mut diffs = Vec::with_capacity(2);
+        for i in 0..la {
+            if a[i] != b[i] {
+                diffs.push(i);
+                if diffs.len() > 2 {
+                    return false;
+                }
+            }
+        }
+        return match diffs.len() {
+            0 | 1 => true,
+            2 => diffs[0] + 1 == diffs[1] && a[diffs[0]] == b[diffs[1]] && a[diffs[1]] == b[diffs[0]],
+            _ => false,
+        };
+    }
+    let (short, long) = if la < lb { (&a, &b) } else { (&b, &a) };
+    let (mut i, mut j, mut skipped) = (0, 0, false);
+    while i < short.len() && j < long.len() {
+        if short[i] == long[j] {
+            i += 1;
+            j += 1;
+        } else if !skipped {
+            skipped = true;
+            j += 1;
+        } else {
+            return false;
+        }
+    }
+    true
+}
+
+fn score_word_against_field(word: &str, field: &str, exact: u32, prefix: u32, sub: u32, fuzzy: u32) -> u32 {
+    if word.is_empty() || field.is_empty() {
+        return 0;
+    }
+    let mut best = 0u32;
+    for token in field.split_whitespace() {
+        if token == word {
+            return exact;
+        }
+        if token.starts_with(word) {
+            best = best.max(prefix);
+        } else if token.contains(word) {
+            best = best.max(sub);
+        } else if word.len() >= 4 && token.len() >= 4 && within_one_edit(word, token) {
+            best = best.max(fuzzy);
+        }
+    }
+    if best == 0 && field.contains(word) {
+        best = sub;
+    }
+    best
+}
+
+fn score_setting_item(item: &SettingSearchItem, query: &str) -> Option<u32> {
+    let folded_query = crate::core::edit::fold_search_text(query);
+    let q_words: Vec<&str> = folded_query.split_whitespace().collect();
+    if q_words.is_empty() {
+        return None;
+    }
+    let title = crate::core::edit::fold_search_text(item.title);
+    let page = crate::core::edit::fold_search_text(&format!("{} {}", item.page_title, item.group));
+    let kw = crate::core::edit::fold_search_text(item.keywords);
+
+    let mut total = 0u32;
+    for qw in &q_words {
+        let s_title = score_word_against_field(qw, &title, 140, 105, 75, 55);
+        let s_page = score_word_against_field(qw, &page, 85, 65, 45, 25);
+        let s_kw = score_word_against_field(qw, &kw, 70, 50, 30, 20);
+        let best = s_title.max(s_page).max(s_kw);
+        if best == 0 {
+            return None;
+        }
+        total += best;
+    }
+    if title.starts_with(&folded_query) {
+        total += 40;
+    } else if title.contains(&folded_query) {
+        total += 20;
+    }
+    Some(total)
+}
+
+fn search_settings_items(query: &str) -> Vec<&'static SettingSearchItem> {
+    let mut scored: Vec<(u32, usize, &'static SettingSearchItem)> = SETTING_ITEMS
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, item)| score_setting_item(item, query).map(|s| (s, idx, item)))
+        .collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    scored.into_iter().take(12).map(|(_, _, item)| item).collect()
 }
 
 const PREFERENCES: &[Preference] = &[
-    Preference{page:NavPage::Capture,group:"Capture",title:"Recording",note:"What gets saved, and how long each clip is.",icon:Icon::Record,keywords:"video mode audio only wav m4a flac length duration before after lookback long buffer drive disk ssd memory ram gpu skip unchanged frames idle desktop"},
-    Preference{page:NavPage::Video,group:"Capture",title:"Quality",note:"How sharp clips and screenshots look.",icon:Icon::Quality,keywords:"video quality screenshot screen shot low medium high max display screen monitor resolution 360p 480p 720p 1080p 1440p 2160p 4k native fps frame rate format bitrate codec av1 hevc h264 mouse cursor"},
-    Preference{page:NavPage::Audio,group:"Capture",title:"Audio",note:"Which sounds end up in your clips.",icon:Icon::Audio,keywords:"voice microphone speakers sound output input devices volume mic level headset headphones refresh"},
-    Preference{page:NavPage::Storage,group:"Capture",title:"Storage",note:"Where clips live, and when old ones go.",icon:Icon::Folder,keywords:"screenshot screen shot copy clipboard paste library clips folder path location files disk space auto-delete cleanup recycle bin retention days copy videos automatically"},
-    Preference{page:NavPage::Detection,group:"Clipping",title:"Detection",note:"The sounds that make a clip for you.",icon:Icon::Detection,keywords:"trigger sounds laughter sensitivity threshold timing sources cooldown calibration profiles auto-save automatic wait delay"},
-    Preference{page:NavPage::Voice,group:"Clipping",title:"Voice commands",note:"Clip things just by saying so.",icon:Icon::Microphone,keywords:"speech phrases cancel clip offline screenshot screen shot picture png jpeg"},
-    Preference{page:NavPage::Settings(SettingsTab::Games),group:"Clipping",title:"Games",note:"Let each game have its own sound settings.",icon:Icon::Games,keywords:"apps profiles game only monitor active ignore"},
-    Preference{page:NavPage::Settings(SettingsTab::Shortcuts),group:"App",title:"Shortcuts",note:"Save the moment without leaving your game.",icon:Icon::Shortcuts,keywords:"screenshot screen shot video editor undo redo keys hotkey keyboard controller gamepad save pause"},
-    Preference{page:NavPage::Settings(SettingsTab::Notifications),group:"App",title:"Notifications",note:"The popup you see when a clip is ready.",icon:Icon::Notification,keywords:"screenshot screen shot popup position size small medium large display monitor sound cues volume test exclude clips hide popups in games quiet fullscreen no popup blocked blocking protected netflix prevents recording"},
-    Preference{page:NavPage::Settings(SettingsTab::General),group:"App",title:"General",note:"Looks, startup and updates.",icon:Icon::Gear,keywords:"theme dark light appearance tray icon status colors timer recording delete clips confirmation favorites startup start windows light tray startup minimized memory ram updates diagnostics logs setup version changelog release privacy policy data"},
-    Preference{page:NavPage::Settings(SettingsTab::Labs),group:"App",title:"Labs",note:"Early experimental features. Some may not work right, change or go away.",icon:Icon::Labs,keywords:"subtitles captions transcript speech model parakeet delete remove voice recognition commands silence sleep always awake listening cpu accuracy mic microphone exclude mute audio clips light lite model memory ram"},
+    Preference{page:NavPage::Capture,group:"Capture",title:"Recording",note:"What gets saved, and how long each clip is.",icon:Icon::Record},
+    Preference{page:NavPage::Video,group:"Capture",title:"Quality",note:"How sharp clips and screenshots look.",icon:Icon::Quality},
+    Preference{page:NavPage::Audio,group:"Capture",title:"Audio",note:"Which sounds end up in your clips.",icon:Icon::Audio},
+    Preference{page:NavPage::Storage,group:"Capture",title:"Storage",note:"Where clips live, and when old ones go.",icon:Icon::Folder},
+    Preference{page:NavPage::Detection,group:"Clipping",title:"Detection",note:"The sounds that make a clip for you.",icon:Icon::Detection},
+    Preference{page:NavPage::Voice,group:"Clipping",title:"Voice commands",note:"Clip things just by saying so.",icon:Icon::Microphone},
+    Preference{page:NavPage::Settings(SettingsTab::Games),group:"Clipping",title:"Games",note:"Let each game have its own sound settings.",icon:Icon::Games},
+    Preference{page:NavPage::Settings(SettingsTab::Shortcuts),group:"App",title:"Shortcuts",note:"Save the moment without leaving your game.",icon:Icon::Shortcuts},
+    Preference{page:NavPage::Settings(SettingsTab::Notifications),group:"App",title:"Notifications",note:"The popup you see when a clip is ready.",icon:Icon::Notification},
+    Preference{page:NavPage::Settings(SettingsTab::General),group:"App",title:"General",note:"Looks, startup and updates.",icon:Icon::Gear},
+    Preference{page:NavPage::Settings(SettingsTab::Labs),group:"App",title:"Labs",note:"Early experimental features. Some may not work right, change or go away.",icon:Icon::Labs},
+];
+
+const SETTING_ITEMS: &[SettingSearchItem] = &[
+    // Capture > Recording
+    SettingSearchItem { page: NavPage::Capture, group: "Capture", page_title: "Recording", icon: Icon::Record, title: "Recording mode", keywords: "screen video audio only mp4 wav m4a flac format" },
+    SettingSearchItem { page: NavPage::Capture, group: "Capture", page_title: "Recording", icon: Icon::Record, title: "Clip length (before & after)", keywords: "duration lookback replay buffer before after moment seconds minutes" },
+    SettingSearchItem { page: NavPage::Capture, group: "Capture", page_title: "Recording", icon: Icon::Record, title: "Keep long buffers on your drive", keywords: "disk ssd temp file memory ram lower ram usage" },
+    SettingSearchItem { page: NavPage::Capture, group: "Capture", page_title: "Recording", icon: Icon::Record, title: "Skip unchanged frames", keywords: "idle desktop gpu cpu power usage" },
+    SettingSearchItem { page: NavPage::Capture, group: "Capture", page_title: "Recording", icon: Icon::Record, title: "Capture-block exceptions", keywords: "blocklist ignored apps valorant netflix drm protected window paused recording" },
+    // Capture > Quality
+    SettingSearchItem { page: NavPage::Video, group: "Capture", page_title: "Quality", icon: Icon::Quality, title: "Capture display", keywords: "monitor screen main display identify multi monitor" },
+    SettingSearchItem { page: NavPage::Video, group: "Capture", page_title: "Quality", icon: Icon::Quality, title: "Resolution", keywords: "360p 480p 720p 1080p 1440p 2k 2160p 4k native size" },
+    SettingSearchItem { page: NavPage::Video, group: "Capture", page_title: "Quality", icon: Icon::Quality, title: "Screenshot quality", keywords: "picture image png jpeg hdr capture" },
+    SettingSearchItem { page: NavPage::Video, group: "Capture", page_title: "Quality", icon: Icon::Quality, title: "Bitrate", keywords: "video quality mbps low medium high max custom sharpness file size" },
+    SettingSearchItem { page: NavPage::Video, group: "Capture", page_title: "Quality", icon: Icon::Quality, title: "Frame rate", keywords: "fps 30 60 120 240 360 hz smooth" },
+    SettingSearchItem { page: NavPage::Video, group: "Capture", page_title: "Quality", icon: Icon::Quality, title: "Video format", keywords: "codec h264 h265 hevc av1 mp4 encoder" },
+    SettingSearchItem { page: NavPage::Video, group: "Capture", page_title: "Quality", icon: Icon::Quality, title: "Show mouse cursor", keywords: "pointer hide cursor" },
+    // Capture > Audio
+    SettingSearchItem { page: NavPage::Audio, group: "Capture", page_title: "Audio", icon: Icon::Audio, title: "Microphone device", keywords: "mic input voice headset refresh devices level" },
+    SettingSearchItem { page: NavPage::Audio, group: "Capture", page_title: "Audio", icon: Icon::Audio, title: "Mic volume", keywords: "microphone loudness boost gain mute clip volume" },
+    SettingSearchItem { page: NavPage::Audio, group: "Capture", page_title: "Audio", icon: Icon::Audio, title: "PC & game volume", keywords: "desktop speakers output loudness boost gain mute clip volume" },
+    SettingSearchItem { page: NavPage::Audio, group: "Capture", page_title: "Audio", icon: Icon::Audio, title: "Selected apps (per-app audio)", keywords: "per app separate audio tracks discord spotify chrome browser music exclude apps" },
+    SettingSearchItem { page: NavPage::Audio, group: "Capture", page_title: "Audio", icon: Icon::Audio, title: "Active game audio", keywords: "auto capture foreground game audio volume" },
+    SettingSearchItem { page: NavPage::Audio, group: "Capture", page_title: "Audio", icon: Icon::Audio, title: "Output devices (All PC audio)", keywords: "speakers headphones headset loopback audio outputs" },
+    // Capture > Storage
+    SettingSearchItem { page: NavPage::Storage, group: "Capture", page_title: "Storage", icon: Icon::Folder, title: "Clips folder", keywords: "save location path directory files library" },
+    SettingSearchItem { page: NavPage::Storage, group: "Capture", page_title: "Storage", icon: Icon::Folder, title: "Auto-delete old clips", keywords: "cleanup retention days recycle bin disk space free storage" },
+    SettingSearchItem { page: NavPage::Storage, group: "Capture", page_title: "Storage", icon: Icon::Folder, title: "Copy clips & screenshots to clipboard", keywords: "paste discord auto copy video image" },
+    // Clipping > Detection
+    SettingSearchItem { page: NavPage::Detection, group: "Clipping", page_title: "Detection", icon: Icon::Detection, title: "Automatic sound detection", keywords: "auto clip laughter laugh hype cheer trigger sounds" },
+    SettingSearchItem { page: NavPage::Detection, group: "Clipping", page_title: "Detection", icon: Icon::Detection, title: "Sensitivity & calibration", keywords: "threshold quiet loud cooldown timing delay" },
+    // Clipping > Voice commands
+    SettingSearchItem { page: NavPage::Voice, group: "Clipping", page_title: "Voice commands", icon: Icon::Microphone, title: "Clip voice phrases", keywords: "say clip that speech trigger custom phrases" },
+    SettingSearchItem { page: NavPage::Voice, group: "Clipping", page_title: "Voice commands", icon: Icon::Microphone, title: "Screenshot & cancel phrases", keywords: "take screenshot undo cancel voice command hype" },
+    // Clipping > Games
+    SettingSearchItem { page: NavPage::Settings(SettingsTab::Games), group: "Clipping", page_title: "Games", icon: Icon::Games, title: "Game-only recording", keywords: "only record while playing game idle desktop" },
+    SettingSearchItem { page: NavPage::Settings(SettingsTab::Games), group: "Clipping", page_title: "Games", icon: Icon::Games, title: "Per-game sound profiles", keywords: "tracked games add game apps list" },
+    // App > Shortcuts
+    SettingSearchItem { page: NavPage::Settings(SettingsTab::Shortcuts), group: "App", page_title: "Shortcuts", icon: Icon::Shortcuts, title: "Clip & screenshot hotkeys", keywords: "keybind keyboard f9 save moment pause manual record" },
+    SettingSearchItem { page: NavPage::Settings(SettingsTab::Shortcuts), group: "App", page_title: "Shortcuts", icon: Icon::Shortcuts, title: "Controller button", keywords: "gamepad xbox playstation dualsense" },
+    SettingSearchItem { page: NavPage::Settings(SettingsTab::Shortcuts), group: "App", page_title: "Shortcuts", icon: Icon::Shortcuts, title: "Editor undo & redo keys", keywords: "ctrl z y keyboard shortcuts" },
+    // App > Notifications
+    SettingSearchItem { page: NavPage::Settings(SettingsTab::Notifications), group: "App", page_title: "Notifications", icon: Icon::Notification, title: "Clip ready popup", keywords: "toast notification corner position size display quiet fullscreen games" },
+    SettingSearchItem { page: NavPage::Settings(SettingsTab::Notifications), group: "App", page_title: "Notifications", icon: Icon::Notification, title: "Sound cues", keywords: "chime ding alert volume test sound exclude" },
+    SettingSearchItem { page: NavPage::Settings(SettingsTab::Notifications), group: "App", page_title: "Notifications", icon: Icon::Notification, title: "Blocked recording notice", keywords: "protected app warning netflix popup" },
+    // App > General
+    SettingSearchItem { page: NavPage::Settings(SettingsTab::General), group: "App", page_title: "General", icon: Icon::Gear, title: "Theme & appearance", keywords: "dark light mode colors look" },
+    SettingSearchItem { page: NavPage::Settings(SettingsTab::General), group: "App", page_title: "General", icon: Icon::Gear, title: "Subtitles", keywords: "captions transcript regular lite parakeet tinyasr speech model download delete" },
+    SettingSearchItem { page: NavPage::Settings(SettingsTab::General), group: "App", page_title: "General", icon: Icon::Gear, title: "Start with Windows & light tray", keywords: "startup boot minimized low ram memory tray icon status colors" },
+    SettingSearchItem { page: NavPage::Settings(SettingsTab::General), group: "App", page_title: "General", icon: Icon::Gear, title: "Confirm before deleting clips", keywords: "delete confirmation favorites recycle bin" },
+    SettingSearchItem { page: NavPage::Settings(SettingsTab::General), group: "App", page_title: "General", icon: Icon::Gear, title: "Updates, setup & diagnostics", keywords: "version whats new changelog logs bug report privacy policy" },
+    // App > Labs
+    SettingSearchItem { page: NavPage::Settings(SettingsTab::Labs), group: "App", page_title: "Labs", icon: Icon::Labs, title: "Cohere Transcribe 2 Nano", keywords: "cohere subtitle captions model experimental english labs" },
+    SettingSearchItem { page: NavPage::Settings(SettingsTab::Labs), group: "App", page_title: "Labs", icon: Icon::Labs, title: "Exclude mic from clips", keywords: "mute microphone keep voice commands only" },
+    SettingSearchItem { page: NavPage::Settings(SettingsTab::Labs), group: "App", page_title: "Labs", icon: Icon::Labs, title: "Always-awake & lite voice model", keywords: "silence sleep cpu ram memory speech recognition accuracy" },
 ];
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(debug_assertions, derive(serde::Serialize, serde::Deserialize))]
@@ -618,15 +762,22 @@ enum SubLabMsg {
 }
 
 enum SubtitlesLabModal {
-    Confirm,
+    Confirm {
+        engine: crate::core::subtitles::SubtitleEngine,
+    },
     Downloading {
+        engine: crate::core::subtitles::SubtitleEngine,
         message: String,
         fraction: f32,
         cancel: Arc<std::sync::atomic::AtomicBool>,
         rx: crossbeam_channel::Receiver<SubLabMsg>,
     },
-    Error(String),
+    Error {
+        engine: crate::core::subtitles::SubtitleEngine,
+        error: String,
+    },
     ConfirmDelete {
+        engine: crate::core::subtitles::SubtitleEngine,
         size_mb: u64,
     },
     DeleteError(String),
@@ -737,19 +888,6 @@ fn long_buffer_note(settings: &Settings) -> String {
         ""
     };
     format!("Uses much less RAM when you keep more than 1 minute. Older footage waits in a temporary file that's deleted when you pause or quit. Using an SSD is best.{now}")
-}
-
-fn copy_clip_file(file: &str) -> &'static str {
-    let Ok(path) = std::path::absolute(file) else {
-        return "Couldn't find the clip.";
-    };
-    if !path.is_file() {
-        return "Couldn't find the clip.";
-    }
-    match screenshot::copy_file(&path) {
-        Ok(()) => "Clip copied to clipboard.",
-        Err(_) => "Couldn't copy the clip. Try again.",
-    }
 }
 
 fn clip_menu_row(ui: &mut egui::Ui, label: &str, destructive: bool) -> bool {
@@ -903,39 +1041,6 @@ impl HomeActions {
     }
 }
 
-fn home_action(ui: &mut egui::Ui, label: &str) -> egui::Response {
-    let p = ui.painter().clone();
-    let (rect, hit) = ui.allocate_exact_size(Vec2::new(144., 42.), Sense::click());
-    hit.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label));
-    let down = hit.is_pointer_button_down_on();
-    let r = rect.translate(Vec2::new(0., if down { 1. } else { 0. }));
-    p.rect_filled(
-        r,
-        10,
-        if down {
-            col_acc()
-        } else if hit.hovered() {
-            theme::tone(
-                Color32::from_rgb(255, 205, 173),
-                Color32::from_rgb(145, 56, 22),
-            )
-        } else {
-            col_acc2()
-        },
-    );
-    if hit.has_focus() {
-        theme::focus_ring(&p, r, 10);
-    }
-    p.text(
-        r.center(),
-        Align2::CENTER_CENTER,
-        label,
-        theme::sidebar_font(ui.ctx(), 15.),
-        col_bg(),
-    );
-    hit.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
 fn save_disabled_reason(status: AppStatus) -> &'static str {
     match status {
         AppStatus::Paused => "Resume detection to start buffering.",
@@ -991,36 +1096,152 @@ fn sort_library_entries(
 struct LibrarySearch {
     query: String,
     day: Option<chrono::NaiveDate>,
+    subtitles_enabled: bool,
+    sub_rev: u64,
+    draft_hashes: Option<std::collections::HashSet<String>>,
     // Runtime IDs are unique for the session. Only the title can change in place.
-    index: HashMap<u64, (String, String)>,
+    index: HashMap<u64, (String, String, String)>,
+    sub_index: HashMap<u64, (String, Option<crate::core::edit::ClipSubtitleIndex>)>,
 }
 
 impl LibrarySearch {
+    fn clear_caches(&mut self) {
+        self.index.clear();
+        self.index.shrink_to_fit();
+        self.sub_index.clear();
+        self.sub_index.shrink_to_fit();
+        self.draft_hashes = None;
+    }
+
     fn filter(
         &mut self,
         entries: &mut Vec<usize>,
         history: &[HistoryEntry],
         today: chrono::NaiveDate,
-    ) {
+    ) -> HashMap<u64, crate::core::edit::SubtitleSearchHit> {
+        let mut subtitle_hits = HashMap::new();
         if self.query.trim().is_empty() {
             self.index.clear();
-            return;
+            self.sub_index.clear();
+            self.draft_hashes = None;
+            return subtitle_hits;
         }
         if self.day != Some(today) || self.index.len() > entries.len() + 32 {
             self.index.clear();
             self.day = Some(today);
         }
-        let query = self.query.to_lowercase();
-        let words: Vec<_> = query.split_whitespace().collect();
+        let rev = crate::core::edit::clip_edits_rev();
+        if !self.subtitles_enabled {
+            self.sub_index.clear();
+            self.draft_hashes = None;
+        } else if self.sub_rev != rev || self.draft_hashes.is_none() {
+            self.sub_rev = rev;
+            self.sub_index.clear();
+            self.draft_hashes = Some(crate::core::edit::existing_draft_hashes());
+        }
+        let raw_query = self.query.to_lowercase();
+        let raw_words: Vec<_> = raw_query.split_whitespace().collect();
+        let folded_words: Vec<String> = raw_words
+            .iter()
+            .map(|w| crate::core::edit::fold_search_text(w))
+            .filter(|w| !w.is_empty())
+            .collect();
         entries.retain(|&i| {
             let entry = &history[i];
-            let make = || (entry.title.clone(), entry.search_text(today));
+            let make = || {
+                let raw = entry.search_text(today);
+                let folded = crate::core::edit::fold_search_text(&raw);
+                (entry.title.clone(), raw, folded)
+            };
             let item = self.index.entry(entry.runtime_id).or_insert_with(make);
             if item.0 != entry.title {
                 *item = make();
             }
-            words.iter().all(|word| item.1.contains(word))
+            let meta_word_ok = |rw: &str, fw: &str| {
+                item.1.contains(rw) || (!fw.is_empty() && item.2.contains(fw))
+            };
+            let all_meta = raw_words.iter().all(|rw| {
+                let fw = crate::core::edit::fold_search_text(rw);
+                meta_word_ok(rw, &fw)
+            });
+
+            let sub_idx = if self.subtitles_enabled
+                && !entry.is_screenshot()
+                && !entry.file.is_empty()
+                && self
+                    .draft_hashes
+                    .as_ref()
+                    .is_some_and(|h| !h.is_empty())
+            {
+                let hashes = self.draft_hashes.as_ref().unwrap();
+                let cached = self.sub_index.entry(entry.runtime_id).or_insert_with(|| {
+                    let path = Path::new(&entry.file);
+                    let hash = crate::core::edit::clip_path_hash(path);
+                    let idx = if hashes.contains(&hash) {
+                        crate::core::edit::load_clip_subtitle_index(path)
+                    } else {
+                        None
+                    };
+                    (entry.file.clone(), idx)
+                });
+                if cached.0 != entry.file {
+                    let path = Path::new(&entry.file);
+                    let hash = crate::core::edit::clip_path_hash(path);
+                    let idx = if hashes.contains(&hash) {
+                        crate::core::edit::load_clip_subtitle_index(path)
+                    } else {
+                        None
+                    };
+                    *cached = (entry.file.clone(), idx);
+                }
+                cached.1.as_ref()
+            } else {
+                None
+            };
+
+            if all_meta {
+                // Even if metadata matched, attach a subtitle hit if the words were also spoken.
+                if let Some(sidx) = sub_idx {
+                    if !folded_words.is_empty()
+                        && folded_words
+                            .iter()
+                            .all(|fw| crate::core::edit::subtitle_token_matches(sidx, fw))
+                    {
+                        if let Some(hit) =
+                            crate::core::edit::match_subtitle_query(sidx, &folded_words)
+                        {
+                            subtitle_hits.insert(entry.runtime_id, hit);
+                        }
+                    }
+                }
+                return true;
+            }
+
+            let Some(sidx) = sub_idx else {
+                return false;
+            };
+            let mut sub_matched_words = Vec::new();
+            for rw in &raw_words {
+                let fw = crate::core::edit::fold_search_text(rw);
+                let in_meta = meta_word_ok(rw, &fw);
+                let in_sub = !fw.is_empty() && crate::core::edit::subtitle_token_matches(sidx, &fw);
+                if !in_meta && !in_sub {
+                    return false;
+                }
+                if in_sub {
+                    sub_matched_words.push(fw);
+                }
+            }
+            if !sub_matched_words.is_empty() {
+                if let Some(hit) =
+                    crate::core::edit::match_subtitle_query(sidx, &sub_matched_words)
+                {
+                    subtitle_hits.insert(entry.runtime_id, hit);
+                }
+            }
+            true
         });
+        subtitle_hits
     }
 
     fn field(&mut self, ui: &mut egui::Ui, width: f32, shortcuts: bool) {
@@ -1053,6 +1274,11 @@ impl LibrarySearch {
                 .max_rect(inner)
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
+        let hint = if self.subtitles_enabled {
+            "Search title, app, date or subtitles"
+        } else {
+            "Search title, app or date"
+        };
         let response = input
             .add(
                 egui::TextEdit::singleline(&mut self.query)
@@ -1061,7 +1287,7 @@ impl LibrarySearch {
                     .desired_width(inner.width())
                     .char_limit(160)
                     .vertical_align(egui::Align::Center)
-                    .hint_text(RichText::new("Search title, app or date").color(col_t2())),
+                    .hint_text(RichText::new(hint).color(col_t2())),
             )
             .on_hover_text("Search clips (Ctrl+F)");
         // egui releases keyboard focus before dispatching Escape to a text field.
@@ -1462,8 +1688,11 @@ struct LibraryResults {
     query: String,
     today: chrono::NaiveDate,
     filters: LibraryFilters,
+    sub_rev: u64,
+    subtitles_enabled: bool,
     choices: Vec<(HistoryGameFilter, usize)>,
     rows: Arc<Vec<usize>>,
+    subtitle_hits: Arc<HashMap<u64, crate::core::edit::SubtitleSearchHit>>,
 }
 
 impl LibraryCache {
@@ -1499,11 +1728,14 @@ impl LibraryCache {
         today: chrono::NaiveDate,
         filters: &mut LibraryFilters,
     ) -> &LibraryResults {
-        if self
-            .results
-            .as_ref()
-            .is_none_or(|r| r.query != search.query || r.today != today || r.filters != *filters)
-        {
+        let sub_rev = crate::core::edit::clip_edits_rev();
+        if self.results.as_ref().is_none_or(|r| {
+            r.query != search.query
+                || r.today != today
+                || r.filters != *filters
+                || r.sub_rev != sub_rev
+                || r.subtitles_enabled != search.subtitles_enabled
+        }) {
             if !self.visible.is_empty()
                 && !self
                     .visible
@@ -1513,7 +1745,7 @@ impl LibraryCache {
                 filters.game = HistoryGameFilter::All;
             }
             let mut rows: Vec<_> = self.visible.iter().rev().copied().collect();
-            search.filter(&mut rows, history, today);
+            let subtitle_hits = search.filter(&mut rows, history, today);
             rows.retain(|&i| {
                 (!filters.favorites || history[i].favorite)
                     && (!filters.edited || history[i].is_edited())
@@ -1527,8 +1759,11 @@ impl LibraryCache {
                 query: search.query.clone(),
                 today,
                 filters: filters.clone(),
+                sub_rev,
+                subtitles_enabled: search.subtitles_enabled,
                 choices,
                 rows: Arc::new(rows),
+                subtitle_hits: Arc::new(subtitle_hits),
             });
         }
         self.results.as_ref().unwrap()
@@ -1716,6 +1951,21 @@ impl DismissedWarnings {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum BlockExceptionsTab {
+    #[default]
+    Ignored,
+    Recent,
+    Running,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum AudioAppPickerTab {
+    #[default]
+    MakingAudio,
+    Running,
+}
+
 pub struct ClipItApp {
     dismissed_warnings: DismissedWarnings,
     bridge: Arc<AppBridge>,
@@ -1724,11 +1974,13 @@ pub struct ClipItApp {
     frames_rendered: u8,
     theme_applied: bool,
     was_open: bool,
+    startup_trimmed: bool,
 
     page: NavPage,
     workspace: NavPage,
     last_setting: NavPage,
     settings_search: String,
+    settings_search_sel: usize,
     library_search: LibrarySearch,
     library_filters: LibraryFilters,
     assign_game: Option<(Vec<u64>, String, bool)>,
@@ -1769,6 +2021,7 @@ pub struct ClipItApp {
     preview_recording: bool,
     open_editor: bool,
     preview_clip: Option<HistoryEntry>,
+    preview_start_time: Option<f64>,
     /// A file from Explorer waiting to open, and whether the user was asked about unsaved edits.
     pending_file: Option<(HistoryEntry, bool)>,
     /// `preview_clip` came from Explorer.
@@ -1779,8 +2032,22 @@ pub struct ClipItApp {
     confirm_delete_unsaved: Option<UnsavedDelete>,
     delete_jobs: Vec<DeleteJob>,
     screenshot_copy: Option<crossbeam_channel::Receiver<bool>>,
+    clip_copy: Option<crossbeam_channel::Receiver<String>>,
+    clip_edit_badges: HashMap<String, (u64, bool, crate::core::edit::ClipEditBadge)>,
+    drag_dispatched: bool,
+    pending_drag_out: Option<std::path::PathBuf>,
+    last_dragged_file: Option<(std::path::PathBuf, Instant)>,
     phrase_editor: Option<PhraseEditor>,
     privacy_open: bool,
+    block_exceptions_open: bool,
+    block_exceptions_tab: BlockExceptionsTab,
+    block_exceptions_apps: Vec<winutil::AppWindow>,
+    audio_app_picker_open: bool,
+    audio_app_picker_tab: AudioAppPickerTab,
+    audio_app_picker_sessions: Vec<crate::core::wasapi::AudioSessionApp>,
+    audio_app_picker_running: Vec<winutil::AppWindow>,
+    custom_bitrate_open: bool,
+    custom_bitrate_draft: Option<u32>,
     subtitles_lab_modal: Option<SubtitlesLabModal>,
     confirm_phrase_reset: bool,
     new_phrase_input: String,
@@ -1830,10 +2097,12 @@ impl ClipItApp {
             frames_rendered: 0,
             theme_applied: false,
             was_open: !start_hidden,
+            startup_trimmed: !start_hidden,
             page: NavPage::Home,
             workspace: NavPage::Home,
             last_setting: NavPage::Capture,
             settings_search: String::new(),
+            settings_search_sel: 0,
             library_search: LibrarySearch::default(),
             library_filters: LibraryFilters {
                 game: HistoryGameFilter::from_setting(
@@ -1885,6 +2154,7 @@ impl ClipItApp {
             preview_recording: false,
             open_editor: false,
             preview_clip: None,
+            preview_start_time: None,
             pending_file: None,
             opened_from_windows: false,
             screenshot_preview: None,
@@ -1893,12 +2163,126 @@ impl ClipItApp {
             delete_jobs: Vec::new(),
             confirm_phrase_reset: false,
             screenshot_copy: None,
+            clip_copy: None,
+            clip_edit_badges: HashMap::new(),
+            drag_dispatched: false,
+            pending_drag_out: None,
+            last_dragged_file: None,
             phrase_editor: None,
             privacy_open: false,
+            block_exceptions_open: false,
+            block_exceptions_tab: BlockExceptionsTab::Ignored,
+            block_exceptions_apps: Vec::new(),
+            audio_app_picker_open: false,
+            audio_app_picker_tab: AudioAppPickerTab::MakingAudio,
+            audio_app_picker_sessions: Vec::new(),
+            audio_app_picker_running: Vec::new(),
+            custom_bitrate_open: false,
+            custom_bitrate_draft: None,
             subtitles_lab_modal: None,
             new_phrase_input: String::new(),
             new_phrase_error: None,
             thumb_textures: HashMap::new(),
+        }
+    }
+
+    fn release_hidden_caches(&mut self, ctx: &egui::Context) {
+        self.thumb_textures.clear();
+        self.thumb_textures.shrink_to_fit();
+        self.library_search.clear_caches();
+        self.clip_edit_badges.clear();
+        self.clip_edit_badges.shrink_to_fit();
+        onboarding::release_art(ctx);
+        self.ctrl.lock().thumb_cache.clear();
+        winutil::trim_working_set();
+        self.bridge.settle_hidden_event_loop();
+    }
+
+    pub(super) fn clip_badge(
+        &mut self,
+        file: &str,
+        subs_enabled: bool,
+    ) -> crate::core::edit::ClipEditBadge {
+        if file.is_empty() {
+            return Default::default();
+        }
+        let rev = crate::core::edit::clip_edits_rev();
+        if let Some(&(cached_rev, cached_subs, badge)) = self.clip_edit_badges.get(file) {
+            if cached_rev == rev && cached_subs == subs_enabled {
+                return badge;
+            }
+        }
+        let badge = crate::core::edit::clip_edit_badge(Path::new(file), subs_enabled);
+        self.clip_edit_badges
+            .insert(file.to_string(), (rev, subs_enabled, badge));
+        badge
+    }
+
+    pub(super) fn start_copy_clip(&mut self, ctx: &egui::Context, file: &str) {
+        let subs_on = self.ctrl.lock().settings_arc().subtitles_lab;
+        let path = std::path::PathBuf::from(file);
+        if let Some(ready) = crate::core::edit::cached_share_file(&path, subs_on) {
+            let msg = match screenshot::copy_file(&ready) {
+                Ok(()) => "Clip copied to clipboard.",
+                Err(_) => "Couldn't copy the clip. Try again.",
+            };
+            self.flash(msg);
+            return;
+        }
+        if !path.is_file() {
+            self.flash("Couldn't find the clip.");
+            return;
+        }
+        if self.clip_copy.is_some() {
+            self.flash("Another clip is still being prepared…");
+            return;
+        }
+        let ctx = ctx.clone();
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        match self.bridge.start_export(move || {
+            let msg = match crate::core::edit::prepare_share_file(&path, subs_on) {
+                Ok(out) => match screenshot::copy_file(&out) {
+                    Ok(()) => "Clip copied to clipboard.".to_string(),
+                    Err(_) => "Couldn't copy the clip. Try again.".to_string(),
+                },
+                Err(err) => format!("Couldn't prepare clip: {err}"),
+            };
+            let _ = tx.send(msg);
+            ctx.request_repaint();
+        }) {
+            Ok(()) => {
+                self.clip_copy = Some(rx);
+                self.flash("Preparing clip with edits…");
+            }
+            Err(message) => self.flash(message),
+        }
+    }
+
+    pub(super) fn start_prepare_share_for_drag(&mut self, ctx: &egui::Context, file: &str) {
+        if self.clip_copy.is_some() {
+            self.flash("Another clip is still being prepared…");
+            return;
+        }
+        let subs_on = self.ctrl.lock().settings_arc().subtitles_lab;
+        let path = std::path::PathBuf::from(file);
+        if !path.is_file() {
+            return;
+        }
+        let ctx = ctx.clone();
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        match self.bridge.start_export(move || {
+            let msg = match crate::core::edit::prepare_share_file(&path, subs_on) {
+                Ok(_) => "Edited clip ready to drag or copy.".to_string(),
+                Err(err) => format!("Couldn't prepare clip: {err}"),
+            };
+            let _ = tx.send(msg);
+            ctx.request_repaint();
+        }) {
+            Ok(()) => {
+                self.clip_copy = Some(rx);
+                self.flash("Preparing edited clip to drag… ready in a moment.");
+            }
+            Err(message) => self.flash(message),
         }
     }
 
@@ -2085,7 +2469,7 @@ impl ClipItApp {
                                 self.preview_clip = Some(entry.clone());
                             }
                             if clip_menu_row(ui, "Copy clip", false) {
-                                self.flash(copy_clip_file(&entry.file));
+                                self.start_copy_clip(ui.ctx(), &entry.file);
                             }
                         }
                         if clip_menu_row(ui, "Assign game", false) {
@@ -2442,7 +2826,6 @@ impl eframe::App for ClipItApp {
             // Hide on frame 2 (after eframe's first-frame `set_visible(true)`) when start_hidden is set.
             if self.start_hidden && self.frames_rendered == 2 {
                 self.bridge.hide_to_tray(Some(ctx));
-                winutil::trim_working_set();
             }
             // Created by a tray click: Windows opens it behind the game unless asked again.
             if self.frames_rendered == 2
@@ -2540,14 +2923,15 @@ impl eframe::App for ClipItApp {
         if !effectively_open {
             if self.was_open {
                 self.was_open = false;
+                self.startup_trimmed = true;
                 self.library_files.focused = false;
                 self.begin_hide_player(ctx);
-                self.thumb_textures.clear();
-                onboarding::release_art(ctx);
-                self.ctrl.lock().thumb_cache.clear();
-                winutil::trim_working_set();
-                self.bridge.settle_hidden_event_loop();
+                self.release_hidden_caches(ctx);
             } else {
+                if !self.startup_trimmed && self.frames_rendered >= 2 {
+                    self.startup_trimmed = true;
+                    self.release_hidden_caches(ctx);
+                }
                 self.poll_pending_suspend(ctx);
             }
             // Never schedule `request_repaint_after` while hidden or minimized: on Windows,
@@ -2639,13 +3023,35 @@ impl eframe::App for ClipItApp {
             }
         }
 
-        let dropped: Vec<_> = ctx.input(|i| {
+        let mut dropped: Vec<_> = ctx.input(|i| {
             i.raw
                 .dropped_files
                 .iter()
                 .map(|f| f.path.clone().unwrap_or_default())
                 .collect()
         });
+        if !dropped.is_empty() {
+            let recent_drag = self
+                .last_dragged_file
+                .as_ref()
+                .filter(|(_, at)| at.elapsed() < Duration::from_secs(2))
+                .map(|(p, _)| p.to_string_lossy().to_lowercase());
+            dropped.retain(|p| {
+                if crate::core::edit::is_in_share_cache(p) {
+                    return false;
+                }
+                if let Some(ref dragged) = recent_drag {
+                    let cand = std::path::absolute(p)
+                        .unwrap_or_else(|_| p.clone())
+                        .to_string_lossy()
+                        .to_lowercase();
+                    if cand == *dragged {
+                        return false;
+                    }
+                }
+                true
+            });
+        }
         if !dropped.is_empty() {
             self.bridge.open_files(dropped);
         }
@@ -2735,6 +3141,7 @@ impl eframe::App for ClipItApp {
                 }
             } else if let Some(entry) = self.preview_clip.take() {
                 let from_windows = std::mem::take(&mut self.opened_from_windows);
+                let start_time = self.preview_start_time.take();
                 if clip_exists(&entry) {
                     match Player::new(
                         _frame,
@@ -2742,6 +3149,7 @@ impl eframe::App for ClipItApp {
                         ctx,
                         &self.bridge,
                         std::mem::take(&mut self.open_editor),
+                        start_time,
                     ) {
                         Ok(player) => {
                             self.ctrl.lock().playing_clip = Some(entry.runtime_id);
@@ -2794,7 +3202,7 @@ impl eframe::App for ClipItApp {
                 self.close_visible_player();
                 if let Some((entry, message)) = replacement {
                     let id = entry.runtime_id;
-                    match Player::new(_frame, entry, ctx, &self.bridge, false) {
+                    match Player::new(_frame, entry, ctx, &self.bridge, false, None) {
                         Ok(mut player) => {
                             player.full = full;
                             player.set_notice(message);
@@ -2817,6 +3225,9 @@ impl eframe::App for ClipItApp {
             }
         }
 
+        if !ctx.input(|i| i.pointer.primary_down()) {
+            self.drag_dispatched = false;
+        }
         self.poll_deletes();
         if let Some(rx) = &self.screenshot_copy {
             match rx.try_recv() {
@@ -2828,6 +3239,18 @@ impl eframe::App for ClipItApp {
                     } else {
                         "Couldn't copy the screenshot. Try again."
                     });
+                }
+            }
+        }
+        if let Some(rx) = &self.clip_copy {
+            match rx.try_recv() {
+                Err(crossbeam_channel::TryRecvError::Empty) => (),
+                Ok(msg) => {
+                    self.clip_copy = None;
+                    self.flash(msg);
+                }
+                Err(_) => {
+                    self.clip_copy = None;
                 }
             }
         }
@@ -2849,6 +3272,7 @@ impl eframe::App for ClipItApp {
         for path in replaced {
             self.library_files.last_check = None;
             self.thumb_textures.remove(&path);
+            self.clip_edit_badges.remove(&path);
             self.clip_lengths.invalidate(&path);
             thumb_cache.invalidate(&path);
             wav_cache.invalidate(&path);
@@ -2871,6 +3295,7 @@ impl eframe::App for ClipItApp {
                             self.library_files.last_check = None;
                             for path in invalidate {
                                 self.thumb_textures.remove(&path);
+                                self.clip_edit_badges.remove(&path);
                                 thumb_cache.invalidate(&path);
                                 self.clip_lengths.invalidate(&path);
                                 wav_cache.invalidate(&path);
@@ -2894,6 +3319,7 @@ impl eframe::App for ClipItApp {
         if !changed.is_empty() {
             for path in changed {
                 self.thumb_textures.remove(&path);
+                self.clip_edit_badges.remove(&path);
                 self.clip_lengths.invalidate(&path);
                 thumb_cache.invalidate(&path);
                 wav_cache.invalidate(&path);
@@ -2911,11 +3337,10 @@ impl eframe::App for ClipItApp {
             self.workspace = self.page;
         }
         // The editor is a page of its own on a plain background.
-        let fresh = theme::fresh();
-        let scenic = fresh && self.player.is_none();
+        let scenic = self.player.is_none();
         if scenic {
             onboarding::backdrop(ctx);
-        } else if fresh {
+        } else {
             // The sidebar is see-through, so it needs something behind it.
             ctx.layer_painter(egui::LayerId::background()).rect_filled(
                 ctx.screen_rect(),
@@ -2992,11 +3417,9 @@ impl eframe::App for ClipItApp {
                         egui::Layout::top_down(egui::Align::LEFT),
                         |ui| {
                             ui.set_width(width);
-                            if fresh {
-                                let arrival = page_arrival(ctx, workspace);
-                                ui.set_opacity(arrival);
-                                ui.add_space((1. - arrival) * 18.);
-                            }
+                            let arrival = page_arrival(ctx, workspace);
+                            ui.set_opacity(arrival);
+                            ui.add_space((1. - arrival) * 18.);
 
                             egui::ScrollArea::vertical()
                                 .id_salt(workspace)
@@ -3063,88 +3486,86 @@ impl eframe::App for ClipItApp {
                     app.ui_general(ui, &settings, &update_state)
                 }
                 NavPage::Settings(SettingsTab::Labs) => {
+                    use crate::core::subtitles::{self, SubtitleEngine};
                     theme::group(ui, |ui| {
-                        let mut subs_on = settings.subtitles_lab;
-                        let model_ready = crate::core::subtitles::is_model_installed();
-                        let can_delete = crate::core::subtitles::model_can_delete();
-                        let subs_note = if subs_on && model_ready {
-                            "Word-by-word captions in the clip editor. Offline speech model installed."
-                        } else if model_ready {
-                            "Word-by-word captions in the clip editor. Offline speech model installed on this PC."
-                        } else if subs_on {
-                            "Word-by-word captions in the clip editor. Downloads the 488 MB offline speech model when you generate."
+                        let engine = SubtitleEngine::CohereNano;
+                        let mut active = settings.subtitles_cohere_lab;
+                        let installed = subtitles::is_engine_installed(engine);
+                        let can_delete = subtitles::engine_can_delete(engine);
+                        let note = if installed {
+                            "Experimental high-accuracy English subtitle model installed (~494 MB). Adds Cohere alongside Regular and Lite in the clip editor."
                         } else {
-                            "Word-by-word captions in the clip editor. Uses a one-time 488 MB offline speech model."
+                            "Experimental high-accuracy English subtitle model (one-time ~494 MB download). Adds Cohere alongside Regular and Lite in the clip editor."
                         };
                         setting_row(
                             ui,
-                            "Subtitles",
-                            Some(subs_note),
+                            "Cohere Transcribe 2 Nano subtitles",
+                            Some(note),
                             false,
                             true,
                             |ui| {
-                                if toggle_switch(ui, &mut subs_on).changed() {
-                                    if subs_on {
-                                        if model_ready {
-                                            app.ctrl.lock().mutate_settings(|s| s.subtitles_lab = true);
+                                if toggle_switch(ui, &mut active).changed() {
+                                    if active {
+                                        if installed {
+                                            app.ctrl.lock().mutate_settings(|s| {
+                                                s.subtitles_cohere_lab = true;
+                                                s.subtitles_cohere_model = true;
+                                                s.subtitles_lite_model = false;
+                                            });
                                         } else {
-                                            app.subtitles_lab_modal = Some(SubtitlesLabModal::Confirm);
+                                            app.subtitles_lab_modal =
+                                                Some(SubtitlesLabModal::Confirm { engine });
                                         }
                                     } else {
-                                        app.ctrl.lock().mutate_settings(|s| s.subtitles_lab = false);
+                                        app.ctrl.lock().mutate_settings(|s| {
+                                            s.subtitles_cohere_lab = false;
+                                            s.subtitles_cohere_model = false;
+                                        });
                                     }
                                 }
                                 if can_delete {
                                     ui.add_space(6.);
                                     if secondary_button(ui, Some(Icon::Trash), "Delete model", 28.)
-                                        .on_hover_text("Delete the downloaded offline speech model to free disk space")
+                                        .on_hover_text(
+                                            "Delete the downloaded Cohere 2 Nano model to free disk space",
+                                        )
                                         .clicked()
                                     {
-                                        app.subtitles_lab_modal = Some(SubtitlesLabModal::ConfirmDelete {
-                                            size_mb: crate::core::subtitles::model_disk_size_mb(),
-                                        });
+                                        app.subtitles_lab_modal =
+                                            Some(SubtitlesLabModal::ConfirmDelete {
+                                                engine,
+                                                size_mb: subtitles::engine_disk_size_mb(engine),
+                                            });
                                     }
                                 }
                             },
                         );
-                        let mut awake = settings.voice_always_awake;
-                        setting_row(
+                        toggle_setting(
+                            &app.ctrl,
                             ui,
                             "Keep voice recognition active",
                             Some("May catch more commands after silence. Uses more CPU while you’re quiet."),
-                            false,
                             true,
-                            |ui| {
-                                if toggle_switch(ui, &mut awake).changed() {
-                                    app.ctrl.lock().mutate_settings(|s| s.voice_always_awake = awake);
-                                }
-                            },
+                            settings.voice_always_awake,
+                            |s, v| s.voice_always_awake = v,
                         );
-                        let mut lite = settings.voice_lite_mode;
-                        setting_row(
+                        toggle_setting(
+                            &app.ctrl,
                             ui,
                             "Light voice mode",
                             Some("Uses about half the memory and hears \"clip that\" more often. May save a clip by accident now and then. Phrases you add yourself work less reliably."),
-                            false,
                             true,
-                            |ui| {
-                                if toggle_switch(ui, &mut lite).changed() {
-                                    app.ctrl.lock().mutate_settings(|s| s.voice_lite_mode = lite);
-                                }
-                            },
+                            settings.voice_lite_mode,
+                            |s, v| s.voice_lite_mode = v,
                         );
-                        let mut exclude_mic = settings.exclude_mic_from_clips;
-                        setting_row(
+                        toggle_setting(
+                            &app.ctrl,
                             ui,
                             "Exclude mic from saved clips",
                             Some("Still listens for voice commands and sounds, without recording your voice."),
                             false,
-                            false,
-                            |ui| {
-                                if toggle_switch(ui, &mut exclude_mic).changed() {
-                                    app.ctrl.lock().mutate_settings(|s| s.exclude_mic_from_clips = exclude_mic);
-                                }
-                            },
+                            settings.exclude_mic_from_clips,
+                            |s, v| s.exclude_mic_from_clips = v,
                         );
                     });
                 }
@@ -3186,6 +3607,8 @@ impl eframe::App for ClipItApp {
         self.ui_delete_unsaved_modal(ctx);
         self.ui_phrases_modal(ctx, &settings);
         self.ui_privacy_modal(ctx);
+        self.ui_block_exceptions_modal(ctx, &settings);
+        self.ui_audio_app_picker_modal(ctx, &settings);
         self.ui_subtitles_lab_modal(ctx);
         self.ui_setup_modal(ctx, &settings, &devices, &telemetry);
         let pending = self.ctrl.lock().confirm_recording_change();
@@ -3210,9 +3633,22 @@ impl eframe::App for ClipItApp {
         }
         if self.setup_modal.is_none()
             && self.player.is_none()
+            && !winutil::is_outgoing_drag()
+            && self
+                .last_dragged_file
+                .as_ref()
+                .is_none_or(|(_, at)| at.elapsed() > Duration::from_millis(400))
             && ctx.input(|i| !i.raw.hovered_files.is_empty())
         {
             paint_drop_hint(ctx);
+        }
+        if let Some(drag_path) = self.pending_drag_out.take() {
+            let abs = std::path::absolute(&drag_path).unwrap_or(drag_path);
+            self.last_dragged_file = Some((abs.clone(), Instant::now()));
+            winutil::drag_file_out(&abs);
+            self.last_dragged_file = Some((abs, Instant::now()));
+            self.drag_dispatched = false;
+            ctx.request_repaint();
         }
     }
 }
@@ -3320,6 +3756,8 @@ impl ClipItApp {
         let nested = self.phrase_editor.is_some()
             || self.setup_modal.is_some()
             || self.privacy_open
+            || self.block_exceptions_open
+            || self.audio_app_picker_open
             || self.subtitles_lab_modal.is_some();
         let size = (ctx.screen_rect().size() - Vec2::new(72., 64.)).min(Vec2::new(1000., 668.));
         let mut close = false;
@@ -3329,19 +3767,12 @@ impl ClipItApp {
             .frame(
                 egui::Frame::new()
                     .fill(theme::tone(
-                        theme::look(
-                            Color32::from_rgb(0x16, 0x13, 0x1A),
-                            Color32::from_rgb(24, 25, 30),
-                        ),
+                        Color32::from_rgb(0x16, 0x13, 0x1A),
                         Color32::from_rgb(255, 255, 255),
                     ))
                     .stroke(Stroke::new(1.0_f32, col_line2()))
-                    .shadow(if theme::fresh() {
-                        theme::float_shadow()
-                    } else {
-                        egui::Shadow::NONE
-                    })
-                    .corner_radius(theme::look(20, 16)),
+                    .shadow(theme::float_shadow())
+                    .corner_radius(20),
             )
             .show(ctx, |ui| {
                 ui.set_min_size(size);
@@ -3352,20 +3783,14 @@ impl ClipItApp {
                 ui.painter().rect_filled(
                     rail,
                     CornerRadius {
-                        nw: theme::look(19, 15),
-                        sw: theme::look(19, 15),
+                        nw: 19,
+                        sw: 19,
                         ne: 0,
                         se: 0,
                     },
                     theme::tone(
-                        theme::look(
-                            Color32::from_rgb(0x11, 0x0E, 0x14),
-                            Color32::from_rgb(17, 18, 22),
-                        ),
-                        theme::look(
-                            Color32::from_rgb(0xF8, 0xF1, 0xEB),
-                            Color32::from_rgb(242, 243, 245),
-                        ),
+                        Color32::from_rgb(0x11, 0x0E, 0x14),
+                        Color32::from_rgb(0xF8, 0xF1, 0xEB),
                     ),
                 );
                 ui.painter()
@@ -3383,117 +3808,249 @@ impl ClipItApp {
                     ui.label(theme::title(ui.ctx(), "Settings", 20., 20.));
                 });
                 nav.add_space(10.);
+                let search_id = nav.make_persistent_id("settings_search_input");
+                if !capturing
+                    && !self.block_exceptions_open
+                    && !self.audio_app_picker_open
+                    && nav.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::F))
+                {
+                    nav.memory_mut(|m| m.request_focus(search_id));
+                }
+                let prev_search = self.settings_search.clone();
+                let mut clear_clicked = false;
+                let has_query = !self.settings_search.trim().is_empty();
                 let field = nav.add(
                     egui::TextEdit::singleline(&mut self.settings_search)
-                        .hint_text(if theme::fresh() {
-                            RichText::new("Search settings").color(col_t3())
-                        } else {
-                            RichText::new("Search settings")
+                        .id(search_id)
+                        .hint_text(RichText::new("Search settings").color(col_t3()))
+                        .margin(egui::Margin {
+                            left: 10,
+                            right: if has_query { 28 } else { 10 },
+                            top: 8,
+                            bottom: 8,
                         })
-                        .margin(egui::Margin::symmetric(10, 8))
                         .desired_width(f32::INFINITY),
                 );
-                let enter = field.lost_focus() && nav.input(|i| i.key_pressed(egui::Key::Enter));
+                if has_query {
+                    let clear_rect = Rect::from_center_size(
+                        Pos2::new(field.rect.right() - 14., field.rect.center().y),
+                        Vec2::splat(20.),
+                    );
+                    let clear_hit = nav
+                        .interact(clear_rect, search_id.with("clear"), Sense::click())
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text("Clear search");
+                    let c = if clear_hit.hovered() { col_t1() } else { col_t3() };
+                    let r = 3.5;
+                    let ctr = clear_rect.center();
+                    nav.painter().line_segment(
+                        [Pos2::new(ctr.x - r, ctr.y - r), Pos2::new(ctr.x + r, ctr.y + r)],
+                        Stroke::new(1.5_f32, c),
+                    );
+                    nav.painter().line_segment(
+                        [Pos2::new(ctr.x + r, ctr.y - r), Pos2::new(ctr.x - r, ctr.y + r)],
+                        Stroke::new(1.5_f32, c),
+                    );
+                    if clear_hit.clicked() {
+                        clear_clicked = true;
+                    }
+                }
+                if clear_clicked {
+                    self.settings_search.clear();
+                    self.settings_search_sel = 0;
+                    ctx.memory_mut(|m| m.request_focus(search_id));
+                }
+                if self.settings_search != prev_search {
+                    self.settings_search_sel = 0;
+                }
+                let searching = !self.settings_search.trim().is_empty();
+                let search_matches = if searching {
+                    search_settings_items(&self.settings_search)
+                } else {
+                    Vec::new()
+                };
+                if searching && !search_matches.is_empty() {
+                    if self.settings_search_sel >= search_matches.len() {
+                        self.settings_search_sel = 0;
+                    }
+                    if nav.input(|i| i.key_pressed(egui::Key::ArrowDown)) {
+                        self.settings_search_sel =
+                            (self.settings_search_sel + 1) % search_matches.len();
+                    }
+                    if nav.input(|i| i.key_pressed(egui::Key::ArrowUp)) {
+                        self.settings_search_sel = if self.settings_search_sel == 0 {
+                            search_matches.len() - 1
+                        } else {
+                            self.settings_search_sel - 1
+                        };
+                    }
+                }
+                let enter = (field.lost_focus() || field.has_focus())
+                    && nav.input(|i| i.key_pressed(egui::Key::Enter));
                 nav.add_space(5.);
                 let mut next = None;
                 egui::ScrollArea::vertical()
                     .id_salt("categories")
                     .auto_shrink([false, false])
                     .show(&mut nav, |ui| {
-                        let mut group = "";
-                        for pref in PREFERENCES {
-                            if !self.settings_search.is_empty()
-                                && !pref.matches(&self.settings_search)
-                            {
-                                continue;
-                            }
-                            if group != pref.group {
-                                group = pref.group;
+                        if searching {
+                            if search_matches.is_empty() {
                                 ui.add_space(8.);
                                 ui.horizontal(|ui| {
                                     ui.add_space(7.);
                                     ui.label(
-                                        RichText::new(group.to_uppercase())
+                                        RichText::new("No matching settings")
+                                            .size(12.5)
+                                            .color(col_t3()),
+                                    );
+                                });
+                                ui.add_space(6.);
+                                if ghost_button(ui, None, "Clear search", 28., false).clicked() {
+                                    self.settings_search.clear();
+                                    self.settings_search_sel = 0;
+                                }
+                            } else {
+                                ui.add_space(4.);
+                                ui.horizontal(|ui| {
+                                    ui.add_space(7.);
+                                    ui.label(
+                                        RichText::new("MATCHES")
                                             .size(10.5)
                                             .strong()
                                             .color(col_t3()),
                                     );
                                 });
                                 ui.add_space(2.);
+                                for (idx, item) in search_matches.iter().enumerate() {
+                                    let selected = idx == self.settings_search_sel;
+                                    let (r, hit) = ui.allocate_exact_size(
+                                        Vec2::new(ui.available_width(), 44.),
+                                        Sense::click(),
+                                    );
+                                    let hit = hit.on_hover_cursor(egui::CursorIcon::PointingHand);
+                                    if hit.hovered() {
+                                        self.settings_search_sel = idx;
+                                    }
+                                    if selected || hit.hovered() || hit.has_focus() {
+                                        ui.painter().rect_filled(
+                                            r,
+                                            10,
+                                            if selected { col_acc_dim() } else { col_hover() },
+                                        );
+                                    }
+                                    let title_col = if selected {
+                                        col_acc2()
+                                    } else if hit.hovered() {
+                                        col_t1()
+                                    } else {
+                                        col_t2()
+                                    };
+                                    paint_icon(
+                                        ui.painter(),
+                                        Rect::from_center_size(
+                                            Pos2::new(r.left() + 18., r.center().y),
+                                            Vec2::splat(16.),
+                                        ),
+                                        item.icon,
+                                        title_col,
+                                    );
+                                    let text_left = r.left() + 34.;
+                                    let text_w = (r.right() - text_left - 8.).max(40.);
+                                    let title_font = theme::sidebar_font(ui.ctx(), 12.5);
+                                    let title_galley = ui.fonts(|f| {
+                                        let mut job = egui::text::LayoutJob::simple_singleline(
+                                            item.title.to_string(),
+                                            title_font,
+                                            title_col,
+                                        );
+                                        job.wrap.max_width = text_w;
+                                        job.wrap.max_rows = 1;
+                                        job.wrap.break_anywhere = true;
+                                        f.layout_job(job)
+                                    });
+                                    ui.painter().galley(
+                                        Pos2::new(text_left, r.top() + 6.),
+                                        title_galley,
+                                        title_col,
+                                    );
+                                    ui.painter().text(
+                                        Pos2::new(text_left, r.bottom() - 12.),
+                                        Align2::LEFT_CENTER,
+                                        item.page_title,
+                                        FontId::proportional(11.),
+                                        col_t3(),
+                                    );
+                                    if hit.clicked() || (enter && selected && next.is_none()) {
+                                        next = Some(item.page);
+                                    }
+                                }
                             }
-                            let active = self.page == pref.page;
-                            let active_fill = theme::look(
-                                col_acc_dim(),
-                                theme::tone(
-                                    Color32::from_rgb(60, 43, 35),
-                                    Color32::from_rgb(251, 227, 214),
-                                ),
-                            );
-                            let h = if size.y < 600. { 30. } else { 36. };
-                            let (r, hit) = ui.allocate_exact_size(
-                                Vec2::new(ui.available_width(), h),
-                                Sense::click(),
-                            );
-                            let hit = hit.on_hover_cursor(egui::CursorIcon::PointingHand);
-                            if active || hit.hovered() || hit.has_focus() {
-                                ui.painter().rect_filled(
-                                    r,
-                                    theme::look(10, 7),
-                                    if active { active_fill } else { col_hover() },
+                        } else {
+                            let mut group = "";
+                            for pref in PREFERENCES {
+                                if group != pref.group {
+                                    group = pref.group;
+                                    ui.add_space(8.);
+                                    ui.horizontal(|ui| {
+                                        ui.add_space(7.);
+                                        ui.label(
+                                            RichText::new(group.to_uppercase())
+                                                .size(10.5)
+                                                .strong()
+                                                .color(col_t3()),
+                                        );
+                                    });
+                                    ui.add_space(2.);
+                                }
+                                let active = self.page == pref.page;
+                                let h = if size.y < 600. { 30. } else { 36. };
+                                let (r, hit) = ui.allocate_exact_size(
+                                    Vec2::new(ui.available_width(), h),
+                                    Sense::click(),
                                 );
-                            }
-                            let color = if active {
-                                col_acc2()
-                            } else if hit.hovered() {
-                                col_t1()
-                            } else {
-                                theme::look(
-                                    col_t2(),
-                                    theme::tone(
-                                        Color32::from_rgb(194, 194, 203),
-                                        Color32::from_rgb(57, 62, 73),
-                                    ),
-                                )
-                            };
-                            paint_icon(
-                                ui.painter(),
-                                Rect::from_center_size(
-                                    r.left_center() + Vec2::new(19., 0.),
-                                    Vec2::splat(17.),
-                                ),
-                                pref.icon,
-                                color,
-                            );
-                            ui.painter().text(
-                                r.left_center() + Vec2::new(37., 0.),
-                                Align2::LEFT_CENTER,
-                                pref.title,
-                                if theme::fresh() {
-                                    theme::sidebar_font(ui.ctx(), 13.5)
+                                let hit = hit.on_hover_cursor(egui::CursorIcon::PointingHand);
+                                if active || hit.hovered() || hit.has_focus() {
+                                    ui.painter().rect_filled(
+                                        r,
+                                        10,
+                                        if active { col_acc_dim() } else { col_hover() },
+                                    );
+                                }
+                                let color = if active {
+                                    col_acc2()
+                                } else if hit.hovered() {
+                                    col_t1()
                                 } else {
-                                    FontId::proportional(14.)
-                                },
-                                color,
-                            );
-                            hit.widget_info(|| {
-                                egui::WidgetInfo::selected(
-                                    egui::WidgetType::SelectableLabel,
-                                    true,
-                                    active,
+                                    col_t2()
+                                };
+                                paint_icon(
+                                    ui.painter(),
+                                    Rect::from_center_size(
+                                        r.left_center() + Vec2::new(19., 0.),
+                                        Vec2::splat(17.),
+                                    ),
+                                    pref.icon,
+                                    color,
+                                );
+                                ui.painter().text(
+                                    r.left_center() + Vec2::new(37., 0.),
+                                    Align2::LEFT_CENTER,
                                     pref.title,
-                                )
-                            });
-                            if hit.clicked() || (enter && next.is_none()) {
-                                next = Some(pref.page);
+                                    theme::sidebar_font(ui.ctx(), 13.5),
+                                    color,
+                                );
+                                hit.widget_info(|| {
+                                    egui::WidgetInfo::selected(
+                                        egui::WidgetType::SelectableLabel,
+                                        true,
+                                        active,
+                                        pref.title,
+                                    )
+                                });
+                                if hit.clicked() {
+                                    next = Some(pref.page);
+                                }
                             }
-                        }
-                        if group.is_empty() {
-                            ui.label("No matching settings");
-                        }
-                        if !self.settings_search.is_empty()
-                            && ghost_button(ui, None, "Clear search", 28., false).clicked()
-                        {
-                            self.settings_search.clear();
                         }
                     });
                 if let Some(page) = next {
@@ -3501,6 +4058,7 @@ impl ClipItApp {
                     self.cancel_shortcut_capture();
                     self.status_banner = None;
                     self.settings_search.clear();
+                    self.settings_search_sel = 0;
                     self.show_running_apps = false;
                     self.page = page;
                 }
@@ -3510,56 +4068,37 @@ impl ClipItApp {
                 );
                 let top = bounds.top();
                 let inset = if size.x < 900. { 22. } else { 32. };
-                let head = bounds.with_min_x(split).with_max_y(
-                    top + if size.y < 600. || !theme::fresh() {
-                        68.
-                    } else {
-                        88.
-                    },
+                let head = bounds
+                    .with_min_x(split)
+                    .with_max_y(top + if size.y < 600. { 68. } else { 88. });
+                onboarding::header_glow(ui.painter(), head.shrink(1.));
+                let badge = Rect::from_center_size(
+                    head.left_center() + Vec2::new(inset + 21., 0.),
+                    Vec2::splat(42.),
                 );
-                if theme::fresh() {
-                    onboarding::header_glow(ui.painter(), head.shrink(1.));
-                    let badge = Rect::from_center_size(
-                        head.left_center() + Vec2::new(inset + 21., 0.),
-                        Vec2::splat(42.),
-                    );
-                    ui.painter().rect(
-                        badge,
-                        13,
-                        col_acc_dim(),
-                        Stroke::new(1.0_f32, col_acc_line()),
-                        StrokeKind::Inside,
-                    );
-                    paint_icon(ui.painter(), badge.shrink(11.), icon, col_acc2());
-                    let words = head.left_center() + Vec2::new(inset + 56., 0.);
-                    ui.painter().text(
-                        words - Vec2::new(0., 10.),
-                        Align2::LEFT_CENTER,
-                        title,
-                        theme::heading_font(ui.ctx(), 21.),
-                        col_t1(),
-                    );
-                    ui.painter().text(
-                        words + Vec2::new(0., 13.),
-                        Align2::LEFT_CENTER,
-                        note,
-                        FontId::proportional(13.),
-                        col_t2(),
-                    );
-                } else {
-                    ui.painter().text(
-                        head.left_center() + Vec2::new(inset, 0.),
-                        Align2::LEFT_CENTER,
-                        title,
-                        FontId::proportional(22.),
-                        col_t1(),
-                    );
-                    ui.painter().hline(
-                        head.x_range(),
-                        head.bottom(),
-                        Stroke::new(1.0_f32, col_line()),
-                    );
-                }
+                ui.painter().rect(
+                    badge,
+                    13,
+                    col_acc_dim(),
+                    Stroke::new(1.0_f32, col_acc_line()),
+                    StrokeKind::Inside,
+                );
+                paint_icon(ui.painter(), badge.shrink(11.), icon, col_acc2());
+                let words = head.left_center() + Vec2::new(inset + 56., 0.);
+                ui.painter().text(
+                    words - Vec2::new(0., 10.),
+                    Align2::LEFT_CENTER,
+                    title,
+                    theme::heading_font(ui.ctx(), 21.),
+                    col_t1(),
+                );
+                ui.painter().text(
+                    words + Vec2::new(0., 13.),
+                    Align2::LEFT_CENTER,
+                    note,
+                    FontId::proportional(13.),
+                    col_t2(),
+                );
                 let center = head.right_center() - Vec2::new(34., 0.);
                 let x = Rect::from_center_size(center, Vec2::splat(34.));
                 let hit = ui
@@ -3584,7 +4123,7 @@ impl ClipItApp {
                 let content = bounds
                     .with_min_x(split)
                     .with_min_y(head.bottom())
-                    .shrink2(Vec2::new(inset, theme::look(0., 14.)));
+                    .shrink2(Vec2::new(inset, 0.));
                 let mut pane =
                     ui.new_child(egui::UiBuilder::new().max_rect(content).layout(layout));
                 pane.set_clip_rect(content);
@@ -3597,7 +4136,7 @@ impl ClipItApp {
                             ui.label(RichText::new(message).color(col_acc2()));
                         }
                         body(self, ui);
-                        ui.add_space(theme::look(24., 14.));
+                        ui.add_space(24.);
                     });
             });
         if !nested && (close || !modal.any_popup_open) {
@@ -3939,6 +4478,8 @@ impl ClipItApp {
             || self.suspended_editor.is_some()
             || self.phrase_editor.is_some()
             || self.privacy_open
+            || self.block_exceptions_open
+            || self.audio_app_picker_open
             || self.subtitles_lab_modal.is_some()
             || self.asking_about_clips()
             || self.ctrl.lock().confirm_recording_change()
@@ -3989,6 +4530,28 @@ impl ClipItApp {
         ctx.request_repaint();
     }
 
+    pub(super) fn slider_setting<T: egui::emath::Numeric>(
+        ui: &mut egui::Ui,
+        title: &str,
+        subtitle: Option<&str>,
+        separator_below: bool,
+        mut value: T,
+        range: std::ops::RangeInclusive<T>,
+        step: Option<f64>,
+        label: &str,
+    ) -> Option<T> {
+        let mut changed = false;
+        setting_row(ui, title, subtitle, false, separator_below, |ui| {
+            ui.label(RichText::new(label).size(12.0).color(col_t1()));
+            let mut slider = egui::Slider::new(&mut value, range).show_value(false);
+            if let Some(s) = step {
+                slider = slider.step_by(s);
+            }
+            changed = ui.add(slider).changed();
+        });
+        changed.then_some(value)
+    }
+
     fn view_header(
         &self,
         ui: &mut egui::Ui,
@@ -4001,19 +4564,31 @@ impl ClipItApp {
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
                 ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = theme::look(0.0, 1.0);
+                    ui.spacing_mut().item_spacing.y = 0.0;
                     ui.label(theme::title(ui.ctx(), title, 29., 24.));
-                    ui.label(
-                        RichText::new(subtitle)
-                            .size(12.5)
-                            .color(theme::look(col_t2(), col_t3())),
-                    );
+                    ui.label(RichText::new(subtitle).size(12.5).color(col_t2()));
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), right);
             },
         );
         ui.add_space(16.0);
     }
+}
+
+fn toggle_setting(
+    ctrl: &Arc<Mutex<Controller>>,
+    ui: &mut egui::Ui,
+    title: &str,
+    subtitle: Option<&str>,
+    separator_below: bool,
+    mut value: bool,
+    apply: impl FnOnce(&mut Settings, bool),
+) {
+    setting_row(ui, title, subtitle, false, separator_below, |ui| {
+        if toggle_switch(ui, &mut value).changed() {
+            ctrl.lock().mutate_settings(|s| apply(s, value));
+        }
+    });
 }
 
 /// Headings start with `#`. Every other line is a bullet.

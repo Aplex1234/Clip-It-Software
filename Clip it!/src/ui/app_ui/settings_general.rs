@@ -19,9 +19,7 @@ impl ClipItApp {
             }
         });
 
-        if theme::fresh() {
-            ui.add_space(8.);
-        }
+        ui.add_space(8.);
         if test_notify {
             if !self.bridge.try_test_notification() {
                 self.flash("Finish the current clip or dismiss its notification before testing.");
@@ -70,7 +68,7 @@ impl ClipItApp {
                         setting_row(
                             ui,
                             "Popup position",
-                            Some(&if theme::fresh() { sentence(&settings.position) } else { settings.position.clone() }),
+                            Some(&sentence(&settings.position)),
                             false,
                             true,
                             |ui| {
@@ -179,36 +177,26 @@ impl ClipItApp {
                         }
                     });
 
-                    let mut secs = settings.popup_seconds;
-                    setting_row(ui, "Popup duration", None, false, true, |ui| {
-                        ui.label(RichText::new(format!("{} s", secs)).size(12.0).color(col_t1()));
-                        if ui
-                            .add(egui::Slider::new(&mut secs, 3..=30).show_value(false))
-                            .changed()
-                        {
-                            self.ctrl.lock().mutate_settings(|s| s.popup_seconds = secs);
-                        }
-                    });
+                    let secs = settings.popup_seconds;
+                    if let Some(v) = Self::slider_setting(ui, "Popup duration", None, true, secs, 3..=30, None, &format!("{secs} s")) {
+                        self.ctrl.lock().mutate_settings(|s| s.popup_seconds = v);
+                    }
 
-                    let mut quiet = settings.quiet_in_games;
                     let note = if settings.sound_cue {
                         "Clips and screenshots only play the sound while you're in a game. Problems still show."
                     } else {
                         "No popup for clips and screenshots while you're in a game. Turn on Sound cue below to hear them."
                     };
-                    setting_row(ui, "Hide popups in games", Some(note), false, true, |ui| {
-                        if toggle_switch(ui, &mut quiet).changed() {
-                            self.ctrl.lock().mutate_settings(|s| s.quiet_in_games = quiet);
-                        }
-                    });
-
-                    let mut blocked = settings.block_notice;
-                    let note = "Names the app, like Netflix. Repeats at most once every 10 minutes.";
-                    setting_row(ui, "Tell me when something blocks recording", Some(note), false, !theme::fresh(), |ui| {
-                        if toggle_switch(ui, &mut blocked).changed() {
-                            self.ctrl.lock().mutate_settings(|s| s.block_notice = blocked);
-                        }
-                    });
+                    toggle_setting(&self.ctrl, ui, "Hide popups in games", Some(note), true, settings.quiet_in_games, |s, v| s.quiet_in_games = v);
+                    toggle_setting(
+                        &self.ctrl,
+                        ui,
+                        "Tell me when something blocks recording",
+                        Some("Names the app, like Netflix. Repeats at most once every 10 minutes."),
+                        false,
+                        settings.block_notice,
+                        |s, v| s.block_notice = v,
+                    );
                 },
             );
 
@@ -284,16 +272,10 @@ impl ClipItApp {
                                 ui.label(RichText::new(message).color(col_warn()).size(12.0));
                             });
                         }
-                        let mut vol = settings.sound_volume;
-                        setting_row(ui, "Volume", None, false, true, |ui| {
-                            ui.label(RichText::new(format!("{}%", vol)).size(12.0).color(col_t1()));
-                            if ui
-                                .add(egui::Slider::new(&mut vol, 0..=100).show_value(false))
-                                .changed()
-                            {
-                                self.ctrl.lock().mutate_settings(|s| s.sound_volume = vol);
-                            }
-                        });
+                        let vol = settings.sound_volume;
+                        if let Some(v) = Self::slider_setting(ui, "Volume", None, true, vol, 0..=100, None, &format!("{vol}%")) {
+                            self.ctrl.lock().mutate_settings(|s| s.sound_volume = v);
+                        }
 
                         let dev_lbl = if settings.sound_device.is_empty() {
                             "Windows default".to_string()
@@ -336,22 +318,16 @@ impl ClipItApp {
                             });
                         });
 
-                        let mut excl = settings.exclude_sound_from_clips;
-                        setting_row(
+                        toggle_setting(
+                            &self.ctrl,
                             ui,
                             "Keep out of recorded clips",
                             Some("Hides the sound cue from clips while you still hear it (records all PC audio when on)."),
                             false,
-                            false,
-                            |ui| {
-                                if toggle_switch(ui, &mut excl).changed() {
-                                    self.ctrl
-                                        .lock()
-                                        .mutate_settings(|s| s.exclude_sound_from_clips = excl);
-                                }
-                            },
+                            settings.exclude_sound_from_clips,
+                            |s, v| s.exclude_sound_from_clips = v,
                         );
-                        if settings.exclude_sound_from_clips {
+                        if settings.exclude_sound_from_clips && !settings.uses_app_audio_capture() {
                             use crate::core::wasapi::LoopbackExclusionState;
                             let outs = settings.outputs.as_deref().unwrap_or(&[]);
                             let warning_msg = if outs.len() > 1 {
@@ -405,7 +381,7 @@ impl ClipItApp {
 
     pub(super) fn appearance_picker(&self, ui: &mut egui::Ui, settings: &Settings) {
         let mut light = settings.light_mode;
-        setting_row(ui, "Appearance", None, false, theme::fresh(), |ui| {
+        setting_row(ui, "Appearance", None, false, true, |ui| {
             if two_way(
                 ui,
                 "appearance",
@@ -432,18 +408,14 @@ impl ClipItApp {
         let mut confirm = settings.confirm_delete;
         theme::group(ui, |ui| {
             self.appearance_picker(ui, settings);
-            let mut colors = settings.tray_status_colors;
-            setting_row(
+            toggle_setting(
+                &self.ctrl,
                 ui,
                 "Color-coded system tray icon",
                 Some("Green when ready, red while recording, yellow for warnings. Hover to see recording time."),
-                false,
                 true,
-                |ui| {
-                    if toggle_switch(ui, &mut colors).changed() {
-                        self.ctrl.lock().mutate_settings(|s| s.tray_status_colors = colors);
-                    }
-                },
+                settings.tray_status_colors,
+                |s, v| s.tray_status_colors = v,
             );
             setting_row(
                 ui,
@@ -458,9 +430,7 @@ impl ClipItApp {
                 },
             );
         });
-        if theme::fresh() {
-            ui.add_space(8.);
-        }
+        ui.add_space(8.);
 
         let now = Instant::now();
         let checking = manual_check_visible(update_state, self.manual_update_started_at, now);
@@ -495,38 +465,113 @@ impl ClipItApp {
                             }
                         },
                     );
-                    let mut min = settings.start_minimized;
-                    setting_row(
+                    toggle_setting(
+                        &self.ctrl,
                         ui,
                         "Start in system tray when opened manually",
                         Some("Hide the main window when you launch Clip it! yourself."),
-                        false,
                         true,
-                        |ui| {
-                            if toggle_switch(ui, &mut min).changed() {
-                                self.ctrl
-                                    .lock()
-                                    .mutate_settings(|s| s.start_minimized = min);
-                            }
-                        },
+                        settings.start_minimized,
+                        |s, v| s.start_minimized = v,
                     );
-                    let mut lazy = settings.lazy_tray_ui;
-                    setting_row(
+                    toggle_setting(
+                        &self.ctrl,
                         ui,
                         "Light tray startup",
                         Some("Uses less memory when Clip it! starts in the tray. The window takes a moment to open the first time. Applies the next time it starts."),
                         false,
-                        false,
-                        |ui| {
-                            if toggle_switch(ui, &mut lazy).changed() {
-                                self.ctrl
-                                    .lock()
-                                    .mutate_settings(|s| s.lazy_tray_ui = lazy);
-                            }
-                        },
+                        settings.lazy_tray_ui,
+                        |s, v| s.lazy_tray_ui = v,
                     );
                 },
             );
+
+            {
+                use crate::core::subtitles::{self, SubtitleEngine};
+                let downloaded: Vec<(SubtitleEngine, &str, u64)> = [
+                    (SubtitleEngine::Parakeet, "Regular (Parakeet)"),
+                    (SubtitleEngine::TinyAsr, "Lite (TinyASR)"),
+                    (SubtitleEngine::CohereNano, "Cohere 2 Nano (Labs)"),
+                ]
+                .into_iter()
+                .filter(|(e, _)| subtitles::engine_can_delete(*e))
+                .map(|(e, name)| (e, name, subtitles::engine_disk_size_mb(e)))
+                .collect();
+
+                panel_card(
+                    ui,
+                    "Subtitles",
+                    Some("Offline word-by-word captions in the clip editor"),
+                    |_| {},
+                    |ui| {
+                        let mut model_choice: Option<bool> = if settings.subtitles_cohere_model {
+                            None
+                        } else {
+                            Some(settings.subtitles_lite_model)
+                        };
+                        let desc = if settings.subtitles_cohere_model {
+                            "Cohere 2 Nano is currently selected (Labs). Pick Regular or Lite here to switch your default."
+                        } else if settings.subtitles_lite_model {
+                            "Lite (TinyASR, ~207 MB): faster and smaller, 11 languages. You can also switch right inside the clip editor."
+                        } else {
+                            "Regular (Parakeet, ~488 MB): best accuracy, 25 languages. You can also switch right inside the clip editor."
+                        };
+                        setting_row(
+                            ui,
+                            "Default subtitle model",
+                            Some(desc),
+                            false,
+                            !downloaded.is_empty(),
+                            |ui| {
+                                if theme::switcher(
+                                    ui,
+                                    CHOICE_WIDTH,
+                                    &mut model_choice,
+                                    &[(Some(false), "Regular"), (Some(true), "Lite")],
+                                ) {
+                                    if let Some(lite) = model_choice {
+                                        self.ctrl.lock().mutate_settings(|s| {
+                                            s.subtitles_lite_model = lite;
+                                            s.subtitles_cohere_model = false;
+                                        });
+                                    }
+                                }
+                            },
+                        );
+                        for (idx, (engine, name, size_mb)) in downloaded.iter().enumerate() {
+                            let size_note = if *size_mb > 0 {
+                                format!("Downloaded (~{size_mb} MB on disk)")
+                            } else {
+                                "Downloaded on disk".to_string()
+                            };
+                            setting_row(
+                                ui,
+                                name,
+                                Some(&size_note),
+                                false,
+                                idx + 1 < downloaded.len(),
+                                |ui| {
+                                    if ghost_button(
+                                        ui,
+                                        Some(Icon::Trash),
+                                        "Delete",
+                                        26.,
+                                        false,
+                                    )
+                                    .clicked()
+                                    {
+                                        self.subtitles_lab_modal =
+                                            Some(SubtitlesLabModal::ConfirmDelete {
+                                                engine: *engine,
+                                                size_mb: *size_mb,
+                                            });
+                                    }
+                                },
+                            );
+                        }
+                    },
+                );
+            }
 
             let ver_sub = if version::is_portable() {
                 format!("{} v{} · Portable", version::APP_NAME, version::VERSION)
@@ -540,34 +585,20 @@ impl ClipItApp {
                 |_| {},
                 |ui| {
                     if Updater::supported() {
-                        let mut chk = settings.check_updates;
-                        setting_row(
-                            ui,
-                            "Check for updates automatically",
-                            None,
-                            false,
-                            true,
-                            |ui| {
-                                if toggle_switch(ui, &mut chk).changed() {
-                                    self.ctrl.lock().mutate_settings(|s| s.check_updates = chk);
-                                }
-                            },
-                        );
+                        let chk = settings.check_updates;
+                        toggle_setting(&self.ctrl, ui, "Check for updates automatically", None, true, chk, |s, v| s.check_updates = v);
 
-                        let mut auto = settings.auto_install_updates;
+                        let auto = settings.auto_install_updates;
                         if !version::is_portable() {
                             ui.add_enabled_ui(chk, |ui| {
-                                setting_row(
+                                toggle_setting(
+                                    &self.ctrl,
                                     ui,
                                     "Automatically install updates on startup",
                                     Some("Install downloaded updates before recording starts."),
-                                    false,
                                     true,
-                                    |ui| {
-                                        if toggle_switch(ui, &mut auto).changed() {
-                                            self.ctrl.lock().mutate_settings(|s| s.auto_install_updates = auto);
-                                        }
-                                    },
+                                    auto,
+                                    |s, v| s.auto_install_updates = v,
                                 );
                             });
                         }

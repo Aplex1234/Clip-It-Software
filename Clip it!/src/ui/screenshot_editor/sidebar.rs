@@ -75,7 +75,7 @@ impl Viewer {
             self.history.grouping = false;
         }
         ui.spacing_mut().item_spacing.y = 0.;
-        ui.add_space(look(14., 8.));
+        ui.add_space(14.);
         self.tabs(ui);
         ui.add_space(16.);
         if self.crop.is_some() {
@@ -134,21 +134,10 @@ impl Viewer {
     }
 
     fn tabs(&mut self, ui: &mut egui::Ui) {
-        let (rect, _) = ui.allocate_exact_size(
-            Vec2::new(ui.available_width(), look(58., 50.)),
-            Sense::hover(),
-        );
-        let rect = if fresh() {
-            ui.painter().rect_filled(rect, 12, col_bg());
-            rect.shrink(4.)
-        } else {
-            ui.painter().hline(
-                rect.x_range(),
-                rect.bottom(),
-                Stroke::new(1_f32, col_line()),
-            );
-            rect
-        };
+        let (rect, _) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), 58.), Sense::hover());
+        ui.painter().rect_filled(rect, 12, col_bg());
+        let rect = rect.shrink(4.);
         let width = rect.width() / 4.;
         for (i, (tool, name, icon)) in [
             (Some(Tool::Pen), "Pen", Icon::Pen),
@@ -179,7 +168,7 @@ impl Viewer {
                     name,
                 )
             });
-            if active && fresh() {
+            if active {
                 ui.painter().rect_filled(tab, 9, col_acc_dim());
             }
             let color = if active {
@@ -199,17 +188,9 @@ impl Viewer {
                 tab.center() + Vec2::new(0., 11.),
                 egui::Align2::CENTER_CENTER,
                 name,
-                if fresh() {
-                    sidebar_font(ui.ctx(), 12.)
-                } else {
-                    egui::FontId::proportional(12.5)
-                },
+                sidebar_font(ui.ctx(), 12.),
                 color,
             );
-            if active && !fresh() {
-                ui.painter()
-                    .hline(tab.x_range(), tab.bottom(), Stroke::new(2_f32, col_acc()));
-            }
             if resp.clicked() {
                 if let Some(tool) = tool {
                     self.set_tool(tool, ui.ctx());

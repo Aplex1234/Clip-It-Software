@@ -10,15 +10,12 @@ pub(super) fn sidebar(
     egui::SidePanel::left("sidebar")
         .resizable(false)
         .exact_width(232.0)
-        // See-through in the new look, so the glow carries on behind it.
+        // See-through sidebar so the ambient glow carries on behind it.
         .frame(
             egui::Frame::new()
-                .fill(theme::look(
-                    theme::tone(
-                        Color32::from_black_alpha(92),
-                        Color32::from_white_alpha(130),
-                    ),
-                    col_side(),
+                .fill(theme::tone(
+                    Color32::from_black_alpha(92),
+                    Color32::from_white_alpha(130),
                 ))
                 .inner_margin(egui::Margin {
                     left: 14,
@@ -39,23 +36,12 @@ pub(super) fn sidebar(
             let (brand, _) =
                 ui.allocate_exact_size(Vec2::new(ui.available_width(), 44.0), Sense::hover());
             let mark = brand.left_center() + Vec2::new(NAV_ICON_X, 0.0);
-            if theme::fresh() {
-                onboarding::logo(ui.painter(), mark - Vec2::new(0.0, 1.0), 42.0);
-            } else {
-                theme::paint_brand_logo(
-                    ui.painter(),
-                    Rect::from_center_size(mark, Vec2::splat(44.0)),
-                );
-            }
+            onboarding::logo(ui.painter(), mark - Vec2::new(0.0, 1.0), 42.0);
             let title_rect = ui.painter().text(
                 brand.left_center() + Vec2::new(NAV_TEXT_X + 5.0, -1.0),
                 Align2::LEFT_CENTER,
                 version::BRAND_NAME,
-                if theme::fresh() {
-                    theme::heading_font(ctx, 22.0)
-                } else {
-                    theme::sidebar_font(ctx, 23.0)
-                },
+                theme::heading_font(ctx, 22.0),
                 col_t1(),
             );
             if version::DEV_BUILD || version::PREVIEW {
@@ -149,36 +135,19 @@ pub(super) fn nav_item(
     });
     let painter = ui.painter();
     let color = if active {
-        if theme::fresh() {
-            painter.rect(
-                rect,
-                CornerRadius::same(12),
-                col_acc_dim(),
-                Stroke::new(1.0_f32, col_acc_line()),
-                StrokeKind::Inside,
-            );
-        } else {
-            painter.rect_filled(
-                rect,
-                CornerRadius::same(10),
-                theme::tone(
-                    Color32::from_rgb(55, 41, 34),
-                    Color32::from_rgb(251, 227, 214),
-                ),
-            );
-        }
+        painter.rect(
+            rect,
+            CornerRadius::same(12),
+            col_acc_dim(),
+            Stroke::new(1.0_f32, col_acc_line()),
+            StrokeKind::Inside,
+        );
         col_acc2()
     } else if response.hovered() || response.has_focus() {
-        painter.rect_filled(rect, CornerRadius::same(theme::look(12, 10)), col_hover());
+        painter.rect_filled(rect, CornerRadius::same(12), col_hover());
         col_t1()
     } else {
-        theme::look(
-            col_t2(),
-            theme::tone(
-                Color32::from_rgb(183, 185, 195),
-                Color32::from_rgb(68, 73, 83),
-            ),
-        )
+        col_t2()
     };
     if response.has_focus() {
         painter.rect_stroke(
@@ -201,13 +170,7 @@ pub(super) fn nav_item(
         rect.left_center() + Vec2::new(NAV_TEXT_X, -1.0),
         Align2::LEFT_CENTER,
         label,
-        if theme::fresh() {
-            theme::sidebar_font(ui.ctx(), 14.5)
-        } else if active {
-            theme::sidebar_font(ui.ctx(), 15.0)
-        } else {
-            FontId::proportional(15.0)
-        },
+        theme::sidebar_font(ui.ctx(), 14.5),
         color,
     );
     if let Some(count) = badge {
@@ -406,12 +369,42 @@ pub(super) fn build_sources_summary(
     if settings.listen_mic {
         parts.push("Mic".to_string());
     }
-    let outs = settings.outputs.as_deref().unwrap_or(&[]);
-    if let Some(first) = outs.first() {
-        parts.push(crate::core::recorder::short_name(first));
-    }
-    if outs.len() > 1 {
-        parts.push(format!("+{}", outs.len() - 1));
+    if settings.uses_app_audio_capture() {
+        let extra_count = settings
+            .audio_apps
+            .iter()
+            .filter(|a| {
+                !settings.capture_active_game_audio
+                    || !settings
+                        .active_game_target
+                        .as_ref()
+                        .is_some_and(|t| t.exe.eq_ignore_ascii_case(&a.exe))
+            })
+            .count();
+        match (settings.capture_active_game_audio, extra_count) {
+            (true, 0) => {
+                if let Some(ref target) = settings.active_game_target {
+                    parts.push(target.name.clone());
+                } else {
+                    parts.push("Active game".to_string());
+                }
+            }
+            (true, 1) => parts.push("Game & 1 app".to_string()),
+            (true, n) => parts.push(format!("Game & {n} apps")),
+            (false, 0) => {}
+            (false, 1) => parts.push("1 app".to_string()),
+            (false, n) => parts.push(format!("{n} apps")),
+        }
+    } else {
+        let outs = settings.outputs.as_deref().unwrap_or(&[]);
+        if let Some(first) = outs.first() {
+            let name = crate::core::recorder::short_name(first);
+            if outs.len() > 1 {
+                parts.push(format!("{name} (+{})", outs.len() - 1));
+            } else {
+                parts.push(name);
+            }
+        }
     }
     if parts.is_empty() && !telemetry.is_empty() {
         let mics = telemetry
@@ -445,11 +438,7 @@ pub(super) fn paint_drop_hint(ctx: &egui::Context) {
         screen.center(),
         Align2::CENTER_CENTER,
         "Drop to open",
-        if theme::fresh() {
-            theme::heading_font(ctx, 30.)
-        } else {
-            FontId::proportional(24.)
-        },
+        theme::heading_font(ctx, 30.),
         col_t1(),
     );
 }

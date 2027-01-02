@@ -76,6 +76,27 @@ pub struct GameEntry {
     pub name: String,
 }
 
+fn default_audio_volume() -> u32 {
+    100
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AudioAppEntry {
+    pub exe: String,
+    pub name: String,
+    /// Per-app volume percentage in saved clips (0..=200, default 100).
+    #[serde(default = "default_audio_volume")]
+    pub volume: u32,
+}
+
+/// Runtime-only identity of the currently detected active game for per-app audio capture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActiveGameAudio {
+    pub exe: String,
+    pub name: String,
+    pub pid: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PadButton {
     pub id: String,
@@ -241,6 +262,21 @@ pub struct Settings {
     pub listen_mic: bool,
     pub mic_device: String,
     pub outputs: Option<Vec<String>>,
+    /// Microphone volume percentage in saved clips (0..=300, default 100).
+    pub mic_clip_volume: u32,
+    /// PC / game audio volume percentage in saved clips (0..=200, default 100).
+    pub pc_clip_volume: u32,
+    /// `"all"` records selected PC outputs; `"apps"` captures selected apps via WASAPI process loopback.
+    pub audio_capture_mode: String,
+    /// When `audio_capture_mode == "apps"`, automatically capture the currently active game's audio.
+    pub capture_active_game_audio: bool,
+    /// Relative volume percentage for the auto-captured active game in `"apps"` mode (0..=200, default 100).
+    pub active_game_audio_volume: u32,
+    /// Apps captured in `"apps"` mode (each with its own relative volume).
+    pub audio_apps: Vec<AudioAppEntry>,
+    /// Runtime-only active game process identity (never persisted).
+    #[serde(skip)]
+    pub active_game_target: Option<ActiveGameAudio>,
 
     // clipping
     pub clip_mode: String,
@@ -271,12 +307,17 @@ pub struct Settings {
     pub voice_lite_mode: bool,
     /// Starting in the tray waits to create the window until it is first opened.
     pub lazy_tray_ui: bool,
-    /// Labs: use the new look. Read once at startup.
-    pub new_look: bool,
-    /// Labs: enable offline subtitles in the clip editor (off by default).
+    /// One-time v2.42 migration flag so upgrading enables `lazy_tray_ui` once
+    /// while still respecting users who turn it off afterwards.
+    pub lazy_tray_ui_v242_migrated: bool,
+    /// Legacy flag kept for config compatibility; subtitles are always available in the editor.
     pub subtitles_lab: bool,
-    /// Offer the new look once on Home to people updating from an older version.
-    pub look_card: bool,
+    /// Use the lightweight ~207 MB TinyASR subtitle model instead of Regular (Parakeet, 488 MB).
+    pub subtitles_lite_model: bool,
+    /// Labs: enable Cohere Transcribe 2.0 Nano as a subtitle model option in the editor.
+    pub subtitles_cohere_lab: bool,
+    /// Active selection: use Cohere Transcribe 2.0 Nano (int8, ~494 MB) for subtitle generation.
+    pub subtitles_cohere_model: bool,
     pub exclude_mic_from_clips: bool,
     pub voice_cancel: bool,
     /// Legacy profiles inherit their clip phrase state once at load time.
@@ -310,6 +351,7 @@ pub struct Settings {
     pub games: Vec<GameEntry>,
     pub auto_add_games: bool,
     pub ignored_games: Vec<GameEntry>,
+    pub ignored_block_apps: Vec<GameEntry>,
 
     // detection
     #[serde(flatten)]
@@ -351,6 +393,13 @@ impl Default for Settings {
             listen_mic: true,
             mic_device: String::new(),
             outputs: None,
+            mic_clip_volume: 100,
+            pc_clip_volume: 100,
+            audio_capture_mode: "all".to_string(),
+            capture_active_game_audio: true,
+            active_game_audio_volume: 100,
+            audio_apps: Vec::new(),
+            active_game_target: None,
             clip_mode: "video".to_string(),
             audio_clip_length: 30,
             audio_clip_forward: 0,
@@ -374,10 +423,12 @@ impl Default for Settings {
             tray_status_colors: true,
             voice_always_awake: false,
             voice_lite_mode: false,
-            lazy_tray_ui: false,
-            new_look: true,
-            subtitles_lab: false,
-            look_card: false,
+            lazy_tray_ui: true,
+            lazy_tray_ui_v242_migrated: true,
+            subtitles_lab: true,
+            subtitles_lite_model: false,
+            subtitles_cohere_lab: false,
+            subtitles_cohere_model: false,
             exclude_mic_from_clips: false,
             voice_cancel: false,
             voice_screenshot: None,
@@ -407,6 +458,7 @@ impl Default for Settings {
             games: Vec::new(),
             auto_add_games: true,
             ignored_games: Vec::new(),
+            ignored_block_apps: Vec::new(),
             defaults: DetectionProfile::default(),
             detection_profiles: Default::default(),
             active_game: String::new(),
@@ -490,6 +542,69 @@ impl Settings {
         self.active_game = game.unwrap_or_default().trim().to_owned();
     }
 
+    pub fn select_game_target(&mut self, target: Option<ActiveGameAudio>) {
+        self.active_game_target = target;
+    }
+
+    pub fn uses_app_audio_capture(&self) -> bool {
+        self.audio_capture_mode == "apps"
+    }
+
+    pub fn has_pc_audio_sources(&self) -> bool {
+        if self.uses_app_audio_capture() {
+            self.capture_active_game_audio || !self.audio_apps.is_empty()
+        } else {
+            self.outputs.as_ref().is_some_and(|o| !o.is_empty())
+        }
+    }
+
+    pub fn add_audio_app(&mut self, exe: &str, name: &str) {
+        let exe = exe.trim().to_lowercase();
+        if exe.is_empty() {
+            return;
+        }
+        let label = name.trim();
+        let display = if label.is_empty() {
+            Path::new(&exe)
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| exe.clone())
+        } else {
+            label.to_owned()
+        };
+        if let Some(existing) = self
+            .audio_apps
+            .iter_mut()
+            .find(|a| a.exe.eq_ignore_ascii_case(&exe))
+        {
+            if !label.is_empty() {
+                existing.name = display;
+            }
+        } else {
+            self.audio_apps.push(AudioAppEntry {
+                exe,
+                name: display,
+                volume: 100,
+            });
+        }
+    }
+
+    pub fn remove_audio_app(&mut self, exe: &str) {
+        self.audio_apps
+            .retain(|a| !a.exe.eq_ignore_ascii_case(exe));
+    }
+
+    pub fn set_audio_app_volume(&mut self, exe: &str, volume: u32) {
+        if let Some(app) = self
+            .audio_apps
+            .iter_mut()
+            .find(|a| a.exe.eq_ignore_ascii_case(exe))
+        {
+            app.volume = volume.clamp(0, 200);
+        }
+    }
+
     pub fn track_game(&mut self, game: GameEntry) {
         self.ignored_games.retain(|g| g.exe != game.exe);
         if !self.games.iter().any(|g| g.exe == game.exe) {
@@ -501,6 +616,46 @@ impl Settings {
         if let Some(i) = self.games.iter().position(|g| g.exe == exe) {
             self.ignored_games.push(self.games.remove(i));
         }
+    }
+
+    pub fn ignore_block_app(&mut self, exe: &str, name: &str) {
+        let exe = exe.trim().to_lowercase();
+        if exe.is_empty() {
+            return;
+        }
+        let label = name.trim();
+        let display = if label.is_empty() {
+            Path::new(&exe)
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| exe.clone())
+        } else {
+            label.to_owned()
+        };
+        if let Some(existing) = self
+            .ignored_block_apps
+            .iter_mut()
+            .find(|g| g.exe.eq_ignore_ascii_case(&exe))
+        {
+            if !label.is_empty() {
+                existing.name = display;
+            }
+        } else {
+            self.ignored_block_apps.push(GameEntry { exe, name: display });
+        }
+    }
+
+    pub fn unignore_block_app(&mut self, exe: &str) {
+        self.ignored_block_apps
+            .retain(|g| !g.exe.eq_ignore_ascii_case(exe));
+    }
+
+    pub fn ignored_block_exes(&self) -> Vec<String> {
+        self.ignored_block_apps
+            .iter()
+            .map(|g| g.exe.clone())
+            .collect()
     }
 
     pub fn use_video_mode(&self) -> bool {
@@ -522,23 +677,112 @@ impl Settings {
             .ok_or_else(|| "not a settings object".to_string())?;
         let mut s = Settings::default();
 
-        if let Some(v) = obj.get("running").and_then(Value::as_bool) {
-            s.running = v;
+        macro_rules! load_bool {
+            ($($field:ident),* $(,)?) => {
+                $(if let Some(v) = obj.get(stringify!($field)).and_then(Value::as_bool) {
+                    s.$field = v;
+                })*
+            };
         }
+        macro_rules! load_str {
+            ($($field:ident),* $(,)?) => {
+                $(if let Some(v) = obj.get(stringify!($field)).and_then(Value::as_str) {
+                    s.$field = v.to_owned();
+                })*
+            };
+        }
+        macro_rules! load_str_if {
+            ($field:ident, $pred:expr) => {
+                if let Some(v) = obj.get(stringify!($field)).and_then(Value::as_str) {
+                    if ($pred)(v) {
+                        s.$field = v.to_owned();
+                    }
+                }
+            };
+        }
+        macro_rules! load_u32_f64 {
+            ($field:ident, $lo:expr, $hi:expr) => {
+                if let Some(v) = obj.get(stringify!($field)).and_then(as_f64_num) {
+                    s.$field = (v.round() as i64).clamp($lo as i64, $hi as i64) as u32;
+                }
+            };
+        }
+
+        load_bool!(
+            running,
+            listen_mic,
+            capture_active_game_audio,
+            video_capture_cursor,
+            long_buffer_on_drive,
+            auto_clip,
+            tray_status_colors,
+            voice_always_awake,
+            voice_lite_mode,
+            subtitles_lite_model,
+            subtitles_cohere_lab,
+            subtitles_cohere_model,
+            exclude_mic_from_clips,
+            voice_cancel,
+            hype_phrases,
+            screenshot_clipboard,
+            clip_clipboard,
+            quiet_in_games,
+            block_notice,
+            sound_cue,
+            exclude_sound_from_clips,
+            game_only,
+            auto_add_games,
+            confirm_delete,
+            light_mode,
+            start_minimized,
+            check_updates,
+            auto_install_updates,
+            library_favorites_only,
+            library_edited_only,
+            library_screenshots_only,
+        );
+        load_str!(
+            position,
+            mic_device,
+            audio_clips_folder,
+            video_display_id,
+            hotkey,
+            screenshot_hotkey,
+            editor_undo,
+            editor_redo,
+            pause_hotkey,
+            sound_device,
+            custom_sound_name,
+        );
+        load_str_if!(clip_mode, |v| matches!(v, "video" | "audio"));
+        load_str_if!(audio_capture_mode, |v| matches!(v, "all" | "apps"));
+        load_u32_f64!(mic_clip_volume, 0, 300);
+        if s.subtitles_cohere_model && !obj.contains_key("subtitles_cohere_lab") {
+            s.subtitles_cohere_lab = true;
+        }
+        if !s.subtitles_cohere_lab {
+            s.subtitles_cohere_model = false;
+        }
+        load_u32_f64!(pc_clip_volume, 0, 200);
+        load_u32_f64!(active_game_audio_volume, 0, 200);
+        load_str_if!(video_resolution, |v| VIDEO_RESOLUTIONS.contains(&v));
+        load_str_if!(video_format, |v| matches!(v, "h264" | "av1" | "hevc"));
+        load_str_if!(audio_format, |v| matches!(v, "m4a" | "flac" | "wav"));
+        load_str_if!(pad_mode, |v| matches!(v, "popup" | "always"));
+        load_str_if!(popup_size, |v| matches!(
+            v,
+            "small" | "medium" | "large" | "xlarge"
+        ));
+        load_str_if!(library_sort, |v| matches!(
+            v,
+            "newest" | "largest" | "smallest"
+        ));
+
         if let Some(v) = obj.get("monitor").and_then(as_u64_num) {
             s.monitor = (v as usize).max(1);
         }
-        if let Some(v) = obj.get("position").and_then(Value::as_str) {
-            s.position = v.to_string();
-        }
         if let Some(v) = obj.get("popup_seconds").and_then(as_u64_num) {
             s.popup_seconds = (v as u32).clamp(2, 60);
-        }
-        if let Some(v) = obj.get("listen_mic").and_then(Value::as_bool) {
-            s.listen_mic = v;
-        }
-        if let Some(v) = obj.get("mic_device").and_then(Value::as_str) {
-            s.mic_device = v.to_string();
         }
         if let Some(v) = obj.get("outputs") {
             if v.is_null() {
@@ -551,44 +795,20 @@ impl Settings {
                 );
             }
         }
-        if let Some(v) = obj.get("clip_mode").and_then(Value::as_str) {
-            if v == "video" || v == "audio" {
-                s.clip_mode = v.to_string();
-            }
-        }
         // Migration (pre-v1.2.0): old built-in "audio" configs had no video settings yet;
         // default them to "video" on upgrade (users can toggle back to "audio" anytime).
         if !obj.contains_key("video_resolution") && s.clip_mode == "audio" {
             s.clip_mode = "video".to_string();
         }
-        if let Some(v) = obj.get("audio_clip_length").and_then(as_f64_num) {
-            s.audio_clip_length = (v.round() as i64).clamp(5, MAX_LOOKBACK_SECS as i64) as u32;
-        }
-        if let Some(v) = obj.get("audio_clip_forward").and_then(as_f64_num) {
-            s.audio_clip_forward = (v.round() as i64).clamp(0, 60) as u32;
-        }
-        if let Some(v) = obj.get("audio_clips_folder").and_then(Value::as_str) {
-            s.audio_clips_folder = v.to_string();
-        }
-        s.video_display_id = obj
-            .get("video_display_id")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
+        load_u32_f64!(audio_clip_length, 5, MAX_LOOKBACK_SECS);
+        load_u32_f64!(audio_clip_forward, 0, 60);
         if let Some(v) = obj.get("video_monitor").and_then(as_u64_num) {
             s.video_monitor = (v as usize).max(1);
-        }
-        if let Some(v) = obj.get("video_resolution").and_then(Value::as_str) {
-            if VIDEO_RESOLUTIONS.contains(&v) {
-                s.video_resolution = v.to_string();
-            }
         }
         if let Some(v) = obj.get("video_fps").and_then(as_u64_num) {
             s.video_fps = snap_video_fps(v);
         }
-        if let Some(v) = obj.get("video_bitrate_mbps").and_then(as_f64_num) {
-            s.video_bitrate_mbps = (v.round() as i64).clamp(2, 30) as u32;
-        }
+        load_u32_f64!(video_bitrate_mbps, 2, 30);
         // Older profiles shared one preset. Split it once, keeping the user's choice.
         s.screenshot_quality = quality_preset(
             obj.get("screenshot_quality")
@@ -596,70 +816,31 @@ impl Settings {
                 .and_then(|v| u32::try_from(v).ok())
                 .unwrap_or(s.video_bitrate_mbps),
         );
-        if let Some(v) = obj.get("video_format").and_then(Value::as_str) {
-            if matches!(v, "h264" | "av1" | "hevc") {
-                s.video_format = v.to_string();
-            }
-        }
-        if let Some(v) = obj.get("audio_format").and_then(Value::as_str) {
-            if matches!(v, "m4a" | "flac" | "wav") {
-                s.audio_format = v.to_string();
-            }
-        }
-        if let Some(v) = obj.get("video_capture_cursor").and_then(Value::as_bool) {
-            s.video_capture_cursor = v;
-        }
         let migrated_skip = obj
             .get("skip_unchanged_frames_v241_migrated")
             .and_then(Value::as_bool)
             .unwrap_or(false);
         if migrated_skip {
-            if let Some(v) = obj.get("skip_unchanged_frames").and_then(Value::as_bool) {
-                s.skip_unchanged_frames = v;
-            }
+            load_bool!(skip_unchanged_frames);
         } else {
             s.skip_unchanged_frames = true;
         }
         s.skip_unchanged_frames_v241_migrated = true;
-        if let Some(v) = obj.get("long_buffer_on_drive").and_then(Value::as_bool) {
-            s.long_buffer_on_drive = v;
+        let migrated_lazy_tray = obj
+            .get("lazy_tray_ui_v242_migrated")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if migrated_lazy_tray {
+            load_bool!(lazy_tray_ui);
+        } else {
+            s.lazy_tray_ui = true;
         }
-        if let Some(v) = obj.get("hotkey").and_then(Value::as_str) {
-            s.hotkey = v.to_string();
-        }
-        if let Some(v) = obj.get("auto_clip").and_then(Value::as_bool) {
-            s.auto_clip = v;
-        }
+        s.lazy_tray_ui_v242_migrated = true;
         if let Some(v) = obj.get("clip_delay").and_then(as_f64_num) {
             s.clip_delay = v.clamp(0.0, 60.0);
         }
         if let Some(v) = obj.get("max_wait").and_then(as_f64_num) {
             s.max_wait = v.clamp(0.0, 180.0);
-        }
-        s.tray_status_colors = obj
-            .get("tray_status_colors")
-            .and_then(Value::as_bool)
-            .unwrap_or(true);
-        if let Some(v) = obj.get("voice_always_awake").and_then(Value::as_bool) {
-            s.voice_always_awake = v;
-        }
-        if let Some(v) = obj.get("voice_lite_mode").and_then(Value::as_bool) {
-            s.voice_lite_mode = v;
-        }
-        if let Some(v) = obj.get("lazy_tray_ui").and_then(Value::as_bool) {
-            s.lazy_tray_ui = v;
-        }
-        // The redesigned look is now always active; ignore legacy new_look/look_card flags.
-        s.new_look = true;
-        s.look_card = false;
-        if let Some(v) = obj.get("subtitles_lab").and_then(Value::as_bool) {
-            s.subtitles_lab = v;
-        }
-        if let Some(v) = obj.get("exclude_mic_from_clips").and_then(Value::as_bool) {
-            s.exclude_mic_from_clips = v;
-        }
-        if let Some(v) = obj.get("voice_cancel").and_then(Value::as_bool) {
-            s.voice_cancel = v;
         }
         if let Some(v) = obj.get("voice_screenshot").and_then(Value::as_bool) {
             s.voice_screenshot = Some(v);
@@ -711,34 +892,7 @@ impl Settings {
             known.extend(s.custom_clip_phrases.iter().cloned());
             s.phrases_off = known.into_iter().filter(|p| off_set.contains(p)).collect();
         }
-        if let Some(v) = obj.get("hype_phrases").and_then(Value::as_bool) {
-            s.hype_phrases = v;
-        }
         s.voice_screenshot = Some(super::voice::screenshot_enabled(&s));
-        if let Some(v) = obj.get("screenshot_hotkey").and_then(Value::as_str) {
-            s.screenshot_hotkey = v.to_string();
-        }
-        if let Some(v) = obj.get("editor_undo").and_then(Value::as_str) {
-            s.editor_undo = v.to_owned();
-        }
-        if let Some(v) = obj.get("editor_redo").and_then(Value::as_str) {
-            s.editor_redo = v.to_owned();
-        }
-        if let Some(v) = obj.get("screenshot_clipboard").and_then(Value::as_bool) {
-            s.screenshot_clipboard = v;
-        }
-        if let Some(v) = obj.get("clip_clipboard").and_then(Value::as_bool) {
-            s.clip_clipboard = v;
-        }
-        if let Some(v) = obj.get("quiet_in_games").and_then(Value::as_bool) {
-            s.quiet_in_games = v;
-        }
-        if let Some(v) = obj.get("block_notice").and_then(Value::as_bool) {
-            s.block_notice = v;
-        }
-        if let Some(v) = obj.get("pause_hotkey").and_then(Value::as_str) {
-            s.pause_hotkey = v.to_string();
-        }
         if let Some(value) = obj.get("recording_hotkey").and_then(Value::as_str) {
             if let Some(combo) = super::hotkey::parse_hotkey(value) {
                 if ![
@@ -787,50 +941,26 @@ impl Settings {
                 }
             }
         }
-        if let Some(v) = obj.get("pad_mode").and_then(Value::as_str) {
-            if v == "popup" || v == "always" {
-                s.pad_mode = v.to_string();
-            }
-        }
-        if let Some(v) = obj.get("sound_cue").and_then(Value::as_bool) {
-            s.sound_cue = v;
-        }
-        if let Some(v) = obj.get("popup_size").and_then(Value::as_str) {
-            if matches!(v, "small" | "medium" | "large" | "xlarge") {
-                s.popup_size = v.to_string();
-            }
-        }
-        if let Some(v) = obj.get("sound_volume").and_then(as_f64_num) {
-            s.sound_volume = (v.round() as i64).clamp(0, 100) as u32;
-        }
-        if let Some(v) = obj.get("sound_device").and_then(Value::as_str) {
-            s.sound_device = v.to_string();
-        }
-        if let Some(v) = obj.get("custom_sound_name").and_then(Value::as_str) {
-            s.custom_sound_name = v.to_owned();
-        }
+        load_u32_f64!(sound_volume, 0, 100);
         if let Some(v) = obj.get("sound_name").and_then(Value::as_str) {
             if CUE_NAMES.contains(&v) || (v == "custom" && !s.custom_sound_name.is_empty()) {
                 s.sound_name = v.to_string();
             }
         }
-        if let Some(v) = obj.get("exclude_sound_from_clips").and_then(Value::as_bool) {
-            s.exclude_sound_from_clips = v;
-        }
-        if let Some(v) = obj.get("game_only").and_then(Value::as_bool) {
-            s.game_only = v;
-        }
         if let Some(v) = obj.get("games") {
             s.games = clean_games_value(v);
-        }
-        if let Some(v) = obj.get("auto_add_games").and_then(Value::as_bool) {
-            s.auto_add_games = v;
         }
         if let Some(v) = obj.get("ignored_games") {
             // Legacy lists contained only executable names.
             s.ignored_games = clean_games_value(v);
             s.games
                 .retain(|g| !s.ignored_games.iter().any(|ig| ig.exe == g.exe));
+        }
+        if let Some(v) = obj.get("ignored_block_apps") {
+            s.ignored_block_apps = clean_games_value(v);
+        }
+        if let Some(v) = obj.get("audio_apps") {
+            s.audio_apps = clean_audio_apps_value(v);
         }
         s.defaults = DetectionProfile::parse(obj);
         if let Some(profiles) = obj.get("detection_profiles").and_then(Value::as_object) {
@@ -841,28 +971,11 @@ impl Settings {
                 }
             }
         }
-        s.confirm_delete = obj
-            .get("confirm_delete")
-            .and_then(Value::as_bool)
-            .unwrap_or(true);
-        s.light_mode = obj
-            .get("light_mode")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
         // Migration: existing settings without setup_done count as already set up
         s.setup_done = obj
             .get("setup_done")
             .and_then(Value::as_bool)
             .unwrap_or(true);
-        if let Some(v) = obj.get("start_minimized").and_then(Value::as_bool) {
-            s.start_minimized = v;
-        }
-        if let Some(v) = obj.get("check_updates").and_then(Value::as_bool) {
-            s.check_updates = v;
-        }
-        if let Some(v) = obj.get("auto_install_updates").and_then(Value::as_bool) {
-            s.auto_install_updates = v;
-        }
         if let Some(days) = obj.get("opt_in_cleanup_days") {
             s.cleanup_days = match days.as_u64() {
                 Some(v @ (7 | 14 | 30)) => v as u32,
@@ -875,24 +988,9 @@ impl Settings {
                 .and_then(Value::as_i64)
                 .unwrap_or(0);
         }
-        if let Some(v) = obj.get("library_sort").and_then(Value::as_str) {
-            if matches!(v, "newest" | "largest" | "smallest") {
-                s.library_sort = v.to_string();
-            }
-        }
         if let Some(v) = obj.get("library_game_filter").and_then(Value::as_str) {
             s.library_game_filter = Some(v.trim().to_string());
         }
-        if let Some(v) = obj.get("library_favorites_only").and_then(Value::as_bool) {
-            s.library_favorites_only = v;
-        }
-        if let Some(v) = obj.get("library_edited_only").and_then(Value::as_bool) {
-            s.library_edited_only = v;
-        }
-        s.library_screenshots_only = obj
-            .get("library_screenshots_only")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
 
         Ok(s)
     }
@@ -977,6 +1075,47 @@ pub fn clean_games_value(val: &Value) -> Vec<GameEntry> {
         }
     }
     clean_games(&raw)
+}
+
+pub fn clean_audio_apps_value(val: &Value) -> Vec<AudioAppEntry> {
+    let Some(arr) = val.as_array() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for item in arr {
+        let Some(obj) = item.as_object() else {
+            continue;
+        };
+        let Some(raw_exe) = obj.get("exe").and_then(Value::as_str) else {
+            continue;
+        };
+        let exe = raw_exe.trim().to_lowercase();
+        if exe.is_empty() || !seen.insert(exe.clone()) {
+            continue;
+        }
+        let raw_name = obj
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        let name = if raw_name.is_empty() {
+            Path::new(&exe)
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| exe.clone())
+        } else {
+            raw_name.to_owned()
+        };
+        let volume = obj
+            .get("volume")
+            .and_then(as_f64_num)
+            .map(|v| (v.round() as i64).clamp(0, 200) as u32)
+            .unwrap_or(100);
+        out.push(AudioAppEntry { exe, name, volume });
+    }
+    out
 }
 
 /// Load settings from `%APPDATA%\Clip it!`, and never from any other folder.
@@ -1539,7 +1678,9 @@ mod tests {
         let pre_v241_off =
             Settings::from_json_value(&serde_json::json!({"skip_unchanged_frames": false}))
                 .unwrap();
-        assert!(pre_v241_off.skip_unchanged_frames && pre_v241_off.skip_unchanged_frames_v241_migrated);
+        assert!(
+            pre_v241_off.skip_unchanged_frames && pre_v241_off.skip_unchanged_frames_v241_migrated
+        );
         // Turning it off after v2.41 stays off.
         let post_v241_off = Settings::from_json_value(&serde_json::json!({
             "skip_unchanged_frames": false,
@@ -1547,16 +1688,25 @@ mod tests {
         }))
         .unwrap();
         assert!(!post_v241_off.skip_unchanged_frames);
-        assert!(!def.lazy_tray_ui);
-        assert!(!migrated.lazy_tray_ui);
-        assert!(def.new_look && migrated.new_look);
-        assert!(!def.subtitles_lab && !migrated.subtitles_lab);
-        // The redesigned look is now always active for fresh, migrated, and legacy profiles.
-        assert!(!def.look_card && !migrated.look_card);
-        let legacy = Settings::from_json_value(&serde_json::json!({"new_look": false})).unwrap();
-        assert!(legacy.new_look && !legacy.look_card);
-        let chosen = Settings::from_json_value(&serde_json::json!({"new_look": true})).unwrap();
-        assert!(chosen.new_look && !chosen.look_card);
+        assert!(def.lazy_tray_ui && def.lazy_tray_ui_v242_migrated);
+        assert!(migrated.lazy_tray_ui && migrated.lazy_tray_ui_v242_migrated);
+        // Pre-v2.42 profiles with lazy_tray_ui=false migrate once to true.
+        let pre_v242_lazy_off =
+            Settings::from_json_value(&serde_json::json!({"lazy_tray_ui": false})).unwrap();
+        assert!(pre_v242_lazy_off.lazy_tray_ui && pre_v242_lazy_off.lazy_tray_ui_v242_migrated);
+        // Turning it off after v2.42 stays off.
+        let post_v242_lazy_off = Settings::from_json_value(&serde_json::json!({
+            "lazy_tray_ui": false,
+            "lazy_tray_ui_v242_migrated": true
+        }))
+        .unwrap();
+        assert!(!post_v242_lazy_off.lazy_tray_ui);
+        assert!(def.subtitles_lab && migrated.subtitles_lab);
+        // Legacy new_look/look_card keys in older settings files are ignored cleanly.
+        assert!(Settings::from_json_value(
+            &serde_json::json!({"new_look": false, "look_card": true})
+        )
+        .is_ok());
 
         let mut s = def;
         s.video_monitor = 2;
@@ -1568,8 +1718,7 @@ mod tests {
         s.video_capture_cursor = false;
         s.skip_unchanged_frames = false;
         s.long_buffer_on_drive = true;
-        s.lazy_tray_ui = true;
-        s.new_look = true;
+        s.lazy_tray_ui = false;
         save_to(&s, dir.path()).unwrap();
 
         let (loaded, existed) = load_in(dir.path());
@@ -1583,8 +1732,7 @@ mod tests {
         assert_eq!(loaded.audio_format, "m4a");
         assert!(!loaded.video_capture_cursor);
         assert!(!loaded.skip_unchanged_frames && loaded.long_buffer_on_drive);
-        assert!(loaded.lazy_tray_ui);
-        assert!(loaded.new_look && !loaded.look_card);
+        assert!(!loaded.lazy_tray_ui && loaded.lazy_tray_ui_v242_migrated);
 
         for (saved, want) in [(24, 30), (59, 60), (144, 120), (240, 240), (999, 360)] {
             let s = Settings::from_json_value(&serde_json::json!({ "video_fps": saved })).unwrap();
@@ -1774,5 +1922,121 @@ mod tests {
         .unwrap();
         assert_eq!(fallback.popup_size, "medium");
         assert!(fallback.exclude_sound_from_clips);
+    }
+
+    #[test]
+    fn ignored_block_apps_round_trips_and_deduplicates() {
+        let mut s = Settings::default();
+        assert!(s.ignored_block_apps.is_empty());
+
+        s.ignore_block_app("VALORANT-Win64-Shipping.exe", "VALORANT");
+        s.ignore_block_app("valorant-win64-shipping.exe", "Valorant Updated");
+        assert_eq!(s.ignored_block_apps.len(), 1);
+        assert_eq!(s.ignored_block_apps[0].exe, "valorant-win64-shipping.exe");
+        assert_eq!(s.ignored_block_apps[0].name, "Valorant Updated");
+
+        let reloaded = Settings::from_json_value(&serde_json::to_value(&s).unwrap()).unwrap();
+        assert_eq!(reloaded.ignored_block_apps.len(), 1);
+        assert_eq!(reloaded.ignored_block_exes(), vec!["valorant-win64-shipping.exe"]);
+
+        let mut s = reloaded;
+        s.unignore_block_app("VALORANT-WIN64-SHIPPING.EXE");
+        assert!(s.ignored_block_apps.is_empty());
+    }
+
+    #[test]
+    fn audio_mix_volumes_and_per_app_capture_roundtrip_and_clamp() {
+        let def = Settings::default();
+        assert_eq!(def.mic_clip_volume, 100);
+        assert_eq!(def.pc_clip_volume, 100);
+        assert_eq!(def.audio_capture_mode, "all");
+        assert!(!def.uses_app_audio_capture());
+        assert!(def.capture_active_game_audio);
+        assert_eq!(def.active_game_audio_volume, 100);
+        assert!(def.audio_apps.is_empty());
+
+        let clamped = Settings::from_json_value(&serde_json::json!({
+            "mic_clip_volume": 999,
+            "pc_clip_volume": 999,
+            "active_game_audio_volume": -5,
+            "audio_capture_mode": "bogus",
+            "audio_apps": [
+                {"exe": "Discord.exe", "name": "Discord", "volume": 250},
+                {"exe": "discord.exe", "name": "Duplicate", "volume": 50},
+                {"exe": "Spotify.exe", "name": "", "volume": 80}
+            ]
+        }))
+        .unwrap();
+        assert_eq!(clamped.mic_clip_volume, 300);
+        assert_eq!(clamped.pc_clip_volume, 200);
+        assert_eq!(clamped.active_game_audio_volume, 0);
+        assert_eq!(clamped.audio_capture_mode, "all");
+        assert_eq!(clamped.audio_apps.len(), 2);
+        assert_eq!(clamped.audio_apps[0].exe, "discord.exe");
+        assert_eq!(clamped.audio_apps[0].volume, 200);
+        assert_eq!(clamped.audio_apps[1].exe, "spotify.exe");
+        assert_eq!(clamped.audio_apps[1].name, "spotify");
+        assert_eq!(clamped.audio_apps[1].volume, 80);
+
+        let dir = tempdir().unwrap();
+        let mut s = Settings::default();
+        s.mic_clip_volume = 250;
+        s.pc_clip_volume = 60;
+        s.audio_capture_mode = "apps".into();
+        s.capture_active_game_audio = false;
+        s.active_game_audio_volume = 120;
+        s.add_audio_app("Discord.exe", "Discord");
+        s.set_audio_app_volume("DISCORD.EXE", 140);
+        s.select_game_target(Some(ActiveGameAudio {
+            exe: "valorant-win64-shipping.exe".into(),
+            name: "VALORANT".into(),
+            pid: 4242,
+        }));
+        save_to(&s, dir.path()).unwrap();
+
+        let (loaded, existed) = load_in(dir.path());
+        assert!(existed);
+        assert_eq!(loaded.mic_clip_volume, 250);
+        assert_eq!(loaded.pc_clip_volume, 60);
+        assert!(loaded.uses_app_audio_capture());
+        assert!(!loaded.capture_active_game_audio);
+        assert_eq!(loaded.active_game_audio_volume, 120);
+        assert_eq!(loaded.audio_apps.len(), 1);
+        assert_eq!(loaded.audio_apps[0].volume, 140);
+        assert!(loaded.active_game_target.is_none());
+    }
+
+    #[test]
+    fn cohere_labs_toggle_persists_when_switching_models_and_migrates_legacy() {
+        // Legacy settings file with only `subtitles_cohere_model: true` migrates `subtitles_cohere_lab = true`.
+        let migrated = Settings::from_json_value(&serde_json::json!({
+            "subtitles_cohere_model": true
+        }))
+        .unwrap();
+        assert!(migrated.subtitles_cohere_lab);
+        assert!(migrated.subtitles_cohere_model);
+
+        // Turning off Labs clears the active Cohere selection too.
+        let lab_off = Settings::from_json_value(&serde_json::json!({
+            "subtitles_cohere_lab": false,
+            "subtitles_cohere_model": true
+        }))
+        .unwrap();
+        assert!(!lab_off.subtitles_cohere_lab);
+        assert!(!lab_off.subtitles_cohere_model);
+
+        // Switching active model to Regular or Lite keeps `subtitles_cohere_lab = true` across restarts.
+        let dir = tempdir().unwrap();
+        let mut s = Settings::default();
+        s.subtitles_cohere_lab = true;
+        s.subtitles_cohere_model = false;
+        s.subtitles_lite_model = true;
+        save_to(&s, dir.path()).unwrap();
+
+        let (reloaded, existed) = load_in(dir.path());
+        assert!(existed);
+        assert!(reloaded.subtitles_cohere_lab);
+        assert!(!reloaded.subtitles_cohere_model);
+        assert!(reloaded.subtitles_lite_model);
     }
 }

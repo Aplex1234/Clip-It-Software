@@ -12,7 +12,11 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'cargo tree failed.' }
 } finally { Pop-Location }
 # Read after cargo tree, which unpacks any library that is not there yet.
-$registries = @(Get-ChildItem -LiteralPath (Join-Path $cargoHome 'registry\src') -Directory)
+$registries = @(Get-ChildItem -LiteralPath (Join-Path $cargoHome 'registry\src') -Directory -ErrorAction SilentlyContinue)
+$gitCheckoutsRoot = Join-Path $cargoHome 'git\checkouts'
+$gitCheckouts = if (Test-Path -LiteralPath $gitCheckoutsRoot) {
+    @(Get-ChildItem -LiteralPath $gitCheckoutsRoot -Directory | Get-ChildItem -Directory)
+} else { @() }
 
 $crates = @{}
 foreach ($line in $tree) {
@@ -28,6 +32,13 @@ $list = foreach ($key in ($crates.Keys | Sort-Object)) {
     $crate = $crates[$key]
     $folder = $registries | ForEach-Object { Join-Path $_.FullName "$($crate.Name)-$($crate.Version)" } |
         Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    if (!$folder) {
+        $folder = $gitCheckouts | Where-Object {
+            $parentName = Split-Path -Leaf (Split-Path -Parent $_.FullName)
+            $manifest = Join-Path $_.FullName 'Cargo.toml'
+            ($parentName -like "$($crate.Name)-*") -and (Test-Path -LiteralPath $manifest)
+        } | Select-Object -First 1 -ExpandProperty FullName
+    }
     if (!$folder) { throw "Source folder missing for $key." }
     $files = @(Get-ChildItem -LiteralPath $folder -File |
         Where-Object { $_.Name -match '^(licen[sc]e|copying|copyright|notice|unlicense)' -and $_.Extension -notin '.toml', '.html' })
